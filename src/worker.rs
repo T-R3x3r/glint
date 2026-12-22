@@ -1,0 +1,247 @@
+//! The worker process: it shows all windows and runs all captures.
+
+use crate::command::Command;
+use crate::history::Media;
+use crate::select::{self, Frozen, Mode, Request};
+use crate::ui::window;
+use crate::{annotate, app, capture, clipboard, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, toast, util};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Threading::CreateMutexW;
+
+const IDLE_MS: u32 = 25_000;
+
+thread_local! {
+    /// The screen content that was captured during the start of the process.
+    static EARLY: RefCell<Option<mpsc::Receiver<Option<Frozen>>>> = const { RefCell::new(None) };
+}
+
+fn needs_screen(name: &str) -> bool {
+    matches!(
+        name,
+        "all-in-one" | "capture-area" | "capture-window" | "capture-fullscreen" | "ocr" | "record" | "scrolling" | "self-timer"
+    )
+}
+
+pub fn main(first: &str) {
+    let cmd = Command::parse(first);
+    // The screen content is read first. Menus and tooltips are then still visible.
+    if needs_screen(&cmd.name) && !settings::get().hide_icons {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(select::freeze());
+        });
+        EARLY.with(|e| *e.borrow_mut() = Some(rx));
+    }
+    std::thread::spawn(gfx::warm_up);
+
+    let _mutex = unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\{}", ipc::worker_class()))) };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        // Another worker starts or stops at this moment.
+        for _ in 0..40 {
+            if ipc::to_running_worker(first) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    unsafe {
+        if let Err(e) = OleInitialize(None) {
+            crate::log!("OLE: {e}");
+        }
+    }
+    let idle = if settings::get().keep_warm { 0 } else { IDLE_MS };
+    if let Err(e) = app::init(&ipc::worker_class(), run, idle, false) {
+        crate::log!("worker window: {e}");
+        return;
+    }
+    app::refresh_theme();
+    capture::stream::request_borderless();
+    let first = first.to_string();
+    app::defer(move || {
+        run(&first);
+        app::schedule_idle_exit();
+    });
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(4));
+        history::clean();
+    });
+    app::run();
+}
+
+fn early() -> Option<Frozen> {
+    EARLY.with(|e| e.borrow_mut().take()).and_then(|r| r.recv_timeout(Duration::from_secs(2)).ok()).flatten()
+}
+
+/// Runs one command.
+pub fn run(text: &str) {
+    let c = Command::parse(text);
+    let action = c.get("action").map(String::from);
+    let req = Request { action: action.clone(), breaks: c.get("linebreaks").map(|v| v != "0"), area: c.area() };
+    if record::active() && matches!(c.name.as_str(), "record" | "record-now" | "all-in-one" | "record-stop") {
+        record::stop();
+        return;
+    }
+    if needs_screen(&c.name) && select::is_open() {
+        return;
+    }
+    let frozen = early();
+    if needs_screen(&c.name) && settings::get().hide_icons {
+        hide_icons_for_capture();
+    }
+    match c.name.as_str() {
+        "all-in-one" => select::open(Mode::AllInOne, req, frozen),
+        "capture-area" => match req.area {
+            Some(r) => capture_rect(r, action),
+            None => select::open(Mode::Area, req, frozen),
+        },
+        "capture-window" => select::open(Mode::Window, req, frozen),
+        "self-timer" => select::open(Mode::Timer, req, frozen),
+        "ocr" => match c.get("path") {
+            Some(p) => match crate::files::load(Path::new(p)) {
+                Ok(i) => crate::ocr::capture(i, 1.0, req.breaks),
+                Err(e) => toast::error("The image could not be read", &e),
+            },
+            None => select::open(Mode::Ocr, req, frozen),
+        },
+        "scrolling" => match req.area {
+            Some(r) => scroll::start(r, action),
+            None => select::open(Mode::Scrolling, req, frozen),
+        },
+        "capture-fullscreen" => select::capture_fullscreen(window::cursor_pos(), frozen, action),
+        "capture-previous" => match settings::get().last_area {
+            Some(r) => capture_rect(r, action),
+            None => select::open(Mode::Area, req, None),
+        },
+        "record" => match (req.area, c.get("mode")) {
+            (Some(r), m) => record::start(r, record::Kind::parse(m.unwrap_or("video"))),
+            _ => select::open(Mode::Record, req, frozen),
+        },
+        "record-now" => {
+            // One click: the last area, or the complete monitor below the pointer.
+            let all = window::virtual_screen();
+            let r = settings::get().last_rec_area.filter(|r| r.intersects(&all));
+            let r = r.unwrap_or_else(|| window::monitor_at(window::cursor_pos()).rect);
+            record::start(r, record::Kind::parse(c.get("mode").unwrap_or("video")));
+        }
+        "record-pause" => record::toggle_pause(),
+        "record-restart" => record::restart(),
+        "record-stop" => toast::show("video", "No recording is running", ""),
+        "annotate-last" => match history::last(|m| m == Media::Image) {
+            Some(e) => annotate::open_entry(e, None),
+            None => toast::show("history", "No screenshot in the history", ""),
+        },
+        "open" => match c.get("path") {
+            Some(p) => open_file(PathBuf::from(p)),
+            None => util::pick_open(0, false, &[util::MEDIA_TYPES]).into_iter().for_each(open_file),
+        },
+        "open-clipboard" => match clipboard::read_media() {
+            Some(clipboard::Pasted::Files(v)) => v.into_iter().for_each(open_file),
+            Some(clipboard::Pasted::Image(i)) => annotate::open_image(i, "Clipboard"),
+            None => toast::show("clipboard", "The clipboard contains no image", ""),
+        },
+        "pin" | "pin-clipboard" => {
+            let img = match c.get("path") {
+                Some(p) => crate::files::load(Path::new(p)).ok().map(|i| (i, Some(PathBuf::from(p)))),
+                None => match clipboard::read_media() {
+                    Some(clipboard::Pasted::Files(v)) => {
+                        v.first().and_then(|p| crate::files::load(p).ok().map(|i| (i, Some(p.clone()))))
+                    }
+                    Some(clipboard::Pasted::Image(i)) => Some((i, None)),
+                    None => None,
+                },
+            };
+            match img {
+                Some((i, p)) => pin::open(i, p, None),
+                None => toast::show("clipboard", "The clipboard contains no image", ""),
+            }
+        }
+        "add-quick-access-overlay" => {
+            if let Some(p) = c.get("path") {
+                add_to_overlay(Path::new(p));
+            }
+        }
+        "overlays-save" => quick::save_all(),
+        "overlays-close" => quick::close_all(),
+        "overlays-show" => quick::restore(),
+        "pins-toggle" => pin::toggle_all(),
+        "pins-close" => pin::close_all(),
+        "pins-unlock" => pin::unlock_all(),
+        "history" => strip::toggle(),
+        "restore" => quick::restore_last(),
+        "settings" => prefs::open(c.get("page").unwrap_or("general")),
+        "welcome" => prefs::welcome(),
+        "toggle-icons" => {
+            capture::set_desktop_icons(None);
+        }
+        "settings-changed" => {
+            let s = settings::reload();
+            app::refresh_theme();
+            app::set_idle_exit(if s.keep_warm { 0 } else { IDLE_MS });
+            window::all().iter().for_each(|w| w.invalidate());
+        }
+        "warm" => {}
+        "test" => crate::testing::run(&c),
+        "quit" => app::quit(),
+        other => crate::log!("unknown command: {other}"),
+    }
+}
+
+fn capture_rect(r: crate::gfx::Rect, action: Option<String>) {
+    match capture::screen(r, settings::get().shot_cursor) {
+        Ok(img) => {
+            let scale = window::monitor_at(r.center()).scale;
+            let s = crate::shot::Shot { img, app: String::new(), title: "Area".into(), scale, rect: Some(r) };
+            crate::shot::deliver(s, action.as_deref());
+        }
+        Err(e) => toast::error("The area could not be captured", &e.to_string()),
+    }
+}
+
+/// Opens a file in the editor that fits to its type.
+pub fn open_file(p: PathBuf) {
+    if util::is_video(&p) || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif")) {
+        studio::open_file(&p);
+    } else {
+        annotate::open_file(&p);
+    }
+}
+
+fn add_to_overlay(p: &Path) {
+    let r = (|| -> Result<(), String> {
+        let img = crate::files::load(p)?;
+        let mut e = history::create(Media::Image);
+        e.file = p.file_name().ok_or("no file name")?.to_string_lossy().to_string();
+        (e.w, e.h) = (img.w, img.h);
+        std::fs::copy(p, e.path()).map_err(|x| x.to_string())?;
+        e.save_thumb(&img);
+        e.save_meta();
+        quick::add(&e, &img, true);
+        Ok(())
+    })();
+    if let Err(m) = r {
+        toast::error("The file could not be opened", &m);
+    }
+}
+
+/// Hides the desktop icons during a capture and shows them again later.
+fn hide_icons_for_capture() {
+    if !capture::desktop_icons_visible() {
+        return;
+    }
+    capture::set_desktop_icons(Some(false));
+    std::thread::sleep(Duration::from_millis(60));
+    fn check() {
+        if select::is_open() || record::active() || scroll::active() {
+            app::after(400, check);
+        } else {
+            capture::set_desktop_icons(Some(true));
+        }
+    }
+    app::after(700, check);
+}

@@ -1,0 +1,183 @@
+//! What happens after a screenshot is taken: history, clipboard, saving and overlays.
+
+use crate::gfx::*;
+use crate::history::{self, Entry, Media};
+use crate::settings::AfterCapture;
+use crate::{annotate, app, clipboard, files, pin, quick, settings, toast, util};
+use std::path::{Path, PathBuf};
+
+pub struct Shot {
+    pub img: Image,
+    pub app: String,
+    pub title: String,
+    pub scale: f32,
+    /// The captured area in screen pixels.
+    pub rect: Option<Rect>,
+}
+
+/// The steps for a capture. An explicit action replaces the steps from the settings.
+pub fn steps(action: Option<&str>, video: bool) -> AfterCapture {
+    let none = AfterCapture { overlay: false, copy: false, save: false, edit: false, pin: false };
+    match action {
+        Some("copy") => AfterCapture { copy: true, ..none },
+        Some("save") => AfterCapture { save: true, ..none },
+        Some("annotate" | "edit") => AfterCapture { edit: true, ..none },
+        Some("pin") => AfterCapture { pin: true, ..none },
+        Some("overlay") => AfterCapture { overlay: true, ..none },
+        _ if video => settings::get().after_rec.clone(),
+        _ => settings::get().after_shot.clone(),
+    }
+}
+
+pub fn deliver(shot: Shot, action: Option<&str>) {
+    util::play(util::Sound::Shutter);
+    let s = settings::get();
+    let mut img = shot.img;
+    if s.scale_1x && shot.scale > 1.01 {
+        img = img.resize((img.w as f32 / shot.scale).round() as u32, (img.h as f32 / shot.scale).round() as u32);
+    }
+    if s.border && !img.has_alpha() {
+        img = with_border(&img);
+    }
+    if let Some(p) = s.presets.iter().find(|p| !s.auto_preset.is_empty() && p.name == s.auto_preset) {
+        img = annotate::apply_background(&img, &p.bg);
+    }
+    let todo = steps(action, false);
+    let mut e = history::create(Media::Image);
+    e.file = format!("{}.{}", next_name(&shot.title, &shot.app), s.format);
+    (e.w, e.h, e.app, e.title, e.scale) = (img.w, img.h, shot.app, shot.title, shot.scale);
+
+    if todo.overlay {
+        quick::add(&e, &img, false);
+    }
+    if todo.edit {
+        annotate::open_entry(e.clone(), Some(img.clone()));
+    }
+    if todo.pin {
+        pin::open(img.clone(), Some(e.path()), shot.rect);
+    }
+    let keep = SendBox(app::KeepAlive::new());
+    std::thread::spawn(move || {
+        let r = write(&e, &img);
+        app::post(move || {
+            let _keep = keep.take();
+            match r {
+                Ok(png) => finish(e, img, png, todo),
+                Err(m) => toast::error("The screenshot could not be stored", &m),
+            }
+        });
+    });
+}
+
+/// Moves a value that belongs to the UI thread through another thread without use there.
+pub struct SendBox<T>(pub T);
+unsafe impl<T> Send for SendBox<T> {}
+impl<T> SendBox<T> {
+    pub fn take(self) -> T {
+        self.0
+    }
+}
+
+/// Stores the image file and the thumbnail. Returns the PNG bytes for the clipboard.
+fn write(e: &Entry, img: &Image) -> Result<Vec<u8>, String> {
+    let png = files::encode_png(img)?;
+    std::fs::create_dir_all(e.dir()).map_err(|x| x.to_string())?;
+    if e.file.ends_with(".png") {
+        std::fs::write(e.path(), &png).map_err(|x| x.to_string())?;
+    } else {
+        files::save(img, &e.path())?;
+    }
+    e.save_meta();
+    Ok(png)
+}
+
+fn finish(mut e: Entry, img: Image, png: Vec<u8>, todo: AfterCapture) {
+    e.save_thumb(&img);
+    quick::ready(&e.id);
+    if todo.copy && !clipboard::copy_image(&img, Some(png), Some(&e.path())) {
+        toast::error("The clipboard is in use", "Another app blocks the clipboard. Use Copy on the overlay to try again.");
+    } else if todo.copy && !todo.overlay && !todo.edit {
+        toast::show("check", "Copied to clipboard", "");
+    }
+    if todo.save {
+        match save_copy(&mut e) {
+            Ok(p) => {
+                quick::saved(&e.id);
+                if !todo.overlay {
+                    toast::show("check", "Screenshot saved", &p.to_string_lossy());
+                }
+            }
+            Err(m) if m.is_empty() => {}
+            Err(m) => toast::error("The screenshot could not be saved", &m),
+        }
+    }
+    if settings::get().ask_name {
+        crate::prompt::rename(e);
+    }
+}
+
+/// The name for the next file, without an extension.
+pub fn next_name(title: &str, app: &str) -> String {
+    let s = settings::get();
+    let n = util::clean_name(&util::expand_name(&s.name_format, s.name_utc, s.name_counter, title, app));
+    if s.name_format.contains("%i") {
+        settings::update(|s| s.name_counter += 1);
+    }
+    if n.is_empty() {
+        "Capture".into()
+    } else {
+        n
+    }
+}
+
+/// Copies the media of an entry to the export folder. The error text is empty when the
+/// user cancels the file dialog.
+pub fn save_copy(e: &mut Entry) -> Result<PathBuf, String> {
+    let s = settings::get();
+    let dst = if s.qa_ask_dest {
+        let dir = if s.last_save_dir.is_empty() { s.export_path() } else { PathBuf::from(&s.last_save_dir) };
+        save_as(e, 0, &dir).ok_or_else(String::new)?
+    } else {
+        let dir = s.export_path();
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        util::unique_path(&dir.join(&e.file))
+    };
+    export(&e.path(), &dst)?;
+    e.saved = Some(dst.clone());
+    e.save_meta();
+    Ok(dst)
+}
+
+/// Asks for a target file with the types that fit to the entry.
+pub fn save_as(e: &Entry, owner: isize, dir: &Path) -> Option<PathBuf> {
+    let types: &[(&str, &str)] = match e.media {
+        Media::Image => &[("PNG image", "*.png"), ("JPEG image", "*.jpg"), ("WebP image", "*.webp"), ("HEIC image", "*.heic")],
+        Media::Gif => &[("GIF", "*.gif")],
+        Media::Video => &[("MP4 video", "*.mp4")],
+    };
+    let p = util::pick_save(owner, &e.file, Some(dir), types)?;
+    if let Some(d) = p.parent() {
+        let d = d.to_string_lossy().to_string();
+        settings::update(|s| s.last_save_dir = d);
+    }
+    Some(p)
+}
+
+/// Copies a file. Converts images when the extension of the target is different.
+pub fn export(src: &Path, dst: &Path) -> Result<(), String> {
+    let ext = |p: &Path| p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if ext(src) == ext(dst) || util::is_video(src) {
+        std::fs::copy(src, dst).map(|_| ()).map_err(|x| x.to_string())
+    } else {
+        files::save(&files::load(src)?, dst)
+    }
+}
+
+fn with_border(img: &Image) -> Image {
+    let (w, h) = (img.w as f32, img.h as f32);
+    render_image(img.w, img.h, |c| {
+        c.image_pixels(img, rect(0.0, 0.0, w, h));
+        c.stroke(rect(0.5, 0.5, w - 1.0, h - 1.0), 1.0, rgba(0x808080, 0.55));
+    })
+    .unwrap_or_else(|_| img.clone())
+}

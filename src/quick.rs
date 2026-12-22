@@ -1,0 +1,734 @@
+//! The Quick Access overlay: a stack of cards with the latest captures.
+
+use crate::annotate::background::soft_blur;
+use crate::gfx::*;
+use crate::history::{self, Entry, Media};
+use crate::ui::window::{self, Event, Opts, View, Win};
+use crate::ui::*;
+use crate::{annotate, app, clipboard, files, pin, settings, share, shot, studio, toast, util};
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+const MARGIN: f32 = 22.0;
+const GAP: f32 = 10.0;
+const PEEK_H: f32 = 28.0;
+
+thread_local! {
+    /// Window handles from the oldest to the newest card.
+    static CARDS: RefCell<Vec<isize>> = const { RefCell::new(vec![]) };
+    static HIDDEN: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Leave {
+    /// Slides out to the side of the screen.
+    Slide,
+    /// Fades after the media was dropped in another app.
+    Fade,
+}
+
+struct Card {
+    e: Entry,
+    thumb: Image,
+    blur: Image,
+    ready: bool,
+    saved: bool,
+    fresh: bool,
+    pos: Pt,
+    target: Pt,
+    status: Option<(&'static str, String, f64)>,
+    leave: Option<Leave>,
+    leave_after: Option<f64>,
+    dragging: bool,
+    hot: bool,
+    idle_since: f64,
+    /// Work in progress: label and part done.
+    progress: Option<(String, f32)>,
+}
+
+fn card_size() -> (f32, f32) {
+    let w = 156.0 + settings::get().qa_size * 150.0;
+    (w.round(), (w * 0.71).round())
+}
+
+fn order() -> Vec<isize> {
+    CARDS.with(|c| c.borrow().clone())
+}
+fn with(h: isize, f: impl FnOnce(&mut Card)) {
+    if let Some(w) = window::get(h) {
+        w.with::<Card, _>(f);
+    }
+}
+fn by_id(id: &str, f: impl FnOnce(&mut Card)) {
+    for h in order() {
+        let hit = window::get(h).and_then(|w| w.with::<Card, _>(|c| c.e.id == id)).unwrap_or(false);
+        if hit {
+            return with(h, f);
+        }
+    }
+}
+
+/// The monitor for the stack: the one with the pointer or the primary one.
+fn stack_monitor() -> window::Monitor {
+    if settings::get().qa_follow_mouse {
+        window::monitor_at(window::cursor_pos())
+    } else {
+        window::monitors().into_iter().find(|m| m.primary).unwrap_or_else(|| window::monitor_at(pt(0.0, 0.0)))
+    }
+}
+
+/// Shows a new card. `ready` is true when the media file is already on disk.
+pub fn add(e: &Entry, img: &Image, ready: bool) {
+    restore();
+    let m = stack_monitor();
+    let (w, h) = card_size();
+    let s = m.scale;
+    let (pw, ph) = ((w * s).round(), (h * s).round());
+    let thumb = fit_thumb(img, pw as u32, ph as u32);
+    let blur = soft_blur(&thumb, 48);
+    for h in order() {
+        with(h, |c| c.fresh = false);
+    }
+    let right = settings::get().qa_right;
+    let x = if right { m.work.r - MARGIN * s - pw } else { m.work.l + MARGIN * s };
+    let y = m.work.b - MARGIN * s - ph;
+    let n = order().len() as f32;
+    let target = pt(x.round(), (y - n * (ph + GAP * s)).round());
+    let from = pt(target.x + if right { 70.0 * s } else { -70.0 * s }, target.y);
+    let card = Card {
+        e: e.clone(),
+        thumb,
+        blur,
+        ready,
+        saved: false,
+        fresh: true,
+        pos: from,
+        target,
+        status: None,
+        leave: None,
+        leave_after: None,
+        dragging: false,
+        hot: false,
+        idle_since: 0.0,
+        progress: None,
+    };
+    let o = Opts { round: true, exclude: true, title: "Glint Quick Access".into(), ..Opts::popup(rect(from.x, from.y, pw, ph)) };
+    match window::open(o, Box::new(card)) {
+        Ok(w) => {
+            CARDS.with(|c| c.borrow_mut().push(w.hwnd.0 as isize));
+            relayout();
+        }
+        Err(x) => crate::log!("quick access: {x}"),
+    }
+}
+
+/// A thumbnail that fills the card. Very long or flat captures keep their full shape.
+fn fit_thumb(img: &Image, w: u32, h: u32) -> Image {
+    let (cw, ch) = (w as f32, h as f32);
+    let ratio = (img.w as f32 / img.h as f32) / (cw / ch);
+    let b = soft_blur(img, 40);
+    render_image(w, h, |c| {
+        let r = rect(0.0, 0.0, cw, ch);
+        if (0.62..1.7).contains(&ratio) {
+            c.fill(r, rgb(0x2a2a2d));
+            c.image_cover(img, r, 0.0, 1.0);
+        } else {
+            c.image_cover(&b, r.inset(-6.0), 0.0, 1.0);
+            c.fill(r, rgba(0x101012, 0.45));
+            let f = r.inset(cw * 0.05).fit(img.w as f32, img.h as f32);
+            let f = if f.w() > img.w as f32 { Rect::centered(f.center(), img.w as f32, img.h as f32) } else { f };
+            c.shadow(f, 3.0, cw * 0.05, 2.0, rgba(0, 0.4));
+            c.image_round(img, f.round(), 3.0, 1.0);
+        }
+    })
+    .unwrap_or_else(|_| img.fit_within(w, h))
+}
+
+/// Calculates the positions of all cards. The newest card is at the top.
+fn relayout() {
+    CARDS.with(|c| c.borrow_mut().retain(|h| window::get(*h).is_some()));
+    let list: Vec<isize> = order()
+        .into_iter()
+        .filter(|h| window::get(*h).and_then(|w| w.with::<Card, _>(|c| c.leave.is_none())).unwrap_or(false))
+        .collect();
+    let Some(first) = list.first().and_then(|h| window::get(*h)) else { return };
+    let m = if settings::get().qa_follow_mouse { stack_monitor() } else { window::monitor_at(first.screen_rect().center()) };
+    let s = m.scale;
+    let (w, h) = card_size();
+    let (pw, ph) = ((w * s).round(), (h * s).round());
+    let fit = (((m.work.h() - 2.0 * MARGIN * s + GAP * s) / (ph + GAP * s)).floor() as usize).max(1);
+    let extra = list.len().saturating_sub(fit);
+    // The oldest cards make room. Their captures stay in the history.
+    for h in list.iter().take(extra) {
+        with(*h, |c| c.leave = Some(Leave::Slide));
+    }
+    let right = settings::get().qa_right;
+    let x = if right { m.work.r - MARGIN * s - pw } else { m.work.l + MARGIN * s };
+    for (i, h) in list.iter().skip(extra).enumerate() {
+        let y = m.work.b - MARGIN * s - ph - i as f32 * (ph + GAP * s);
+        with(*h, |c| c.target = pt(x.round(), y.round()));
+    }
+}
+
+/// Marks the media file of a card as complete.
+pub fn ready(id: &str) {
+    by_id(id, |c| {
+        c.ready = true;
+        c.progress = None;
+    });
+}
+pub fn saved(id: &str) {
+    by_id(id, |c| c.saved = true);
+}
+/// Shows a progress bar on the card.
+pub fn progress(id: &str, label: &str, t: f32) {
+    by_id(id, |c| c.progress = Some((label.into(), t)));
+}
+/// Replaces the picture and the metadata of a card after an edit.
+pub fn update(e: &Entry, img: &Image) {
+    by_id(&e.id, |c| {
+        c.thumb = fit_thumb(img, c.thumb.w, c.thumb.h);
+        c.blur = soft_blur(&c.thumb, 48);
+        c.e = e.clone();
+        c.ready = true;
+        c.progress = None;
+    });
+}
+pub fn shows(id: &str) -> bool {
+    let mut hit = false;
+    by_id(id, |_| hit = true);
+    hit
+}
+pub fn close_id(id: &str) {
+    by_id(id, |c| c.leave = Some(Leave::Slide));
+    app::defer(relayout);
+}
+pub fn close_all() {
+    restore();
+    for h in order() {
+        with(h, |c| c.leave = Some(Leave::Slide));
+    }
+}
+pub fn save_all() {
+    for h in order() {
+        with(h, |c| {
+            if c.save() {
+                c.leave = Some(Leave::Slide);
+            }
+        });
+    }
+}
+
+// --- Temporary hiding ---
+
+struct Peek {
+    blur: Image,
+}
+
+/// Slides the stack out of the screen and leaves a small handle at the lower edge.
+pub fn hide_temporarily() {
+    let list = order();
+    let Some(top) = list.last().and_then(|h| window::get(*h)) else { return };
+    let r = top.screen_rect();
+    let m = window::monitor_at(r.center());
+    let Some(blur) = top.with::<Card, _>(|c| c.blur.clone()) else { return };
+    for h in &list {
+        if let Some(w) = window::get(*h) {
+            w.hide();
+        }
+    }
+    HIDDEN.set(true);
+    let h = (PEEK_H * m.scale).round();
+    let o = Opts { round: true, exclude: true, ..Opts::popup(rect(r.l, m.work.b - h, r.w(), h)) };
+    let _ = window::open(o, Box::new(Peek { blur }));
+}
+pub fn restore() {
+    if !HIDDEN.replace(false) {
+        return;
+    }
+    if let Some(p) = window::find::<Peek>() {
+        p.close();
+    }
+    for h in order() {
+        if let Some(w) = window::get(h) {
+            w.show();
+            w.with::<Card, _>(|c| c.pos.y = c.target.y + 60.0);
+        }
+    }
+}
+
+impl View for Peek {
+    fn dark(&self) -> Option<bool> {
+        Some(true)
+    }
+    fn ui(&mut self, ui: &mut Ui) {
+        let o = ui.interact(id("peek"), ui.size);
+        ui.c.image_cover(&self.blur, ui.size.inset(-4.0), 0.0, 1.0);
+        ui.c.fill(ui.size, rgba(0xffffff, 0.42 + 0.2 * o.h));
+        ui.c.icon_w("chevron-up", ui.size, 20.0 + 2.0 * o.h, rgba(0, 0.85), 2.8);
+        if o.clicked {
+            ui.defer(restore);
+        }
+    }
+}
+
+// --- One card ---
+
+impl Card {
+    fn path(&self) -> PathBuf {
+        self.e.path()
+    }
+    fn done(&mut self, icon: &'static str, text: &str, now: f64, keep: bool) {
+        self.status = Some((icon, text.into(), now + 0.9));
+        if !keep {
+            self.leave_after = Some(now + 0.55);
+        }
+    }
+    fn copy(&mut self) -> bool {
+        if self.e.media == Media::Image {
+            let Ok(img) = files::load(&self.path()) else { return false };
+            let png = if self.e.file.ends_with(".png") { std::fs::read(self.path()).ok() } else { None };
+            clipboard::copy_image(&img, png, Some(&self.path()))
+        } else {
+            clipboard::copy_files(&[self.path()])
+        }
+    }
+    fn save(&mut self) -> bool {
+        match shot::save_copy(&mut self.e) {
+            Ok(_) => {
+                self.saved = true;
+                true
+            }
+            Err(m) => {
+                if !m.is_empty() {
+                    app::defer(move || toast::error("The file could not be saved", &m));
+                }
+                false
+            }
+        }
+    }
+    fn edit(&self) {
+        let e = self.e.clone();
+        app::defer(move || match e.media {
+            Media::Image => annotate::open_entry(e, None),
+            _ => studio::open_entry(e),
+        });
+    }
+
+    /// The card never has the keyboard focus. Its shortcuts work while the pointer is on it.
+    fn hotkeys(&mut self, win: isize, on: bool) {
+        if on == self.hot {
+            return;
+        }
+        self.hot = on;
+        const KEYS: [(HOT_KEY_MODIFIERS, u16); 7] = [
+            (MOD_CONTROL, b'C' as u16),
+            (MOD_CONTROL, b'S' as u16),
+            (MOD_CONTROL, b'W' as u16),
+            (MOD_CONTROL, b'E' as u16),
+            (MOD_CONTROL, b'P' as u16),
+            (HOT_KEY_MODIFIERS(0), VK_SPACE.0),
+            (HOT_KEY_MODIFIERS(0), VK_DELETE.0),
+        ];
+        app::defer(move || unsafe {
+            let h = windows::Win32::Foundation::HWND(win as _);
+            for (i, (m, k)) in KEYS.iter().enumerate() {
+                if on {
+                    let _ = RegisterHotKey(Some(h), 100 + i as i32, *m, *k as u32);
+                } else {
+                    let _ = UnregisterHotKey(Some(h), 100 + i as i32);
+                }
+            }
+        });
+    }
+
+    fn menu(&self) -> Vec<MenuItem> {
+        let img = self.e.media == Media::Image;
+        let i = MenuItem::new;
+        vec![
+            i(if img { "Open Annotation Tool..." } else { "Open Video Editor..." })
+                .icon(if img { "pencil" } else { "scissors" })
+                .key("Ctrl+E"),
+            i("Pin to the Screen").icon("pin").key("Ctrl+P").enable(img),
+            i("Rotate Left").icon("rotate-ccw").enable(img),
+            MenuItem::sep(),
+            i("Copy").icon("copy").key("Ctrl+C"),
+            i("Copy File Path").icon("link"),
+            i("Save").icon("download").key("Ctrl+S"),
+            i("Save As...").icon("save"),
+            MenuItem::sep(),
+            i("Quick Look").icon("eye").key("Space"),
+            i("Show in File Explorer").icon("folder-open"),
+            i("Open With...").icon("external-link"),
+            i("Share...").icon("share-2"),
+            MenuItem::sep(),
+            i("Temporarily Hide").icon("eye-off"),
+            i("Delete").icon("trash-2"),
+            i("Close").icon("x").key("Ctrl+W"),
+            i("Close All").icon("circle-x"),
+        ]
+    }
+    fn run_menu(&mut self, n: usize, ui: &mut Ui) {
+        let p = self.path();
+        let win = ui.win;
+        match n {
+            0 => self.edit(),
+            1 => self.pin(ui),
+            2 => {
+                let e = self.e.clone();
+                ui.defer(move || annotate::rotate_entry(e, 3));
+            }
+            4 => self.act_copy(ui, true),
+            5 => {
+                clipboard::copy_text(&p.to_string_lossy());
+                self.done("check", "Path copied", ui.now, true);
+            }
+            6 => self.act_save(ui, false),
+            7 => {
+                let mut e = self.e.clone();
+                ui.defer(move || {
+                    let Some(d) = shot::save_as(&e, win, &settings::get().export_path()) else { return };
+                    match shot::export(&e.path(), &d) {
+                        Ok(()) => {
+                            e.saved = Some(d);
+                            e.save_meta();
+                            saved(&e.id);
+                        }
+                        Err(m) => toast::error("The file could not be saved", &m),
+                    }
+                });
+            }
+            9 => ui.defer(move || util::open_path(&p)),
+            10 => {
+                let p = self.e.saved.clone().filter(|p| p.exists()).unwrap_or(p);
+                ui.defer(move || util::reveal(&p));
+            }
+            11 => ui.defer(move || util::open_with(&p)),
+            12 => ui.defer(move || share::files(win, &[p])),
+            14 => ui.defer(hide_temporarily),
+            15 => {
+                self.leave = Some(Leave::Slide);
+                let e = self.e.clone();
+                ui.defer(move || {
+                    e.delete();
+                    relayout();
+                });
+            }
+            16 => self.close(ui),
+            17 => ui.defer(close_all),
+            _ => {}
+        }
+    }
+    fn close(&mut self, ui: &mut Ui) {
+        self.leave = Some(Leave::Slide);
+        ui.animating = true;
+        ui.defer(relayout);
+    }
+    fn act_copy(&mut self, ui: &mut Ui, keep: bool) {
+        if self.copy() {
+            self.done("clipboard-check", "Copied", ui.now, keep);
+        } else {
+            self.done("triangle-alert", "Clipboard is busy", ui.now, true);
+        }
+        ui.animating = true;
+    }
+    fn act_save(&mut self, ui: &mut Ui, keep: bool) {
+        if self.save() {
+            self.done("check", "Saved", ui.now, keep);
+        }
+        ui.animating = true;
+    }
+    fn pin(&mut self, ui: &mut Ui) {
+        if self.e.media != Media::Image {
+            return;
+        }
+        let p = self.path();
+        self.leave = Some(Leave::Fade);
+        ui.animating = true;
+        ui.defer(move || {
+            if let Ok(img) = files::load(&p) {
+                pin::open(img, Some(p), None);
+            }
+            relayout();
+        });
+    }
+
+    /// Moves the window toward its target and fades it in or out.
+    fn motion(&mut self, ui: &mut Ui) {
+        let win = ui.win;
+        let place = move |a: f32, p: Pt| {
+            if let Some(w) = window::get(win) {
+                w.set_alpha(a);
+                w.set_pos(p);
+            }
+        };
+        if let Some(l) = self.leave {
+            let gone = ui.anim_from(id("gone"), 0.0, 1.0, if l == Leave::Slide { 14.0 } else { 18.0 });
+            let dir = if settings::get().qa_right { 1.0 } else { -1.0 };
+            let p = if l == Leave::Slide { pt(self.target.x + dir * gone * 90.0, self.pos.y) } else { self.pos };
+            ui.defer(move || place(1.0 - gone, p));
+            if gone > 0.985 {
+                ui.close = true;
+            }
+            return;
+        }
+        let d = self.target - self.pos;
+        if d.len() > 0.4 {
+            self.pos = self.pos + d * (1.0 - (-17.0 * ui.dt).exp());
+            ui.animating = true;
+        } else {
+            self.pos = self.target;
+        }
+        let p = self.pos;
+        let a = ui.anim_from(id("fade"), 0.0, 1.0, 20.0);
+        if d.len() > 0.0 || a < 1.0 {
+            ui.defer(move || place(a, p));
+            ui.animating = true;
+        }
+    }
+}
+
+impl View for Card {
+    fn dark(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    fn event(&mut self, w: &Win, e: Event) -> bool {
+        if let Event::Destroyed = e {
+            self.hotkeys(w.hwnd.0 as isize, false);
+            app::defer(relayout);
+        }
+        false
+    }
+
+    fn ui(&mut self, ui: &mut Ui) {
+        let s = settings::get();
+        let win = ui.win;
+        self.motion(ui);
+        if let Some(t) = self.leave_after {
+            if ui.now >= t && self.leave.is_none() {
+                self.close(ui);
+            } else {
+                ui.wake_in((t - ui.now).max(0.01));
+            }
+        }
+
+        let r = ui.size;
+        let c = ui.c;
+        let busy = self.progress.is_some();
+        let hover = ui.i.inside && self.leave.is_none() && !self.dragging && !busy;
+        self.hotkeys(win, hover && self.ready);
+        let show_status = self.status.as_ref().is_some_and(|x| ui.now < x.2);
+        let h = ui.anim(id("hover"), if (hover || busy) && !show_status { 1.0 } else { 0.0 }, 16.0);
+        let st = ui.anim(id("status"), if show_status { 1.0 } else { 0.0 }, 18.0);
+        let veil = h.max(st);
+
+        c.image_pixels(&self.thumb, r);
+        if veil > 0.01 {
+            c.image(&self.blur, r.inset(-r.w() * 0.03), veil);
+            c.fill(r, rgba(0x18181b, 0.5 * veil));
+        }
+        let dim = ui.anim(id("dim"), if self.dragging { 1.0 } else { 0.0 }, 20.0);
+        if dim > 0.01 {
+            c.fill(r, rgba(0x1b2436, 0.62 * dim));
+        }
+
+        if self.e.media != Media::Image && veil < 0.99 {
+            let a = 1.0 - veil;
+            let label = if self.e.media == Media::Gif { "GIF".to_string() } else { util::clock(self.e.secs) };
+            let st = ts(11.5, rgba(0xffffff, 0.95 * a)).w(600).center();
+            let w = c.measure(&label, &st, 0.0).0 + 14.0;
+            let b = rect(r.r - w - 8.0, r.b - 28.0, w, 20.0);
+            c.fill_round(b, 6.0, rgba(0, 0.55 * a));
+            c.text(&label, b, &st);
+            let m = Rect::centered(r.center(), 38.0, 38.0);
+            c.circle(m.center(), 19.0, rgba(0, 0.42 * a));
+            c.icon("f-play", m.offset(1.0, 0.0), 17.0, rgba(0xffffff, 0.95 * a));
+        }
+
+        let body = ui.interact(id("body"), r);
+        if h > 0.01 && !busy {
+            self.buttons(ui, r, h);
+        }
+        if let Some((label, t)) = &self.progress {
+            let mid = r.center();
+            c.text(label, rect(r.l, mid.y - 22.0, r.w(), 20.0), &ts(13.0, rgba(0xffffff, 0.92)).w(600).center());
+            let bar = Rect::centered(pt(mid.x, mid.y + 10.0), r.w() - 56.0, 5.0);
+            c.fill_round(bar, 2.5, rgba(0xffffff, 0.22));
+            c.fill_round(Rect { r: bar.l + bar.w() * t.clamp(0.02, 1.0), ..bar }, 2.5, ui.th.accent);
+        }
+        if st > 0.01 {
+            if let Some((icon, text, _)) = &self.status {
+                let mid = r.center();
+                let a = rgba(0xffffff, 0.95 * st);
+                c.icon_w(icon, Rect::centered(pt(mid.x, mid.y - 11.0), 30.0, 30.0), 22.0, a, 2.2);
+                c.text(text, rect(r.l, mid.y + 6.0, r.w(), 22.0), &ts(13.0, a).w(600).center());
+            }
+            if show_status {
+                ui.wake_in(0.1);
+            }
+        }
+
+        // The ring marks the newest capture. A thin line separates light captures from the desktop.
+        let ring = ui.anim(id("ring"), if self.fresh && h < 0.5 { 1.0 } else { 0.0 }, 10.0);
+        let px = 1.0 / c.px_scale();
+        c.stroke_round(r.inset(px / 2.0), 8.0, px, rgba(0xffffff, 0.16));
+        if ring > 0.01 {
+            c.stroke_round(r.inset(1.0), 7.5, 2.0, ui.th.accent.alpha(ring));
+        }
+
+        // Dragging the card drags the file.
+        if body.held && ui.drag_total().len() > 5.0 && self.ready && !self.dragging && self.leave.is_none() {
+            self.dragging = true;
+            let (p, thumb) = (self.path(), self.thumb.clone());
+            ui.m.active = None;
+            ui.defer(move || {
+                let dropped = clipboard::drag_files(win, &[p], &clipboard::drag_preview(&thumb));
+                with(win, |c| {
+                    c.dragging = false;
+                    if dropped && settings::get().qa_close_after_drag {
+                        c.leave = Some(Leave::Fade);
+                    }
+                });
+                if let Some(w) = window::get(win) {
+                    w.release_mouse();
+                }
+                relayout();
+            });
+        }
+        if body.double && self.ready {
+            self.edit();
+            self.close(ui);
+        }
+        if ui.i.wheel.x.abs() > 0.4 && hover {
+            self.close(ui);
+        }
+        if ui.i.rpressed && hover {
+            let p = ui.i.mouse;
+            ui.open_menu(id("ctx"), rect(p.x, p.y, 1.0, 1.0), self.menu(), 0.0);
+        }
+        if let Some(n) = ui.menu_pick(id("ctx")) {
+            self.run_menu(n, ui);
+        }
+        if self.ready && hover {
+            self.keys(ui);
+        }
+
+        // Automatic closing pauses while the pointer is on the card.
+        if s.qa_auto_close && self.leave.is_none() {
+            if hover || busy || self.dragging {
+                self.idle_since = ui.now;
+            }
+            let left = self.idle_since + s.qa_auto_secs as f64 - ui.now;
+            if left <= 0.0 {
+                if s.qa_auto_action == "save" && !self.saved {
+                    self.save();
+                }
+                self.close(ui);
+            } else {
+                ui.wake_in(left);
+            }
+        }
+    }
+}
+
+impl Card {
+    fn keys(&mut self, ui: &mut Ui) {
+        if ui.key_ch('C', "c") {
+            self.act_copy(ui, false);
+        }
+        if ui.key_ch('S', "c") {
+            self.act_save(ui, false);
+        }
+        if ui.key_ch('W', "c") {
+            self.close(ui);
+        }
+        if ui.key_ch('P', "c") {
+            self.pin(ui);
+        }
+        if ui.key_ch('E', "c") {
+            self.edit();
+            self.close(ui);
+        }
+        if ui.key(VK_DELETE, "") {
+            self.run_menu(15, ui);
+        }
+        if ui.key(VK_SPACE, "") {
+            self.run_menu(9, ui);
+        }
+    }
+
+    fn buttons(&mut self, ui: &mut Ui, r: Rect, h: f32) {
+        let win = ui.win;
+        let small = r.w() < 190.0;
+        let q = if small { 23.0 } else { 26.0 };
+        let img = self.e.media == Media::Image;
+        let m = 8.0;
+        let (l, t, rr, b) = (r.l + m, r.t + m, r.r - m - q, r.b - m - q);
+        let corner = |x: f32, y: f32| rect(x, y, q, q);
+        if round_button(ui, id("close"), corner(l, t), "x", "Close\tCtrl+W", h).clicked {
+            self.close(ui);
+        }
+        if img {
+            if round_button(ui, id("pin"), corner(rr, t), "f-pin", "Pin to the screen\tCtrl+P", h).clicked {
+                self.pin(ui);
+            }
+        } else if round_button(ui, id("look"), corner(rr, t), "eye", "Quick look\tSpace", h).clicked {
+            self.run_menu(9, ui);
+        }
+        let (icon, tip) = if img { ("f-pencil", "Annotate\tCtrl+E") } else { ("scissors", "Edit\tCtrl+E") };
+        if round_button(ui, id("edit"), corner(l, b), icon, tip, h).clicked {
+            self.edit();
+            self.close(ui);
+        }
+        if round_button(ui, id("share"), corner(rr, b), "share-2", "Share", h).clicked {
+            let p = self.path();
+            ui.defer(move || share::files(win, &[p]));
+        }
+        let (pw, ph) = if small { (60.0, 25.0) } else { (66.0, 28.0) };
+        let mid = r.center();
+        let gap = 7.0;
+        if pill(ui, id("copy"), rect(mid.x - pw / 2.0, mid.y - ph - gap / 2.0, pw, ph), "Copy", h).clicked {
+            self.act_copy(ui, ui.i.alt);
+        }
+        let label = if self.saved { "Saved" } else { "Save" };
+        if pill(ui, id("save"), rect(mid.x - pw / 2.0, mid.y + gap / 2.0, pw, ph), label, h).clicked {
+            self.act_save(ui, ui.i.alt);
+        }
+    }
+}
+
+fn round_button(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static str, a: f32) -> Resp {
+    let o = ui.interact(wid, r);
+    let k = 1.0 + 0.06 * o.h - 0.08 * o.p;
+    let b = Rect::centered(r.center(), r.w() * k, r.h() * k);
+    ui.c.circle(b.center(), b.w() / 2.0, rgb(0xdedee2).mix(Color::WHITE, o.h).alpha(a * 0.94));
+    ui.c.icon_w(icon, b, r.w() * 0.52, rgba(0x1c1c1f, a), 2.5);
+    ui.tooltip(&o, r, tip);
+    o
+}
+
+fn pill(ui: &mut Ui, wid: Id, r: Rect, label: &str, a: f32) -> Resp {
+    let o = ui.interact(wid, r);
+    let b = r.inset(0.9 * o.p - 0.6 * o.h);
+    ui.c.fill_round(b, b.h() / 2.0, rgb(0xdedee2).mix(Color::WHITE, o.h).alpha(a * 0.94));
+    ui.c.text(label, r, &ts(13.0, rgba(0x1c1c1f, a)).w(600).center());
+    o
+}
+
+/// Brings a capture from the history back as a card.
+pub fn show_entry(e: &Entry) {
+    if shows(&e.id) {
+        return;
+    }
+    if let Some(t) = e.thumb() {
+        add(e, &t, true);
+    }
+}
+pub fn restore_last() {
+    match history::list().iter().find(|e| !shows(&e.id)) {
+        Some(e) => show_entry(e),
+        None => toast::show("history", "No earlier capture in the history", ""),
+    }
+}

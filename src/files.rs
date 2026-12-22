@@ -1,0 +1,176 @@
+//! Image file encoding and decoding.
+
+use crate::gfx::Image;
+use std::path::Path;
+use windows::core::{Interface, GUID, HSTRING};
+use windows::Win32::Foundation::GENERIC_READ;
+use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::SHCreateMemStream;
+
+type Res<T> = Result<T, String>;
+fn e2s(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// PNG with a fast compression level. A 1440p screenshot takes some milliseconds.
+pub fn encode_png(img: &Image) -> Res<Vec<u8>> {
+    let mut out = Vec::with_capacity(img.px.len() / 4 + 1024);
+    let alpha = img.has_alpha();
+    {
+        let mut e = png::Encoder::new(&mut out, img.w, img.h);
+        e.set_color(if alpha { png::ColorType::Rgba } else { png::ColorType::Rgb });
+        e.set_depth(png::BitDepth::Eight);
+        e.set_compression(png::Compression::Fast);
+        e.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        let mut w = e.write_header().map_err(e2s)?;
+        let data = if alpha { img.to_rgba() } else { rgb_bytes(img) };
+        w.write_image_data(&data).map_err(e2s)?;
+        w.finish().map_err(e2s)?;
+    }
+    Ok(out)
+}
+
+fn rgb_bytes(img: &Image) -> Vec<u8> {
+    let mut v = vec![0u8; (img.w * img.h * 3) as usize];
+    for (d, s) in v.chunks_exact_mut(3).zip(img.px.chunks_exact(4)) {
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+    }
+    v
+}
+
+fn wic() -> Res<IWICImagingFactory> {
+    unsafe {
+        // The calling thread can be a new background thread without COM.
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(e2s)
+    }
+}
+
+fn encode_wic(img: &Image, container: &GUID, quality: f32) -> Res<Vec<u8>> {
+    use windows::Win32::System::Variant::VARIANT;
+    let run = || -> windows::core::Result<Vec<u8>> {
+        unsafe {
+            let f = wic().map_err(|_| windows::core::Error::empty())?;
+            let stream = SHCreateMemStream(None).ok_or_else(windows::core::Error::empty)?;
+            let enc = f.CreateEncoder(container, std::ptr::null())?;
+            enc.Initialize(&stream, WICBitmapEncoderNoCache)?;
+            let (mut frame, mut bag) = (None, None);
+            enc.CreateNewFrame(&mut frame, &mut bag)?;
+            let frame = frame.ok_or_else(windows::core::Error::empty)?;
+            if let Some(b) = &bag {
+                let mut name = HSTRING::from("ImageQuality").to_vec();
+                name.push(0);
+                let p = StructuredStorage::PROPBAG2 { pstrName: windows::core::PWSTR(name.as_mut_ptr()), ..Default::default() };
+                let _ = b.Write(1, &p, &VARIANT::from(quality));
+            }
+            frame.Initialize(bag.as_ref())?;
+            frame.SetSize(img.w, img.h)?;
+            let mut fmt = GUID_WICPixelFormat24bppBGR;
+            frame.SetPixelFormat(&mut fmt)?;
+            // JPEG has no alpha channel. Transparent pixels are placed on white.
+            let mut px = Vec::with_capacity((img.w * img.h * 3) as usize);
+            for p in img.px.chunks_exact(4) {
+                let k = 255 - p[3];
+                px.extend_from_slice(&[p[0].saturating_add(k), p[1].saturating_add(k), p[2].saturating_add(k)]);
+            }
+            frame.WritePixels(img.h, img.w * 3, &px)?;
+            frame.Commit()?;
+            enc.Commit()?;
+            let mut st = STATSTG::default();
+            stream.Stat(&mut st, STATFLAG_NONAME)?;
+            stream.Seek(0, STREAM_SEEK_SET, None)?;
+            let mut out = vec![0u8; st.cbSize as usize];
+            let mut n = 0u32;
+            stream.Read(out.as_mut_ptr() as _, out.len() as u32, Some(&mut n)).ok()?;
+            out.truncate(n as usize);
+            Ok(out)
+        }
+    };
+    run().map_err(e2s)
+}
+
+/// Encodes for the given file extension: png, jpg, webp or heic.
+pub fn encode(img: &Image, ext: &str) -> Res<Vec<u8>> {
+    match ext {
+        "jpg" | "jpeg" => encode_wic(img, &GUID_ContainerFormatJpeg, crate::settings::get().jpg_quality as f32 / 100.0),
+        "heic" => encode_wic(img, &GUID_ContainerFormatHeif, crate::settings::get().jpg_quality as f32 / 100.0),
+        "bmp" => encode_wic(img, &GUID_ContainerFormatBmp, 1.0),
+        "webp" => {
+            let mut out = vec![];
+            let alpha = img.has_alpha();
+            let (data, ct) = if alpha {
+                (img.to_rgba(), image_webp::ColorType::Rgba8)
+            } else {
+                (rgb_bytes(img), image_webp::ColorType::Rgb8)
+            };
+            image_webp::WebPEncoder::new(&mut out).encode(&data, img.w, img.h, ct).map_err(e2s)?;
+            Ok(out)
+        }
+        _ => encode_png(img),
+    }
+}
+
+pub fn save(img: &Image, path: &Path) -> Res<()> {
+    let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let b = encode(img, &ext)?;
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d).map_err(e2s)?;
+    }
+    std::fs::write(path, b).map_err(e2s)
+}
+
+fn from_decoder(f: &IWICImagingFactory, d: &IWICBitmapDecoder) -> windows::core::Result<Image> {
+    unsafe {
+        let frame = d.GetFrame(0)?;
+        // Photos can carry a rotation flag. It must apply before the pixels are used.
+        let turn = frame
+            .GetMetadataQueryReader()
+            .ok()
+            .and_then(|q| {
+                let mut v = windows::Win32::System::Com::StructuredStorage::PROPVARIANT::default();
+                q.GetMetadataByName(windows::core::w!("/app1/ifd/{ushort=274}"), &mut v).ok()?;
+                u16::try_from(&v).ok()
+            })
+            .unwrap_or(1);
+        let c = f.CreateFormatConverter()?;
+        c.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        let (mut w, mut h) = (0, 0);
+        c.GetSize(&mut w, &mut h)?;
+        let mut px = vec![0u8; (w as usize) * (h as usize) * 4];
+        c.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
+        let img = Image::new(w, h, px);
+        Ok(match turn {
+            3 => img.rotate(2),
+            6 => img.rotate(1),
+            8 => img.rotate(3),
+            _ => img,
+        })
+    }
+}
+
+pub fn decode(bytes: &[u8]) -> Res<Image> {
+    let f = wic()?;
+    unsafe {
+        let s = SHCreateMemStream(Some(bytes)).ok_or("no memory")?;
+        let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand).map_err(e2s)?;
+        from_decoder(&f, &d).map_err(e2s)
+    }
+}
+
+pub fn load(path: &Path) -> Res<Image> {
+    let f = wic()?;
+    unsafe {
+        let d = f
+            .CreateDecoderFromFilename(&HSTRING::from(path.as_os_str()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)
+            .map_err(e2s)?;
+        from_decoder(&f, &d).map_err(e2s)
+    }
+}
+
+#[allow(dead_code)]
+fn _iface(s: &IStream) -> bool {
+    s.cast::<ISequentialStream>().is_ok()
+}
