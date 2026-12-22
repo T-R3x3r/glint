@@ -9,6 +9,7 @@ use super::Line;
 use crate::gfx::{self, Color, Image, Pt, Rect};
 use std::cell::OnceCell;
 use std::f32::consts::TAU;
+use std::sync::OnceLock;
 use windows::core::{Interface, Result, HSTRING};
 use windows::Win32::Graphics::DirectWrite::*;
 
@@ -28,6 +29,13 @@ type Cell = [f32; N];
 pub fn improve(img: &Image, lines: Vec<Line>) -> Vec<Line> {
     let mut panels = Panels::new(img);
     let mut rest: Vec<Text> = lines.into_iter().map(|l| Text::new(img, l, &mut panels)).collect();
+    // The search for the periods takes the most time.
+    let n = rest.len().div_ceil(cores()).max(1);
+    std::thread::scope(|s| {
+        for part in rest.chunks(n) {
+            s.spawn(move || part.iter().for_each(|t| _ = t.ink.best()));
+        }
+    });
     let mut done = vec![];
     let mut fonts = None;
     let mut known: Vec<Known> = vec![];
@@ -59,6 +67,10 @@ pub fn improve(img: &Image, lines: Vec<Line>) -> Vec<Line> {
     }
     done.extend(rest.into_iter().map(|t| t.line));
     done
+}
+
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)
 }
 
 /// A line of the engine and what the picture shows at its position.
@@ -180,6 +192,7 @@ struct Profile {
     x: f32,
     sum: f32,
     chars: f32,
+    best: OnceLock<(f32, f32)>,
 }
 
 impl Profile {
@@ -187,7 +200,7 @@ impl Profile {
         let (x0, x1) = (l.rect.l.max(0.0) as usize, (l.rect.r.ceil() as usize).min(img.w as usize));
         let (y0, y1) = (l.rect.t.max(0.0) as usize, (l.rect.b.ceil() as usize).min(img.h as usize));
         let v: Vec<f32> = (x0..x1).map(|x| (y0..y1).map(|y| ink(img, x, y, back)).sum()).collect();
-        Profile { sum: v.iter().sum::<f32>().max(1.0), v, x: x0 as f32, chars: l.text.chars().count() as f32 }
+        Profile { sum: v.iter().sum::<f32>().max(1.0), v, x: x0 as f32, chars: l.text.chars().count() as f32, best: OnceLock::new() }
     }
     /// The strength and the phase of the period `p`.
     fn wave(&self, p: f32) -> (f32, f32) {
@@ -206,8 +219,10 @@ impl Profile {
     }
     /// The strongest period near the average width of a character.
     fn best(&self) -> (f32, f32) {
-        let mid = self.v.len() as f32 / self.chars.max(1.0);
-        strongest(mid * 0.84, mid * 1.2, 160, |p| self.power(p))
+        *self.best.get_or_init(|| {
+            let mid = self.v.len() as f32 / self.chars.max(1.0);
+            strongest(mid * 0.84, mid * 1.2, 160, |p| self.power(p))
+        })
     }
 }
 
@@ -379,7 +394,7 @@ impl Block {
 
     /// The font that agrees the best comes first.
     fn fonts<'f>(g: &Grid, fonts: Vec<&'f Font>, test: &[(i32, i32)]) -> Vec<(Fit, &'f Font)> {
-        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(fonts.len());
+        let n = cores().min(fonts.len());
         let jobs = std::sync::Mutex::new(fonts.into_iter());
         let work = || {
             let mut v = vec![];

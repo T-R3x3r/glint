@@ -31,7 +31,8 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
   appear only one time.
 - Text recognition on your computer. Tables keep their columns, so you can paste them into a
   spreadsheet. Code and terminal text keep each sign and the indentation, if the font is
-  installed, also when they are parts of a page with other text. QR codes also work.
+  installed, also when they are parts of a page with other text. The text of a long page is
+  complete. QR codes also work.
 - Correct colors on screens in HDR mode. Image files store the resolution of the screen, thus
   other apps show them in their original size.
 
@@ -139,6 +140,7 @@ Names: `all-in-one`, `capture-area`, `capture-window`, `capture-fullscreen`,
 `overlays-toggle`, `pins-toggle`, `settings`.
 
 `glint.exe --help` shows this list, and an unknown name gives an error with the nearest name.
+The exit code is 0, or 2 for a wrong command, parameter or file.
 `action` can be `copy`, `save`, `annotate`, `pin` or `overlay`. Links work only when *Allow the
 glint:// URL scheme* is on in the advanced settings.
 

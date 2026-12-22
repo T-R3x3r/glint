@@ -14,6 +14,7 @@ const SAME: &str = "cosvwxz";
 /// Corrects one line of words.
 pub fn line(img: &Image, words: Vec<Word>) -> Vec<Word> {
     let Some(l) = Ink::new(img, super::area(&words)) else { return words };
+    let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.dot(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.end(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.case(&w), ..w }).collect();
     l.spaces(words)
@@ -119,6 +120,17 @@ impl Ink {
         };
         let c = if capital { first.to_ascii_uppercase() } else { first.to_ascii_lowercase() };
         format!("{}{c}{}", &w.text[..start], &w.text[start + 1..])
+    }
+
+    /// A small point between words is not the large point of a list.
+    fn dot(&self, w: &Word) -> String {
+        if w.text != "•" {
+            return w.text.clone();
+        }
+        match self.extent(self.columns(w.rect), 0..self.base) {
+            Some((t, b)) if b - t < self.base as f32 * 0.27 => "·".into(),
+            _ => w.text.clone(),
+        }
     }
 
     /// A point is on the line, a hyphen is above it.

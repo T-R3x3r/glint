@@ -223,7 +223,7 @@ pub fn gif_size(src: &Source, p: &Project, f: Format, job: &SizeJob, changed: im
         let a = k as i64 * PART;
         let b = (a + PART).min(frames - 1);
         st.draw(at(a)).map_err(text)?;
-        w.jump(&st.read().map_err(text)?);
+        w.jump(&st.read().map_err(text)?, at(a));
         let before = count.0.get();
         for n in a + 1..=b {
             if job.cancel.load(Ordering::Relaxed) {

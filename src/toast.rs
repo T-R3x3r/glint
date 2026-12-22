@@ -20,6 +20,10 @@ pub fn show(icon: &'static str, title: &str, text: &str) {
 pub fn show_long(icon: &'static str, title: &str, text: &str) {
     show_for(icon, title, text, 4.0);
 }
+/// A message for the time of a longer task. The message with the result replaces it.
+pub fn busy(icon: &'static str, title: &str, text: &str) {
+    show_for(icon, title, text, 30.0);
+}
 pub fn error(title: &str, text: &str) {
     crate::log!("{title}: {text}");
     show_for("triangle-alert", title, &crate::util::plain_error(text), 4.5);

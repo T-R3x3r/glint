@@ -53,6 +53,11 @@ g "ocr?path=$HERE/screen/code.png"; sleep 2.5
 check "text recognition reads code exactly" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "    for word in text.split_whitespace() {\r\n        *map.entry(word).or_insert(0) += 1;"'
 g "ocr?path=$HERE/screen/guide.png"; sleep 3
 check "text recognition keeps prose and code blocks apart" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "cd parcel\r\nThen write a function that calculates the price of a parcel:\r\nfn price(kg: f64, zone: u8) -> f64 {\r\n    if kg <= 0.0 || zone > 10 {\r\n        return 0.0;\r\n    }"'
+g "ocr?path=$HERE/screen/page.png"
+for _ in $(seq 1 24); do grep -q "14:56" "$GLINT_DATA_DIR/glint.log" && break; sleep 0.5; done
+check "text recognition reads a long page to its end" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "Mara · 14:56\r\nYellow espresso guji page list close board price team team. Friday guji espresso\r\nblend today meeting check guji morning report.\r\nTomas · 14:03\r\nCustomer send chart label check."'
+check "a wrong command gives an exit code" '! g capture-everything 2> /dev/null && ! g "open?path=no-such-file.png" 2> /dev/null && g --version > /dev/null'
+sleep 0.5
 g "capture-area?x=99999&y=0&width=20&height=20"; sleep 0.5
 check "an area outside the screen makes no capture" '[ "$(files png | wc -l)" = 0 ]'
 
@@ -90,6 +95,10 @@ g "capture-area?x=100&y=100&width=1200&height=800&action=annotate"; sleep 1.8
 key Annotate T; click Annotate 560 300; text Annotate "A long sentence that does not fit into the space up to the right edge"; sleep 0.3
 key Annotate Esc; key Annotate Ctrl+S; sleep 1
 check "a long text continues on the next line" 'cat "$GLINT_DATA_DIR"/History/*/edit.glint | grep -qa "\"limit\""'
+fresh '{"welcomed":true,"sounds":false,"tool":"highlight"}'
+g "open?path=$HERE/screen/desk.png"; sleep 1.5
+drag Annotate 462 229 540 231; sleep 1.5; key Annotate Ctrl+C; sleep 1.5
+check "the highlighter snaps to the text" 'cat "$GLINT_DATA_DIR"/History/*/edit.glint | tr -d " \n" | grep -qa "\"bars\":\[{"'
 
 # A recording continues to exist when its process ends without a warning.
 fresh

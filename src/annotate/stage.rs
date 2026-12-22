@@ -6,6 +6,7 @@ use super::editor::*;
 use super::picker::checker;
 use super::render::*;
 use crate::gfx::*;
+use crate::ocr::Line;
 use crate::settings;
 use crate::ui::{edit, *};
 use std::cell::Cell;
@@ -401,18 +402,16 @@ impl Editor {
             }
             Tool::Highlight => {
                 let w = self.stroke();
-                let smart = s.smart_highlight && !ui.i.ctrl && self.line_at(m).is_some();
+                let snap = s.smart_highlight && !ui.i.ctrl;
+                let smart = snap && self.lines.as_ref().is_some_and(|l| line_at(l, m).is_some());
                 let i = self.st.add(Shape::Highlight { pts: vec![m], bars: vec![] }, s.hl_color, w);
+                if snap && self.lines.is_none() {
+                    self.early.push(i);
+                }
                 self.gesture = if smart { Gesture::Smart { id: i, from: m } } else { Gesture::Draw { id: Some(i), from: m } };
             }
             _ => self.gesture = Gesture::Draw { id: None, from: m },
         }
-    }
-
-    /// The index of the text line at the position.
-    fn line_at(&self, p: Pt) -> Option<usize> {
-        let l = self.lines.as_ref()?;
-        l.iter().position(|l| l.rect.inset2(-l.rect.h() * 0.7, -l.rect.h() * 0.3).contains(p))
     }
 
     fn drag(&mut self, ui: &mut Ui, m: Pt, shift: bool, alt: bool, k: f32) {
@@ -536,7 +535,7 @@ impl Editor {
             }
             Gesture::Smart { id: i, from } => {
                 let (i, from) = (*i, *from);
-                let bars = self.text_bars(from, m);
+                let bars = self.lines.as_ref().map_or(vec![], |l| text_bars(l, from, m));
                 if let Some(Shape::Highlight { bars: b, .. }) = self.st.obj_mut(i).map(|o| &mut o.shape) {
                     *b = bars;
                 }
@@ -544,53 +543,6 @@ impl Editor {
             _ => {}
         }
         ui.animating |= false;
-    }
-
-    /// The bars that cover the text between two positions.
-    fn text_bars(&self, a: Pt, b: Pt) -> Vec<Rect> {
-        let Some(lines) = &self.lines else { return vec![] };
-        let Some(first) = self.line_at(a) else { return vec![] };
-        let grow = |r: &Rect| r.inset2(-r.h() * 0.16, -r.h() * 0.17);
-        let fr = lines[first].rect;
-        // Lines of the same column between the two positions.
-        let near = |r: &Rect| r.l < fr.r + fr.h() * 2.0 && r.r > fr.l - fr.h() * 2.0;
-        let mut rows: Vec<Rect> = lines.iter().map(|l| l.rect).filter(near).collect();
-        rows.sort_by(|x, y| x.t.total_cmp(&y.t));
-        let row_of = |y: f32| {
-            let d = |r: &Rect| if y < r.t { r.t - y } else if y > r.b { y - r.b } else { 0.0 };
-            rows.iter().enumerate().min_by(|x, z| d(x.1).total_cmp(&d(z.1))).map_or(0, |x| x.0)
-        };
-        let (mut i, mut j) = (row_of(a.y), row_of(b.y));
-        let (mut p, mut q) = (a, b);
-        if j < i {
-            std::mem::swap(&mut i, &mut j);
-            std::mem::swap(&mut p, &mut q);
-        }
-        let mut out = vec![];
-        for (n, r) in rows.iter().enumerate().take(j + 1).skip(i) {
-            let g = grow(r);
-            let (mut l, mut e) = (g.l, g.r);
-            if i == j {
-                l = p.x.min(q.x);
-                e = p.x.max(q.x);
-            } else if n == i {
-                l = p.x;
-            } else if n == j {
-                e = q.x;
-            }
-            // The first letter is included when the pointer started close to it.
-            if (l - g.l).abs() < r.h() * 0.8 {
-                l = g.l;
-            }
-            if (e - g.r).abs() < r.h() * 0.5 {
-                e = g.r;
-            }
-            let bar = Rect { l: l.clamp(g.l, g.r), r: e.clamp(g.l, g.r), ..g };
-            if bar.w() > 1.0 {
-                out.push(bar);
-            }
-        }
-        out
     }
 
     fn release(&mut self, ui: &mut Ui) {
@@ -749,4 +701,55 @@ fn handle_cursor(h: Handle) -> Cursor {
         Handle::L | Handle::R | Handle::WrapL | Handle::WrapR => Cursor::SizeWE,
         _ => Cursor::Hand,
     }
+}
+
+/// The index of the text line at the position.
+pub fn line_at(lines: &[Line], p: Pt) -> Option<usize> {
+    lines.iter().position(|l| l.rect.inset2(-l.rect.h() * 0.7, -l.rect.h() * 0.3).contains(p))
+}
+
+/// The bars that cover the text between two positions.
+pub fn text_bars(lines: &[Line], a: Pt, b: Pt) -> Vec<Rect> {
+    let Some(first) = line_at(lines, a) else { return vec![] };
+    let grow = |r: &Rect| r.inset2(-r.h() * 0.16, -r.h() * 0.17);
+    let fr = lines[first].rect;
+    // Lines of the same column between the two positions.
+    let near = |r: &Rect| r.l < fr.r + fr.h() * 2.0 && r.r > fr.l - fr.h() * 2.0;
+    let mut rows: Vec<Rect> = lines.iter().map(|l| l.rect).filter(near).collect();
+    rows.sort_by(|x, y| x.t.total_cmp(&y.t));
+    let row_of = |y: f32| {
+        let d = |r: &Rect| if y < r.t { r.t - y } else if y > r.b { y - r.b } else { 0.0 };
+        rows.iter().enumerate().min_by(|x, z| d(x.1).total_cmp(&d(z.1))).map_or(0, |x| x.0)
+    };
+    let (mut i, mut j) = (row_of(a.y), row_of(b.y));
+    let (mut p, mut q) = (a, b);
+    if j < i {
+        std::mem::swap(&mut i, &mut j);
+        std::mem::swap(&mut p, &mut q);
+    }
+    let mut out = vec![];
+    for (n, r) in rows.iter().enumerate().take(j + 1).skip(i) {
+        let g = grow(r);
+        let (mut l, mut e) = (g.l, g.r);
+        if i == j {
+            l = p.x.min(q.x);
+            e = p.x.max(q.x);
+        } else if n == i {
+            l = p.x;
+        } else if n == j {
+            e = q.x;
+        }
+        // The first letter is included when the pointer started close to it.
+        if (l - g.l).abs() < r.h() * 0.8 {
+            l = g.l;
+        }
+        if (e - g.r).abs() < r.h() * 0.5 {
+            e = g.r;
+        }
+        let bar = Rect { l: l.clamp(g.l, g.r), r: e.clamp(g.l, g.r), ..g };
+        if bar.w() > 1.0 {
+            out.push(bar);
+        }
+    }
+    out
 }

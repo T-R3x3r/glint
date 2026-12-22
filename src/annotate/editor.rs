@@ -5,6 +5,7 @@ use super::doc::*;
 use super::picker::{panel, ColorPop, Pick};
 use super::render::{self, *};
 use super::side::{self, Side};
+use super::stage::{line_at, text_bars};
 use super::{background, project};
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
@@ -135,7 +136,10 @@ pub struct Editor {
     pub side: Option<Side>,
     pub pop: Pop,
     pub lines: Option<Vec<ocr::Line>>,
+    /// The picture that the text lines come from.
     lines_for: u64,
+    /// Strokes of the highlighter that started before the text lines were available.
+    pub early: Vec<u32>,
     pub drop_at: Option<Pt>,
     confirm: bool,
     anchors: [Rect; 4],
@@ -188,6 +192,7 @@ pub fn open_state(st: State, entry: Entry, origin: Option<PathBuf>, dirty: bool)
         pop: Pop::None,
         lines: None,
         lines_for: 0,
+        early: vec![],
         drop_at: None,
         confirm: false,
         anchors: [Rect::EMPTY; 4],
@@ -277,11 +282,40 @@ impl Editor {
                     w.with::<Editor, _>(|e| {
                         if e.lines_for == base {
                             e.lines = Some(v);
+                            e.snap_early();
                         }
                     });
                 }
             });
         });
+    }
+
+    /// Moves the strokes that started before the text lines were available to the text.
+    fn snap_early(&mut self) {
+        let Some(lines) = &self.lines else { return };
+        let mut early = std::mem::take(&mut self.early);
+        // A picture that is already stored does not change.
+        early.retain(|i| self.saved.obj(*i).is_none());
+        if let Gesture::Draw { id: Some(i), from } = self.gesture {
+            if early.contains(&i) && line_at(lines, from).is_some() {
+                self.gesture = Gesture::Smart { id: i, from };
+            }
+        }
+        // The change is a part of the stroke and not a step of its own.
+        for st in self.undo.iter_mut().chain(&mut self.redo).chain([&mut self.last, &mut self.st]) {
+            if st.base.id != self.lines_for {
+                continue;
+            }
+            for o in st.doc.objs.iter_mut().filter(|o| early.contains(&o.id)) {
+                if let Shape::Highlight { pts, bars } = &mut o.shape {
+                    let new = text_bars(lines, pts[0], pts[pts.len() - 1]);
+                    if bars.is_empty() && !new.is_empty() {
+                        pts.truncate(1);
+                        *bars = new;
+                    }
+                }
+            }
+        }
     }
 
     pub fn set_color(&mut self, c: Color) {
@@ -1604,6 +1638,9 @@ impl View for Editor {
         }
         self.keyboard(ui);
         self.context_picks(ui);
+        if self.tool == Tool::Highlight {
+            self.read_lines();
+        }
         self.stage(ui, stage);
         self.background_panel(ui, stage);
         self.toolbar(ui);

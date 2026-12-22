@@ -187,7 +187,10 @@ pub fn run(text: &str) {
         },
         "pin" | "pin-clipboard" => {
             let img = match c.get("path") {
-                Some(p) => crate::files::load(Path::new(p)).ok().map(|i| (i, Some(PathBuf::from(p)))),
+                Some(p) => match crate::files::load(Path::new(p)) {
+                    Ok(i) => Some((i, Some(PathBuf::from(p)))),
+                    Err(e) => return toast::error("The image could not be read", &e),
+                },
                 None => match clipboard::read_media() {
                     Some(clipboard::Pasted::Files(v)) => {
                         v.first().and_then(|p| crate::files::load(p).ok().map(|i| (i, Some(p.clone()))))
@@ -202,8 +205,9 @@ pub fn run(text: &str) {
             }
         }
         "add-quick-access-overlay" => {
-            if let Some(p) = c.get("path") {
-                add_to_overlay(Path::new(p));
+            match c.get("path") {
+                Some(p) => add_to_overlay(Path::new(p)),
+                None => toast::error("The file could not be opened", "The command needs the parameter path."),
             }
         }
         "overlays-save" => quick::save_all(),

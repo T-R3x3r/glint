@@ -2,6 +2,7 @@
 
 use crate::gfx::{rect, Rect};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Command {
@@ -28,6 +29,28 @@ impl Command {
     }
     pub fn num(&self, k: &str) -> Option<f32> {
         self.get(k)?.parse().ok()
+    }
+    /// The command as a text, with a full path for a file in the current folder.
+    pub fn text(&self) -> String {
+        let value = |k: &str, v: &str| match std::path::absolute(v) {
+            Ok(p) if k == "path" && !v.is_empty() => encode(&p.to_string_lossy()),
+            _ => encode(v),
+        };
+        let args: Vec<String> = self.args.iter().map(|(k, v)| format!("{}={}", encode(k), value(k, v))).collect();
+        if args.is_empty() { self.name.clone() } else { format!("{}?{}", self.name, args.join("&")) }
+    }
+    /// Finds the errors that are visible before the command runs. The error is a text for the user.
+    pub fn check(&self) -> Result<(), String> {
+        if !NAMES.iter().any(|n| n.0 == self.name) && !INTERNAL.contains(&self.name.as_str()) {
+            return Err(format!("Glint has no command \"{}\". \"glint.exe --help\" lists all commands.", self.name));
+        }
+        match self.get("path") {
+            _ if self.name == "test" => return Ok(()),
+            Some(p) if !Path::new(p).is_file() => return Err(format!("The file \"{p}\" does not exist.")),
+            None if self.name == "add-quick-access-overlay" => return Err("The command needs the parameter path.".into()),
+            _ => {}
+        }
+        self.area().map(|_| ())
     }
     /// The area from the parameters x, y, width and height. The error is a text for the user.
     pub fn area(&self) -> Result<Option<Rect>, String> {
@@ -78,13 +101,17 @@ const NAMES: &[(&str, &str)] = &[
     ("quit", "Stop Glint"),
 ];
 
+/// Commands that only the parts of Glint use.
+const INTERNAL: &[&str] = &["overlays-show", "pins-unlock", "welcome", "toggle-icons", "settings-changed", "warm", "test"];
+
 pub fn help() -> String {
     let mut s = format!("Glint {}\n\nglint.exe <command>[?name=value&name=value]\n\n", env!("CARGO_PKG_VERSION"));
     for (name, text) in NAMES {
         s += &format!("  {name:<26}{text}\n");
     }
     s += "\nx, y, width and height set the area of a capture in pixels.\n";
-    s + "action sets the next step: copy, save, annotate, pin or overlay.\n"
+    s += "action sets the next step: copy, save, annotate, pin or overlay.\n";
+    s + "The exit code is 0, or 2 for a wrong command, parameter or file.\n"
 }
 
 /// The command that the user probably means: the one that has the most special words of `name`.
@@ -147,6 +174,21 @@ mod tests {
         assert_eq!(similar("capture"), Some("capture-area"));
         assert_eq!(similar("record-gif"), Some("record"));
         assert_eq!(similar("xyz"), None);
+    }
+    #[test]
+    fn wrong_commands_have_an_error() {
+        let check = |s: &str| Command::parse(s).check().is_ok();
+        assert!(NAMES.iter().all(|n| check(n.0) || n.0 == "add-quick-access-overlay"));
+        assert!(check("capture-area?x=1&y=2&width=30&height=40") && check("open?path=Cargo.toml"));
+        for s in ["capture-everything", "open?path=no-such-file.png", "open?path=src", "capture-area?x=a", "add-quick-access-overlay"] {
+            assert!(!check(s), "{s}");
+        }
+    }
+    #[test]
+    fn a_file_in_the_current_folder_gets_its_full_path() {
+        let c = Command::parse(&Command::parse("ocr?path=a%20b.png&linebreaks=0").text());
+        assert_eq!(c.get("path").map(Path::new), Some(std::env::current_dir().unwrap().join("a b.png").as_path()));
+        assert_eq!((c.name.as_str(), c.get("linebreaks")), ("ocr", Some("0")));
     }
     #[test]
     fn wrong_areas_give_a_message() {

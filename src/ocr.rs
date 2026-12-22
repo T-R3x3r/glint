@@ -10,6 +10,7 @@ use windows::Storage::Streams::DataWriter;
 
 mod mono;
 mod refine;
+mod tiles;
 
 /// One line of text with its position in the image.
 #[derive(Clone, Debug)]
@@ -24,6 +25,9 @@ pub struct Line {
 pub fn capture(img: Image, scale: f32, breaks: Option<bool>) {
     let keep = crate::shot::SendBox(app::KeepAlive::new());
     let breaks = breaks.unwrap_or(settings::get().ocr_breaks);
+    if img.w as u64 * img.h as u64 > 6_000_000 {
+        toast::busy("scan-text", "Reading the text…", "A large picture can take some seconds.");
+    }
     std::thread::spawn(move || {
         util::com_thread();
         let code = qr(&img);
@@ -87,21 +91,41 @@ struct Word {
 /// Finds the lines of text. `scale` is the scale of the screen that the image comes from.
 /// With `code`, monospaced text is read exactly and each block of it is one line.
 pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
-    let max = OcrEngine::MaxImageDimension()? as f32;
-    let side = img.w.max(img.h) as f32;
-    let fit = |k: f32| f32::min((k / scale.max(0.5)).clamp(1.0, 4.0), max / side).min(6000.0 / side).max(0.05);
+    let max = (OcrEngine::MaxImageDimension()? as f32).min(6000.0);
     // The result changes with the size of the picture, and each size has other errors.
     // Thus three sizes vote. For a very large picture that takes too long.
-    let ks = [2.0, 3.0, 1.5].map(fit);
-    let large = img.w as f32 * img.h as f32 * ks[0] * ks[0] > 14e6;
-    let mut found = read(img, &ks[..if large { 1 } else { 3 }])?;
+    let size = |k: f32| (k / scale.max(0.5)).clamp(1.0, 4.0);
+    let sizes = |i: &Image| [2.0, 3.0, 1.5].map(|k| size(k).min(max / i.w.max(i.h) as f32));
+    let area = |i: &Image| i.w as f32 * i.h as f32 * size(2.0).powi(2);
+    let side = max / size(2.0) * 0.9;
+    let parts = tiles::split(img, side, side.min(20e6 / size(2.0).powi(2) / img.w as f32), 30.0 * scale.max(1.0));
+    let tile = |t: &tiles::Tile| -> Result<Vec<Line>> {
+        let part = if parts.len() > 1 { &cut(img, t.rect) } else { img };
+        let few = area(part) > 14e6 || area(img) > 60e6;
+        let core = t.core.offset(-t.rect.l, -t.rect.t);
+        let read = read(part, &sizes(part)[..if few { 1 } else { 3 }], Some(core))?;
+        Ok(read.into_iter().map(|l| Line { rect: l.rect.offset(t.rect.l, t.rect.t), ..l }).collect())
+    };
+    let mut found = vec![];
+    // More parts at the same time need too much memory.
+    for some in parts.chunks(4) {
+        let read = std::thread::scope(|s| {
+            let work = |t| {
+                util::com_thread();
+                tile(t)
+            };
+            let all: Vec<_> = some.iter().map(|t| s.spawn(move || work(t))).collect();
+            all.into_iter().filter_map(|t| t.join().ok()).collect::<Result<Vec<_>>>()
+        })?;
+        found.extend(read.into_iter().flatten());
+    }
     if code {
         found = mono::improve(img, found);
     }
     let mut todo: Vec<(Rect, u32)> = unread(img, &found).into_iter().map(|r| (r, 0)).collect();
     while let Some((r, depth)) = todo.pop() {
         let part = cut(img, r);
-        let read = read(&part, &ks)?;
+        let read = read(&part, &sizes(&part), None)?;
         // There are lines that the engine reads only in shorter parts.
         if read.is_empty() && depth < 4 && r.w() > r.h() * 3.0 {
             let x = r.l + gap(&part);
@@ -112,12 +136,19 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
     Ok(found)
 }
 
-/// Reads the picture in more than one size.
-fn read(img: &Image, sizes: &[f32]) -> Result<Vec<Line>> {
+/// Reads the picture in more than one size. With `core`, only the words inside this area count.
+fn read(img: &Image, sizes: &[f32], core: Option<Rect>) -> Result<Vec<Line>> {
     let runs: Vec<_> = sizes.iter().map(|k| start(img, *k)).collect::<Result<_>>()?;
     let mut all = vec![];
     for run in runs {
-        all.push(run()?.into_iter().map(|l| refine::line(img, l)).collect());
+        let mut lines = run()?;
+        if let Some(c) = core {
+            // The words of a line have different heights, but a line is never in two parts.
+            lines.retain(|l| (c.t..c.b).contains(&area(l).center().y));
+            lines.iter_mut().for_each(|l| l.retain(|w| (c.l..c.r).contains(&w.rect.center().x)));
+            lines.retain(|l| !l.is_empty());
+        }
+        all.push(lines.into_iter().map(|l| refine::line(img, l)).collect());
     }
     Ok(vote(&all))
 }
@@ -483,7 +514,10 @@ fn column_gap(lines: &[Line], h: f32) -> Option<f32> {
         let (few, many) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) };
         let level = |l: &&&Line| many.iter().any(|m| (m.rect.center().y - l.rect.center().y).abs() < h * 0.3);
         let shared = few.iter().filter(level).count() as f32 / few.len() as f32;
-        (long(&a) && long(&b)) || shared < 0.6
+        // The messages of a chat are left and right, but never beside each other.
+        let beside = |l: &&&Line| many.iter().any(|m| m.rect.b.min(l.rect.b) - m.rect.t.max(l.rect.t) > h * 0.2);
+        let chat = (few.iter().filter(beside).count() as f32) < few.len() as f32 * 0.3;
+        !chat && ((long(&a) && long(&b)) || shared < 0.6)
     })
 }
 
@@ -560,6 +594,13 @@ mod tests {
         let t = join(&v, true);
         let order: Vec<char> = t.lines().filter_map(|l| l.chars().last()).collect();
         assert_eq!(order, ['0', '1', '2', '3', '4', '5', '6', '7']);
+    }
+
+    #[test]
+    fn a_chat_is_not_two_columns() {
+        let v: Vec<Line> = (0..12).map(|i| line(&format!("message {i:02}"), if i / 3 % 2 == 0 { 0.0 } else { 300.0 }, i as f32 * 20.0 + (i / 3) as f32 * 10.0)).collect();
+        let t = join(&v, true);
+        assert!(t.lines().enumerate().all(|(i, l)| l.ends_with(&format!("{i:02}"))), "{t}");
     }
 
     #[test]

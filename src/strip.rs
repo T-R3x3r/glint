@@ -199,7 +199,13 @@ impl View for Strip {
         if n == 0 {
             let r = rect(0.0, 130.0, full.w(), 90.0);
             c.icon("history", Rect { b: r.t + 44.0, ..r }, 34.0, white(0.5));
-            c.text("No captures yet", Rect { t: r.t + 50.0, b: r.t + 74.0, ..r }, &ts(14.5, white(0.7)).w(500).center());
+            let none = match self.filter {
+                _ if self.all.is_empty() => "No captures yet",
+                1 => "No screenshots",
+                2 => "No videos",
+                _ => "No GIFs",
+            };
+            c.text(none, Rect { t: r.t + 50.0, b: r.t + 74.0, ..r }, &ts(14.5, white(0.7)).w(500).center());
         }
         if n > 0 {
             for (vk, d) in [(VK_LEFT, -1i32), (VK_RIGHT, 1), (VK_UP, -1), (VK_DOWN, 1), (VK_PRIOR, -5), (VK_NEXT, 5)] {

@@ -35,7 +35,10 @@ mod ui;
 mod util;
 mod worker;
 
-fn main() {
+use std::io::Write;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
     std::panic::set_hook(Box::new(|p| log!("{p}")));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = args.first().map(|s| s.as_str()).unwrap_or("");
@@ -56,11 +59,16 @@ fn main() {
                 ipc::to_worker(u.trim_start_matches("glint:").trim_start_matches('/'));
             }
         }
-        p if std::path::Path::new(p).is_file() => {
-            let full = std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
-            let full = full.to_string_lossy().trim_start_matches(r"\\?\").to_string();
-            ipc::to_worker(&format!("open?path={}", command::encode(&full)));
+        cmd => {
+            let file = cmd.contains('\\') || std::path::Path::new(cmd).is_file();
+            let c = command::Command::parse(&if file { format!("open?path={}", command::encode(cmd)) } else { cmd.to_string() });
+            ipc::to_worker(&c.text());
+            if let Err(e) = c.check() {
+                // The window of Glint shows the error also to users without a console.
+                let _ = writeln!(std::io::stderr(), "{e}");
+                return ExitCode::from(2);
+            }
         }
-        cmd => ipc::to_worker(cmd),
     }
+    ExitCode::SUCCESS
 }
