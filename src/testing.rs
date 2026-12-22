@@ -3,7 +3,7 @@
 //!
 //! Commands: `test?do=windows&out=file.json`, `test?do=snap&win=Title&out=file.png`,
 //! `test?do=mouse&win=Title&ev=click&x=10&y=20`, `test?do=key&win=Title&key=Ctrl%2BC`,
-//! `test?do=text&win=Title&text=abc`.
+//! `test?do=text&win=Title&text=abc`, `test?do=rec-down&x=1&y=2` for the recording input.
 
 use crate::capture::WindowInfo;
 use crate::command::Command;
@@ -129,6 +129,21 @@ pub fn run(c: &Command) {
                 }
             }
             None => crate::log!("test scene: no screen picture"),
+        }
+        return;
+    }
+    if let Some(ev) = what.strip_prefix("rec-") {
+        use crate::record::{audio::now, input};
+        let at = pt(c.num("x").unwrap_or(0.0), c.num("y").unwrap_or(0.0));
+        match ev {
+            "move" => input::inject_move(at),
+            "down" => input::inject(input::Raw::Down { t: now(), at, button: 0 }),
+            "up" => input::inject(input::Raw::Up { t: now(), button: 0 }),
+            _ => {
+                let keys: Vec<String> = c.get("keys").unwrap_or("").split('+').map(String::from).collect();
+                let shortcut = keys.len() > 1;
+                input::inject(input::Raw::Key { t: now(), keys, shortcut });
+            }
         }
         return;
     }

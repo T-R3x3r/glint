@@ -101,7 +101,7 @@ pub fn handle_keys(ui: &mut Ui, id: Id, s: &mut String, layout: Option<&IDWriteT
     for k in &ui.i.keys {
         let vk = VIRTUAL_KEY(k.vk);
         let sel = e.caret != e.anchor;
-        let mut mv = |e: &mut EditState, p: usize| {
+        let mv = |e: &mut EditState, p: usize| {
             e.caret = p;
             if !k.shift {
                 e.anchor = p;

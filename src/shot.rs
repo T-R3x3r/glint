@@ -130,6 +130,33 @@ fn finish(mut e: Entry, img: Image, png: Vec<u8>, todo: AfterCapture) {
     }
 }
 
+/// Continues with a finished recording.
+pub fn deliver_recording(mut e: Entry, thumb: Image, todo: AfterCapture) {
+    if todo.overlay {
+        quick::add(&e, &thumb, true);
+    }
+    if todo.copy && clipboard::copy_files(&[e.path()]) && !todo.overlay && !todo.edit {
+        toast::show("check", "Recording copied to clipboard", "");
+    }
+    if todo.save {
+        match save_copy(&mut e) {
+            Ok(p) => {
+                quick::saved(&e.id);
+                if !todo.overlay {
+                    toast::show("check", "Recording saved", &p.to_string_lossy());
+                }
+            }
+            Err(m) if m.is_empty() => {}
+            Err(m) => toast::error("The recording could not be saved", &m),
+        }
+    }
+    if todo.edit {
+        crate::studio::open_entry(e);
+    } else if settings::get().ask_name {
+        crate::prompt::rename(e, todo.copy);
+    }
+}
+
 /// The name for the next file, without an extension.
 pub fn next_name(title: &str, app: &str) -> String {
     let s = settings::get();

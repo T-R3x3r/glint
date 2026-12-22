@@ -9,16 +9,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 struct Countdown {
     total: f64,
-    done: Option<Box<dyn FnOnce()>>,
+    /// The value is true when the time ran out and false after a cancel.
+    done: Option<Box<dyn FnOnce(bool)>>,
     last: i32,
 }
 
 const SIZE: f32 = 172.0;
 
-/// Calls `done` after `secs` seconds. A click or the Esc key cancels the countdown.
-pub fn run(area: Rect, secs: u32, done: impl FnOnce() + 'static) {
+/// Calls `done` with true after `secs` seconds. A click or the Esc key cancels the
+/// countdown and calls it with false.
+pub fn run(area: Rect, secs: u32, done: impl FnOnce(bool) + 'static) {
     if secs == 0 {
-        return done();
+        return done(true);
     }
     let m = window::monitor_at(area.center());
     let q = SIZE * m.scale;
@@ -49,7 +51,7 @@ impl View for Countdown {
         if left <= 0.0 {
             ui.close = true;
             if let Some(f) = self.done.take() {
-                ui.defer(f);
+                ui.defer(move || f(true));
             }
             return;
         }
@@ -89,7 +91,9 @@ impl View for Countdown {
             c.text(&n.to_string(), b, &st);
         }
         if o.clicked || ui.key(VK_ESCAPE, "") {
-            self.done = None;
+            if let Some(f) = self.done.take() {
+                ui.defer(move || f(false));
+            }
             ui.close = true;
         }
     }

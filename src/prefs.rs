@@ -1273,7 +1273,7 @@ impl View for Welcome {
         });
         let mut next = false;
         if self.page == 1 {
-            let mut card = |ui: &mut Ui, y: f32, name: &str, title: &str, note: &str, v: &mut bool| {
+            let card = |ui: &mut Ui, y: f32, name: &str, title: &str, note: &str, v: &mut bool| {
                 let r = rect(cx - 240.0, y + up, 480.0, 62.0);
                 let o = ui.interact(id(name) ^ 9, r);
                 ui.c.fill_round(r, 14.0, white(0.09 + 0.03 * o.h));

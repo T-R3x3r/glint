@@ -197,7 +197,10 @@ impl Select {
         match mode {
             Mode::Timer => ui.defer(move || {
                 let secs = settings::get().timer_secs;
-                countdown::run(scr, secs, move || {
+                countdown::run(scr, secs, move |go| {
+                    if !go {
+                        return;
+                    }
                     if let Ok(img) = capture::screen(scr, settings::get().shot_cursor) {
                         shot::deliver(Shot { img, app: app_name, title, scale, rect: Some(scr) }, req.action.as_deref());
                     }

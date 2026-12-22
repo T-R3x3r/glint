@@ -18,6 +18,9 @@ impl Pt {
     pub fn v(self) -> Vector2 {
         Vector2 { X: self.x, Y: self.y }
     }
+    pub fn round(self) -> Pt {
+        pt(self.x.round(), self.y.round())
+    }
     pub fn len(self) -> f32 {
         (self.x * self.x + self.y * self.y).sqrt()
     }
