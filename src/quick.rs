@@ -195,6 +195,10 @@ pub fn update(e: &Entry, img: &Image) {
         c.progress = None;
     });
 }
+/// Uses new metadata after the user gave the capture another name.
+pub fn renamed(e: &Entry) {
+    by_id(&e.id, |c| c.e = e.clone());
+}
 pub fn shows(id: &str) -> bool {
     let mut hit = false;
     by_id(id, |_| hit = true);
@@ -399,7 +403,7 @@ impl Card {
                     }
                 });
             }
-            9 => ui.defer(move || util::open_path(&p)),
+            9 => ui.defer(move || crate::look::open(&p)),
             10 => {
                 let p = self.e.saved.clone().filter(|p| p.exists()).unwrap_or(p);
                 ui.defer(move || util::reveal(&p));

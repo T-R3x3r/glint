@@ -126,7 +126,7 @@ fn finish(mut e: Entry, img: Image, png: Vec<u8>, todo: AfterCapture) {
         }
     }
     if settings::get().ask_name {
-        crate::prompt::rename(e);
+        crate::prompt::rename(e, todo.copy);
     }
 }
 

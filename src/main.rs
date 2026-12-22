@@ -13,6 +13,7 @@ mod history;
 mod install;
 mod ipc;
 mod keys;
+mod look;
 mod ocr;
 mod pin;
 mod prefs;

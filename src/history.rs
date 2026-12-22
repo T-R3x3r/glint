@@ -141,10 +141,9 @@ pub fn of_file(p: &Path) -> Option<Entry> {
 /// Deletes entries that are older than the limit in the settings.
 pub fn clean() {
     let days = crate::settings::get().history_days as u64;
-    if days == 0 {
-        return;
-    }
-    let limit = crate::util::unix_ms().saturating_sub(days * 86_400_000);
+    // Without a history, the files stay for some hours, because the clipboard can point to them.
+    let keep = if days == 0 { 6 * 3_600_000 } else { days * 86_400_000 };
+    let limit = crate::util::unix_ms().saturating_sub(keep);
     for e in list() {
         if e.created < limit {
             e.delete();
