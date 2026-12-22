@@ -3,11 +3,13 @@
 //! Pictures stay on the GPU: the video processor converts BGRA to NV12 with BT.709 colors
 //! and the hardware encoder reads the same texture. When that path is not available, the
 //! CPU converts the pictures for the software encoder.
+//!
+//! The files are written in fragments. `finish` turns them into regular files.
 
 use crate::capture::stream::read_texture;
 use crate::gfx::*;
 use std::mem::ManuallyDrop;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use windows::core::{Interface, Result, GUID, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
@@ -112,6 +114,17 @@ impl Converter {
         }
     }
 
+    /// Sets the color matrix of the source: BT.601 or BT.709, with limited or full range.
+    pub fn source_colors(&self, bt601: bool, full: bool) {
+        let c = match (bt601, full) {
+            (true, false) => DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601,
+            (true, true) => DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601,
+            (false, false) => DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
+            (false, true) => DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709,
+        };
+        unsafe { self.ctx.VideoProcessorSetStreamColorSpace1(&self.vp, 0, c) }
+    }
+
     /// Limits the part of the source that is used. Decoders pad their pictures.
     pub fn source_rect(&self, w: u32, h: u32) {
         let r = windows::Win32::Foundation::RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
@@ -131,19 +144,71 @@ pub struct Spec {
     pub fps: u32,
     /// Number of audio channels. Zero makes a silent file.
     pub channels: u32,
+    /// Number of audio tracks, 1 or 2.
+    pub tracks: u32,
     /// 0 to 100.
     pub quality: u32,
     /// The caller delivers pictures at the speed of the real time and must never wait.
     pub live: bool,
 }
 
+/// An audio stream of a writer.
+struct Sound {
+    writer: IMFSinkWriter,
+    stream: u32,
+    channels: u32,
+}
+
+impl Sound {
+    fn add(writer: &IMFSinkWriter, channels: u32) -> Result<Sound> {
+        unsafe {
+            let t = MFCreateMediaType()?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+            t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
+            t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+            t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
+            t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
+            t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, if channels == 1 { 16_000 } else { 24_000 })?;
+            let stream = writer.AddStream(&t)?;
+            writer.SetInputMediaType(stream, &pcm_type(channels)?, None)?;
+            Ok(Sound { writer: writer.clone(), stream, channels })
+        }
+    }
+
+    /// Adds interleaved 16-bit samples.
+    fn write(&self, pcm: &[i16], time: i64) -> Result<()> {
+        unsafe {
+            let bytes = std::mem::size_of_val(pcm) as u32;
+            let buf = MFCreateMemoryBuffer(bytes)?;
+            let mut p = std::ptr::null_mut();
+            buf.Lock(&mut p, None, None)?;
+            std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, p, bytes as usize);
+            buf.Unlock()?;
+            buf.SetCurrentLength(bytes)?;
+            let s = MFCreateSample()?;
+            s.AddBuffer(&buf)?;
+            s.SetSampleTime(time)?;
+            s.SetSampleDuration(pcm.len() as i64 / self.channels as i64 * SEC / RATE as i64)?;
+            self.writer.WriteSample(self.stream, &s)
+        }
+    }
+}
+
+/// The file that holds the second audio track until the end of the recording. The system
+/// writes only one audio track into a video file.
+pub fn second_track(video: &Path) -> PathBuf {
+    video.with_extension("track2")
+}
+
 pub struct Mp4 {
     g: Gfx,
+    path: PathBuf,
     writer: IMFSinkWriter,
     video: u32,
-    audio: u32,
+    sounds: Vec<Sound>,
     input: Input,
     spec: Spec,
+    pictures: u64,
 }
 
 impl Mp4 {
@@ -167,7 +232,7 @@ impl Mp4 {
             let a = attributes(6)?;
             a.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hw as u32)?;
             a.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, spec.live as u32)?;
-            a.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+            a.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_FMPEG4)?;
             let mgr = if hw { Some(device_manager(g)?) } else { None };
             if let Some(m) = &mgr {
                 a.SetUnknown(&MF_SINK_WRITER_D3D_MANAGER, m)?;
@@ -208,17 +273,16 @@ impl Mp4 {
                 writer.SetInputMediaType(video, &nv12, None)?;
             }
 
-            let mut audio = 0;
+            let mut sounds = vec![];
             if spec.channels > 0 {
-                let t = MFCreateMediaType()?;
-                t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-                t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
-                t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-                t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, spec.channels)?;
-                t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, if spec.channels == 1 { 16_000 } else { 24_000 })?;
-                audio = writer.AddStream(&t)?;
-                writer.SetInputMediaType(audio, &pcm_type(spec.channels)?, None)?;
+                sounds.push(Sound::add(&writer, spec.channels)?);
+                if spec.tracks > 1 {
+                    let a = attributes(1)?;
+                    a.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_FMPEG4)?;
+                    let w = MFCreateSinkWriterFromURL(&HSTRING::from(second_track(path).as_path()), None, &a)?;
+                    sounds.push(Sound::add(&w, spec.channels)?);
+                    w.BeginWriting()?;
+                }
             }
 
             let input = match &mgr {
@@ -237,7 +301,7 @@ impl Mp4 {
                 None => Input::Cpu,
             };
             writer.BeginWriting()?;
-            Ok(Mp4 { g: g.clone(), writer, video, audio, input, spec })
+            Ok(Mp4 { g: g.clone(), path: path.into(), writer, video, sounds, input, spec, pictures: 0 })
         }
     }
 
@@ -284,33 +348,36 @@ impl Mp4 {
             sample.SetSampleTime(time)?;
             sample.SetSampleDuration(dur)?;
             self.writer.WriteSample(self.video, &sample)?;
+            self.pictures += 1;
             Ok(true)
         }
     }
 
-    /// Adds interleaved 16-bit samples.
-    pub fn audio(&mut self, pcm: &[i16], time: i64) -> Result<()> {
-        if self.spec.channels == 0 || pcm.is_empty() {
-            return Ok(());
-        }
-        unsafe {
-            let bytes = std::mem::size_of_val(pcm) as u32;
-            let buf = MFCreateMemoryBuffer(bytes)?;
-            let mut p = std::ptr::null_mut();
-            buf.Lock(&mut p, None, None)?;
-            std::ptr::copy_nonoverlapping(pcm.as_ptr() as *const u8, p, bytes as usize);
-            buf.Unlock()?;
-            buf.SetCurrentLength(bytes)?;
-            let s = MFCreateSample()?;
-            s.AddBuffer(&buf)?;
-            s.SetSampleTime(time)?;
-            s.SetSampleDuration(pcm.len() as i64 / self.spec.channels as i64 * SEC / RATE as i64)?;
-            self.writer.WriteSample(self.audio, &s)
+    /// Adds interleaved 16-bit samples to an audio track.
+    pub fn audio(&mut self, track: usize, pcm: &[i16], time: i64) -> Result<()> {
+        match self.sounds.get(track) {
+            Some(s) if !pcm.is_empty() => s.write(pcm, time),
+            _ => Ok(()),
         }
     }
 
-    pub fn finish(self) -> Result<()> {
-        unsafe { self.writer.Finalize() }
+    /// Writes the rest of the data and makes a regular file.
+    pub fn finish(self) -> std::result::Result<(), String> {
+        let Mp4 { path, writer, sounds, input, pictures, .. } = self;
+        if pictures == 0 {
+            return Err("No picture was recorded.".into());
+        }
+        let e = |e: windows::core::Error| e.message().to_string();
+        unsafe {
+            for s in sounds.iter().skip(1) {
+                s.writer.Finalize().map_err(e)?;
+            }
+            writer.Finalize().map_err(e)?;
+        }
+        let extra = if sounds.len() > 1 { vec![second_track(&path)] } else { vec![] };
+        // The writers keep the files open until they are released.
+        drop((sounds, writer, input));
+        crate::mp4::finish(&path, &extra).map(|_| ()).map_err(|e| e.to_string())
     }
 }
 

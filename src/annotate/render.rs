@@ -705,6 +705,12 @@ pub fn draw(c: &Canvas, st: &State) {
     }
 }
 
+/// The size of the final image.
+pub fn out_size(st: &State) -> (f32, f32) {
+    let (p, _) = placement(st);
+    st.doc.bg.exact().unwrap_or((p.w, p.h))
+}
+
 /// Renders the final image.
 pub fn flatten(st: &State) -> Result<Image, String> {
     let plain = st.doc.objs.is_empty() && !st.doc.bg.active();
@@ -713,10 +719,12 @@ pub fn flatten(st: &State) -> Result<Image, String> {
     }
     let r = st.doc.area.round();
     if plain && r.intersect(&st.base.rect()) == r {
-        return Ok(st.base.crop(r));
+        return Ok(st.base.crop(r).with_scale(st.base.scale()));
     }
     let (p, _) = placement(st);
-    render_image(p.w.round() as u32, p.h.round() as u32, |c| draw(c, st)).map_err(|e| e.to_string())
+    let img = render_image(p.w.round() as u32, p.h.round() as u32, |c| draw(c, st)).map_err(|e| e.to_string())?;
+    let (w, h) = out_size(st);
+    Ok(img.resize(w.round() as u32, h.round() as u32).with_scale(st.base.scale()))
 }
 
 /// The radius of window corners in Windows 11, for a monitor with a scale of 100 %.

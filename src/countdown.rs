@@ -27,10 +27,20 @@ pub fn run(area: Rect, secs: u32, done: impl FnOnce(bool) + 'static) {
     let r = Rect::centered(area.center(), q, q).clamp_into(&m.rect).round();
     let v = Countdown { total: secs as f64, done: Some(Box::new(done)), last: secs as i32 + 1 };
     match window::open(Opts { exclude: true, ..Opts::popup(r) }, Box::new(v)) {
+        // Tests must not take keys from the user.
+        Ok(_) if crate::testing::headless() => {}
         Ok(w) => unsafe {
             let _ = RegisterHotKey(Some(w.hwnd), 1, HOT_KEY_MODIFIERS(0), VK_ESCAPE.0 as u32);
         },
         Err(e) => crate::log!("countdown: {e}"),
+    }
+}
+
+/// Closes an open countdown. Its function is not called.
+pub fn cancel() {
+    if let Some(w) = window::find::<Countdown>() {
+        w.with::<Countdown, _>(|c| c.done = None);
+        w.close();
     }
 }
 

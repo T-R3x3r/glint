@@ -48,10 +48,13 @@ pub struct Project {
     pub cursor_style: u32,
     pub cursor_smooth: bool,
     pub cursor_idle: bool,
+    /// Hides the cursor while the user types text.
+    pub cursor_typing: bool,
     pub press: bool,
     pub ripple: bool,
     pub ripple_color: Color,
     pub ripple_size: f32,
+    pub ripple_filled: bool,
 
     pub keys: bool,
     pub keys_all: bool,
@@ -92,10 +95,12 @@ impl Default for Project {
             cursor_style: 0,
             cursor_smooth: true,
             cursor_idle: false,
+            cursor_typing: true,
             press: true,
             ripple: false,
             ripple_color: rgb(0x0a7aff),
             ripple_size: 0.5,
+            ripple_filled: false,
             keys: true,
             keys_all: false,
             keys_size: 0.4,
@@ -187,10 +192,15 @@ impl Project {
     /// Adds a zoom for each group of clicks.
     pub fn zoom_to_clicks(&mut self, ev: &Events, secs: f64) {
         let mut v: Vec<Zoom> = vec![];
-        for c in ev.clicks.iter().filter(|c| c.button == 0) {
-            let (a, b) = ((c.t as f64 - 0.7).max(0.0), (c.t as f64 + 1.7).min(secs));
+        let clicks = ev.clicks.iter().filter(|c| c.button == 0).map(|c| (c.t as f64, false));
+        let mut all: Vec<(f64, bool)> = clicks.chain(ev.keys.iter().filter(|k| !k.shortcut).map(|k| (k.t as f64, true))).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (t, typed) in all {
+            let (a, b) = ((t - 0.7).max(0.0), (t + 1.7).min(secs));
             match v.last_mut() {
                 Some(z) if a - z.b < 1.2 => z.b = b,
+                // Text without a click before it has no known position.
+                _ if typed => {}
                 _ => v.push(Zoom { a, b, level: 1.8, ..Default::default() }),
             }
         }
@@ -228,5 +238,16 @@ mod tests {
         assert!(p.zooms[0].a < 2.0 && p.zooms[0].b > 4.0);
         p.zoom_to_clicks(&ev, 20.0);
         assert_eq!(p.zooms.len(), 2);
+    }
+
+    #[test]
+    fn typing_keeps_the_zoom() {
+        let key = |t: f32| crate::record::events::Key { t, keys: vec!["A".into()], shortcut: false };
+        let clicks = vec![Click { t: 2.0, up: 2.1, ..Default::default() }];
+        let ev = Events { clicks, keys: vec![key(0.1), key(3.0), key(5.0), key(7.0), key(15.0)], ..Default::default() };
+        let mut p = Project::default();
+        p.zoom_to_clicks(&ev, 20.0);
+        assert_eq!(p.zooms.len(), 1);
+        assert!((p.zooms[0].a - 1.3).abs() < 0.01 && (p.zooms[0].b - 8.7).abs() < 0.01);
     }
 }

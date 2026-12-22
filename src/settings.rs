@@ -35,6 +35,8 @@ pub struct Settings {
     pub after_rec: AfterCapture,
     pub hide_icons: bool,
     pub shortcuts: BTreeMap<String, String>,
+    /// Letters of the editor tools that differ from the default. An empty text removes the letter.
+    pub tool_keys: BTreeMap<String, String>,
 
     pub qa_right: bool,
     pub qa_follow_mouse: bool,
@@ -86,11 +88,15 @@ pub struct Settings {
     pub rec_max_h: u32,
     pub rec_1x: bool,
     pub rec_mono: bool,
+    /// The microphone and the computer sound go to separate audio tracks.
+    pub rec_split_audio: bool,
+    /// New studio recordings start with zooms at the clicks.
+    pub auto_zoom: bool,
     pub rec_sys_audio: bool,
     pub rec_mic: String,
     pub rec_camera: String,
     pub cam_size: f32,
-    /// "circle", "square", "rounded" or "rect".
+    /// "circle", "square", "rounded", "rect" or "vertical".
     pub cam_shape: String,
     pub cam_flip: bool,
     pub gif_fps: u32,
@@ -202,6 +208,7 @@ impl Default for Settings {
             after_shot: AfterCapture::default(),
             after_rec: AfterCapture::default(),
             hide_icons: false,
+            tool_keys: BTreeMap::new(),
             shortcuts: ACTIONS.iter().filter(|a| !a.3.is_empty()).map(|a| (a.0.to_string(), a.3.to_string())).collect(),
             qa_right: false,
             qa_follow_mouse: true,
@@ -245,6 +252,8 @@ impl Default for Settings {
             rec_max_h: 0,
             rec_1x: false,
             rec_mono: false,
+            rec_split_audio: false,
+            auto_zoom: true,
             rec_sys_audio: true,
             rec_mic: String::new(),
             rec_camera: String::new(),

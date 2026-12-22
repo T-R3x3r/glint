@@ -38,26 +38,55 @@ pub struct ToolInfo {
     pub tool: Tool,
     pub name: &'static str,
     pub icon: &'static str,
-    tip: &'static str,
-    key: char,
 }
-const fn ti(tool: Tool, name: &'static str, icon: &'static str, tip: &'static str, key: char) -> ToolInfo {
-    ToolInfo { tool, name, icon, tip, key }
+const fn ti(tool: Tool, name: &'static str, icon: &'static str) -> ToolInfo {
+    ToolInfo { tool, name, icon }
 }
 pub const TOOLS: [ToolInfo; 12] = [
-    ti(Tool::Select, "select", "f-cursor", "Select\tV", 'V'),
-    ti(Tool::Rect, "rect", "square", "Rectangle\tR", 'R'),
-    ti(Tool::RectFill, "rect-fill", "f-square", "Filled Rectangle\tF", 'F'),
-    ti(Tool::Ellipse, "ellipse", "circle", "Ellipse\tE", 'E'),
-    ti(Tool::Line, "line", "slash", "Line\tL", 'L'),
-    ti(Tool::Arrow, "arrow", "arrow-down-left", "Arrow\tA", 'A'),
-    ti(Tool::Text, "text", "f-text", "Text\tT", 'T'),
-    ti(Tool::Redact, "redact", "f-pixelate", "Pixelate / Blur\tX", 'X'),
-    ti(Tool::Spotlight, "spotlight", "f-spotlight", "Spotlight\tS", 'S'),
-    ti(Tool::Counter, "counter", "f-counter", "Counter\tN", 'N'),
-    ti(Tool::Pencil, "pencil", "pencil", "Pencil\tP", 'P'),
-    ti(Tool::Highlight, "highlight", "f-highlighter", "Highlighter\tH", 'H'),
+    ti(Tool::Select, "select", "f-cursor"),
+    ti(Tool::Rect, "rect", "square"),
+    ti(Tool::RectFill, "rect-fill", "f-square"),
+    ti(Tool::Ellipse, "ellipse", "circle"),
+    ti(Tool::Line, "line", "slash"),
+    ti(Tool::Arrow, "arrow", "arrow-down-left"),
+    ti(Tool::Text, "text", "f-text"),
+    ti(Tool::Redact, "redact", "f-pixelate"),
+    ti(Tool::Spotlight, "spotlight", "f-spotlight"),
+    ti(Tool::Counter, "counter", "f-counter"),
+    ti(Tool::Pencil, "pencil", "pencil"),
+    ti(Tool::Highlight, "highlight", "f-highlighter"),
 ];
+
+/// The editor functions with a one-letter shortcut: name, label and default letter.
+pub const TOOL_KEYS: [(&str, &str, char); 15] = [
+    ("select", "Select", 'V'),
+    ("rect", "Rectangle", 'R'),
+    ("rect-fill", "Filled Rectangle", 'F'),
+    ("ellipse", "Ellipse", 'E'),
+    ("line", "Line", 'L'),
+    ("arrow", "Arrow", 'A'),
+    ("text", "Text", 'T'),
+    ("redact", "Pixelate / Blur", 'X'),
+    ("spotlight", "Spotlight", 'S'),
+    ("counter", "Counter", 'N'),
+    ("pencil", "Pencil", 'P'),
+    ("highlight", "Highlighter", 'H'),
+    ("crop", "Crop and Resize", 'C'),
+    ("add-image", "Add Image", 'I'),
+    ("background", "Background", 'B'),
+];
+/// The letter of an editor function. The settings contain only the letters that the user changed.
+pub fn tool_key(s: &settings::Settings, name: &str) -> Option<char> {
+    match s.tool_keys.get(name) {
+        Some(k) => k.chars().next(),
+        None => TOOL_KEYS.iter().find(|t| t.0 == name).map(|t| t.2),
+    }
+}
+/// The label of an editor function with its letter, for a tooltip.
+fn tool_tip(name: &str) -> String {
+    let label = TOOL_KEYS.iter().find(|t| t.0 == name).map_or("", |t| t.1);
+    tool_key(&settings::get(), name).map_or(label.to_string(), |k| format!("{label}\t{k}"))
+}
 
 /// Stroke widths in units of the original screen.
 pub const WIDTHS: [f32; 6] = [2.0, 3.0, 4.0, 6.0, 9.0, 14.0];
@@ -547,16 +576,18 @@ impl Editor {
         let mut round = |ui: &mut Ui, name: &str, b: IconBtn| {
             let r = rect(x, cy - 15.0, 38.0, 30.0);
             x += 45.0;
-            (ui.icon_button(id(name), r, b.bg().size(17.0)), r)
+            let o = ui.icon_button(id(name), r, b.bg().size(17.0));
+            ui.tooltip(&o, r, &tool_tip(name));
+            (o, r)
         };
-        if round(ui, "crop", ib("crop", "Crop and Resize\tC")).0.clicked {
+        if round(ui, "crop", ib("crop", "")).0.clicked {
             self.start_crop();
         }
-        let (o, r) = round(ui, "add-image", ib("image-plus", "Add Image\tI"));
+        let (o, r) = round(ui, "add-image", ib("image-plus", ""));
         if o.clicked {
             self.image_menu(ui, r);
         }
-        if round(ui, "background", ib("f-bg", "Background\tB").on(self.side.is_some())).0.clicked {
+        if round(ui, "background", ib("f-bg", "").on(self.side.is_some())).0.clicked {
             self.toggle_side(ui);
         }
         if let Some(n) = ui.menu_pick(id("add-image")) {
@@ -589,7 +620,7 @@ impl Editor {
                 _ => 16.5,
             };
             ui.c.icon_w(t.icon, r, size, th.text.mix(Color::WHITE, on), 2.2);
-            ui.tooltip(&o, r, t.tip);
+            ui.tooltip(&o, r, &tool_tip(t.name));
             if o.clicked {
                 self.set_tool(t.tool);
             }
@@ -674,7 +705,7 @@ impl Editor {
                     ui.c.text("A", q.inset(-4.0), &ts(16.0, th.text).w(l.weight).font(l.family).center());
                 }
                 Tool::Redact => ui.c.icon(REDACTS[style as usize % 4].2, q, 16.0, th.text),
-                Tool::Spotlight => ui.c.icon(if style == 1 { "circle" } else { "square-round-corner" }, q, 15.0, th.text),
+                Tool::Spotlight => ui.c.icon(if style == 1 { "circle" } else { "square-rounded" }, q, 15.0, th.text),
                 Tool::Ellipse => ui.c.icon(if style == 1 { "f-circle" } else { "circle" }, q, 15.0, th.text),
                 _ => {
                     let s = ["123", "ABC", "abc", "I II"][style as usize % 4];
@@ -860,7 +891,7 @@ impl Editor {
                 match kind {
                     Tool::Arrow => arrow_icon(ui.c, Rect::centered(ic.center(), 20.0, 18.0), i as u32, fg, 2.0),
                     Tool::Redact => ui.c.icon(REDACTS[i].2, ic, 17.0, fg),
-                    Tool::Spotlight => ui.c.icon(["square-round-corner", "circle"][i], ic, 16.0, fg),
+                    Tool::Spotlight => ui.c.icon(["square-rounded", "circle"][i], ic, 16.0, fg),
                     Tool::Ellipse => ui.c.icon(["circle", "f-circle"][i], ic, 16.0, fg),
                     Tool::Counter => {
                         let c = pt(ic.center().x, q.center().y);
@@ -978,14 +1009,19 @@ impl Editor {
         }
 
         let (w, h) = (self.st.doc.area.w().round(), self.st.doc.area.h().round());
-        let label = format!("{w:.0} × {h:.0}");
+        let (ow, oh) = super::render::out_size(&self.st);
+        let label = format!("{:.0} × {:.0}", ow.round(), oh.round());
         let (lw, _) = ui.c.measure(&label, &ts(12.5, th.text2), 0.0);
         let r = rect(z.r + 8.0, cy - 14.0, lw + 20.0, 28.0);
         let o = ui.interact(id("dims"), r);
         self.anchors[3] = r;
         ui.c.fill_round(r, 14.0, th.ctl_hover.alpha(o.h));
         ui.c.text(&label, r, &ts(12.5, th.text2.mix(th.text, o.h)).center());
-        ui.tooltip(&o, r, "Resize Image");
+        if self.st.doc.bg.active() {
+            ui.tooltip(&o, r, &format!("Resize Image\t{w:.0} × {h:.0} without the background"));
+        } else {
+            ui.tooltip(&o, r, "Resize Image");
+        }
         if o.pressed {
             self.end_edit();
             self.pop = match self.pop {
@@ -1264,24 +1300,26 @@ impl Editor {
             }
             return;
         }
-        for t in &TOOLS {
-            if ui.key_ch(t.key, "") {
-                self.set_tool(t.tool);
+        let cfg = settings::get();
+        for (name, ..) in &TOOL_KEYS {
+            if !tool_key(&cfg, name).is_some_and(|k| ui.key_ch(k, "")) {
+                continue;
+            }
+            match *name {
+                "crop" => self.start_crop(),
+                "add-image" => self.image_menu_pick(ui, 0),
+                "background" => self.toggle_side(ui),
+                _ => {
+                    if let Some(t) = TOOLS.iter().find(|t| t.name == *name) {
+                        self.set_tool(t.tool);
+                    }
+                }
             }
         }
         for n in 0..6u8 {
             if ui.key_ch((b'1' + n) as char, "") {
                 self.set_step(n as usize);
             }
-        }
-        if ui.key_ch('C', "") {
-            self.start_crop();
-        }
-        if ui.key_ch('B', "") {
-            self.toggle_side(ui);
-        }
-        if ui.key_ch('I', "") {
-            self.image_menu_pick(ui, 0);
         }
         if ui.key_ch('Z', "c") {
             self.step_history(true);

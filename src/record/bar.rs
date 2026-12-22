@@ -349,7 +349,8 @@ impl View for Cam {
             });
             self.place(ui, n);
         }
-        const SHAPES: [(&str, &str); 4] = [("rounded", "Rounded"), ("circle", "Circle"), ("rect", "Rectangle"), ("square", "Square")];
+        const SHAPES: [(&str, &str); 5] =
+            [("rounded", "Rounded"), ("circle", "Circle"), ("square", "Square"), ("rect", "Rectangle"), ("vertical", "Vertical")];
         if o.rclicked && full == 0.0 {
             let items = SHAPES.iter().map(|s| MenuItem::new(s.1).check(s.0 == self.shape)).collect();
             ui.open_menu(id("shape"), Rect::centered(ui.i.mouse, 1.0, 1.0), items, 130.0);

@@ -51,6 +51,8 @@ pub struct Events {
     pub keys: Vec<Key>,
     /// Changes of the camera picture between its small form (0) and the complete area (1).
     pub cam_full: Vec<(f32, f32)>,
+    /// The user did not want the computer sound, but it was recorded for later use.
+    pub computer_off: bool,
 }
 
 impl Events {
@@ -68,7 +70,10 @@ impl Events {
         serde_json::from_slice(&std::fs::read(dir.join("events.json")).ok()?).ok()
     }
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        std::fs::write(dir.join("events.json"), serde_json::to_vec(self).unwrap_or_default())
+        // The recorder saves the list again and again. A crash must not leave half a file.
+        let tmp = dir.join(format!("events-{:x}.part", crate::util::random()));
+        std::fs::write(&tmp, serde_json::to_vec(self).unwrap_or_default())?;
+        std::fs::rename(&tmp, dir.join("events.json"))
     }
     /// The position and the shape at a time.
     pub fn pointer(&self, t: f32) -> Option<(f32, f32, i16)> {

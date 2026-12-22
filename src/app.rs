@@ -57,6 +57,11 @@ fn wake() {
     }
 }
 
+/// Runs the jobs that wait in the queue now instead of at the next message.
+pub fn run_waiting_jobs() {
+    run_jobs();
+}
+
 fn run_jobs() {
     loop {
         let job = LOCAL.with(|q| q.borrow_mut().pop_front());
@@ -172,8 +177,14 @@ pub fn run() {
     unsafe {
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            let paint = m.message == WM_PAINT;
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
+            // Paint messages come before timer messages. A window with an endless animation
+            // would stop all timers.
+            while paint && PeekMessageW(&mut m, None, WM_TIMER, WM_TIMER, PM_REMOVE).as_bool() {
+                DispatchMessageW(&m);
+            }
         }
     }
 }

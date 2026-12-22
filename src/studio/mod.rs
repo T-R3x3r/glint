@@ -57,6 +57,26 @@ pub fn open_file(p: &Path) {
     load(e, p.to_path_buf());
 }
 
+/// The first picture of a video or GIF file, its size and its length in seconds.
+pub fn first_picture(p: &Path) -> Result<(Image, u32, u32, f64), String> {
+    if is_gif(p) {
+        let file = std::fs::File::open(p).map_err(|e| e.to_string())?;
+        let mut d = gif::DecodeOptions::new().read_info(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+        let mut time = 0u64;
+        while let Ok(Some(f)) = d.next_frame_info() {
+            time += f.delay as u64;
+        }
+        let img = crate::files::load(p)?;
+        return Ok((img.clone(), img.w, img.h, time as f64 / 100.0));
+    }
+    let err = |e: windows::core::Error| e.message().to_string();
+    let g = Gfx::new().map_err(err)?;
+    let mut r = Reader::open(&g, p).map_err(err)?;
+    let f = r.at(0.0).map_err(err)?.ok_or("The file contains no pictures.")?;
+    let img = read_texture(&g, &f.tex, f.w, f.h).map_err(err)?;
+    Ok((img, f.w, f.h, r.secs))
+}
+
 fn is_gif(p: &Path) -> bool {
     p.extension().is_some_and(|x| x.eq_ignore_ascii_case("gif"))
 }
@@ -144,7 +164,7 @@ fn gif_to_video(p: &Path, to: &Path) -> Result<(), String> {
     let tex = texture(&g, ow, oh, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).map_err(err)?;
     let bmp = c.surface_bitmap(&tex.cast().map_err(err)?, true).map_err(err)?;
     const FPS: u32 = 50;
-    let mut m = Mp4::create(&g, to, Spec { w: ow, h: oh, fps: FPS, channels: 0, quality: 90, live: false }).map_err(err)?;
+    let mut m = Mp4::create(&g, to, Spec { w: ow, h: oh, fps: FPS, channels: 0, tracks: 1, quality: 90, live: false }).map_err(err)?;
     let mut px = vec![0u8; w * h * 4];
     let (mut n, mut end) = (0i64, 0i64);
     while let Some(f) = d.read_next_frame().map_err(|e| e.to_string())? {
@@ -179,14 +199,15 @@ fn gif_to_video(p: &Path, to: &Path) -> Result<(), String> {
             _ => {}
         }
     }
-    m.finish().map_err(err)
+    m.finish()
 }
 
 /// The settings for a video that was not edited before.
 fn fresh_project(src: &Source) -> Project {
     let s = settings::get();
-    Project {
+    let mut p = Project {
         clips: vec![Clip { a: 0.0, b: src.secs }],
+        vol_computer: if src.ev.computer_off { 0.0 } else { 1.0 },
         keys_all: s.keys_all,
         keys_size: s.keys_size,
         keys_light: s.keys_light,
@@ -198,7 +219,11 @@ fn fresh_project(src: &Source) -> Project {
         cam_shape: s.cam_shape.clone(),
         cam_flip: s.cam_flip,
         ..Default::default()
+    };
+    if s.auto_zoom && src.raw {
+        p.zoom_to_clicks(&src.ev, src.secs);
     }
+    p
 }
 
 /// What happens with a finished export.

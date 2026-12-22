@@ -1,5 +1,6 @@
 //! Still capture of the screen, of single windows and of the mouse pointer.
 
+mod hdr;
 pub mod stream;
 
 use crate::gfx::*;
@@ -90,6 +91,11 @@ pub fn screen(r: Rect, with_cursor: bool) -> Result<Image> {
         let ok = BitBlt(d.dc, 0, 0, w, h, Some(src), r.l as i32, r.t as i32, SRCCOPY | CAPTUREBLT);
         ReleaseDC(None, src);
         ok?;
+        for m in crate::ui::window::monitors().iter().filter(|m| m.rect.intersects(&r) && hdr::white(m.handle).is_some()) {
+            if let Some(i) = hdr::still(m.handle) {
+                copy_part(d.bytes(), &r, &i, &m.rect);
+            }
+        }
         if pointer {
             let hot = hotspot(ci.hCursor).unwrap_or((0, 0));
             let (x, y) = (ci.ptScreenPos.x - r.l as i32 - hot.0, ci.ptScreenPos.y - r.t as i32 - hot.1);
@@ -101,6 +107,18 @@ pub fn screen(r: Rect, with_cursor: bool) -> Result<Image> {
         p[3] = 255;
     }
     Ok(Image::new(w as u32, h as u32, px))
+}
+
+/// Copies the picture of a screen at `at` into the pixels of the area `r`.
+fn copy_part(px: &mut [u8], r: &Rect, img: &Image, at: &Rect) {
+    let part = r.intersect(at).intersect(&rect(at.l, at.t, img.w as f32, img.h as f32));
+    let n = part.w().max(0.0) as usize * 4;
+    for y in 0..part.h().max(0.0) as usize {
+        let to = ((part.t - r.t) as usize + y) * r.w() as usize * 4 + (part.l - r.l) as usize * 4;
+        let from = (part.l - at.l) as usize * 4;
+        let row = img.row((part.t - at.t) as u32 + y as u32);
+        px[to..to + n].copy_from_slice(&row[from..from + n]);
+    }
 }
 
 fn hotspot(c: HCURSOR) -> Option<(i32, i32)> {
@@ -254,9 +272,8 @@ pub fn windows() -> Vec<WindowInfo> {
 /// Captures one window with its transparent corners, also when other windows cover it.
 pub fn window(hwnd: isize) -> Result<Image> {
     let g = gfx();
-    let item = stream::item_for_window(HWND(hwnd as _))?;
     let mut out = None;
-    let s = stream::Stream::start(g, &item, false, None)?;
+    let s = stream::Stream::of_window(g, HWND(hwnd as _))?;
     let end = std::time::Instant::now() + std::time::Duration::from_millis(700);
     while std::time::Instant::now() < end {
         if let Some(f) = s.next() {

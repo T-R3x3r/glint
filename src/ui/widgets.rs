@@ -233,7 +233,14 @@ impl Ui<'_> {
             self.m.focus = Some(id);
             edit::select_all(self, id, s);
         }
+        if self.enabled {
+            self.m.fields_next.push((self.layer, id));
+        }
         let focus = self.m.focus == Some(id);
+        if focus && self.m.select == Some(id) {
+            self.m.select = None;
+            edit::select_all(self, id, s);
+        }
         let f = self.anim(id ^ 0x55, if focus { 1.0 } else { 0.0 }, 24.0);
         self.c.fill_round(r, 7.0, th.field);
         self.c.hairline_round(r, 7.0, th.line);
@@ -249,6 +256,14 @@ impl Ui<'_> {
             }
             if self.key(VK_ESCAPE, "") {
                 self.m.focus = None;
+            }
+            let back = self.key(VK_TAB, "s");
+            if back || self.key(VK_TAB, "") {
+                let v: Vec<Id> = self.m.fields.iter().filter(|f| f.0 == self.layer).map(|f| f.1).collect();
+                if let Some(at) = v.iter().position(|f| *f == id) {
+                    self.m.focus_next = Some(v[(at + if back { v.len() - 1 } else { 1 }) % v.len()]);
+                    self.animating = true;
+                }
             }
         }
         let mut st2 = st;

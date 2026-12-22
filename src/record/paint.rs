@@ -93,15 +93,16 @@ pub fn camera_radius(shape: &str, r: Rect) -> f32 {
         "circle" => s / 2.0,
         "square" => s * 0.04,
         "rect" => s * 0.09,
+        "vertical" => s * 0.12,
         _ => s * 0.2,
     }
 }
 /// The aspect ratio of the camera picture.
 pub fn camera_ratio(shape: &str) -> f32 {
-    if shape == "rect" {
-        16.0 / 9.0
-    } else {
-        1.0
+    match shape {
+        "rect" => 16.0 / 9.0,
+        "vertical" => 3.0 / 4.0,
+        _ => 1.0,
     }
 }
 

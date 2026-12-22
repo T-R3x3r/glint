@@ -68,6 +68,7 @@ pub fn deliver(shot: Shot, action: Option<&str>) {
     if s.border && !img.has_alpha() {
         img = with_border(&img);
     }
+    img = img.with_scale(scale);
     let preset = s.presets.iter().find(|p| !shot.held.plain && !s.auto_preset.is_empty() && p.name == s.auto_preset);
     let bg = preset.map_or(shot.bg, |p| p.bg.clone());
     let mut doc = None;

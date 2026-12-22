@@ -9,7 +9,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -20,6 +20,8 @@ const TIMER_TRIM: usize = 21;
 
 thread_local! {
     static RECORDING: Cell<bool> = const { Cell::new(false) };
+    /// The process id of the worker that records.
+    static WATCHED: Cell<u32> = const { Cell::new(0) };
     static PAUSED: Cell<bool> = const { Cell::new(false) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     /// Commands of the registered shortcuts. The position is the hotkey id.
@@ -49,7 +51,8 @@ pub fn main(quiet: bool) {
     tray(hwnd, NIM_ADD);
     register_keys(hwnd);
     let s = settings::get();
-    if s.keep_warm {
+    // A new worker also restores a recording that a power failure interrupted.
+    if s.keep_warm || !crate::history::unfinished().is_empty() {
         ipc::to_worker("warm");
     }
     if !s.welcomed {
@@ -73,6 +76,9 @@ fn on_command(text: &str) {
         }
         "recording" => {
             RECORDING.set(c.get("on") == Some("1"));
+            if let Some(pid) = c.get("pid").and_then(|p| p.parse().ok()) {
+                watch(pid);
+            }
             PAUSED.set(c.get("paused") == Some("1"));
             tray(hwnd, NIM_MODIFY);
         }
@@ -85,6 +91,31 @@ fn on_command(text: &str) {
         }
         _ => {}
     }
+}
+
+/// Waits for the end of the worker that records. After a crash a new worker restores the
+/// recording.
+fn watch(pid: u32) {
+    if WATCHED.replace(pid) == pid {
+        return;
+    }
+    std::thread::spawn(move || {
+        unsafe {
+            let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return };
+            WaitForSingleObject(p, INFINITE);
+            let _ = CloseHandle(p);
+        }
+        app::post(move || {
+            if WATCHED.get() == pid {
+                WATCHED.set(0);
+                if RECORDING.replace(false) {
+                    crate::log!("the recording process ended without a message");
+                    tray(ipc::hub(), NIM_MODIFY);
+                    ipc::to_worker("warm");
+                }
+            }
+        });
+    });
 }
 
 fn hook(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
@@ -217,6 +248,9 @@ fn unregister_keys(h: HWND) {
 
 fn register_keys(h: HWND) {
     unregister_keys(h);
+    if crate::testing::headless() {
+        return;
+    }
     let s = settings::get();
     let mut blocked = vec![];
     KEYS.with(|keys| {

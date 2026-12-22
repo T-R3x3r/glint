@@ -23,6 +23,10 @@ pub fn encode_png(img: &Image) -> Res<Vec<u8>> {
         e.set_depth(png::BitDepth::Eight);
         e.set_compression(png::Compression::Fast);
         e.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+        if let Some(d) = img.dpi() {
+            let n = (d / 0.0254).round() as u32;
+            e.set_pixel_dims(Some(png::PixelDimensions { xppu: n, yppu: n, unit: png::Unit::Meter }));
+        }
         let mut w = e.write_header().map_err(e2s)?;
         let data = if alpha { img.to_rgba() } else { rgb_bytes(img) };
         w.write_image_data(&data).map_err(e2s)?;
@@ -68,6 +72,9 @@ fn encode_wic(img: &Image, container: &GUID, quality: f32) -> Res<Vec<u8>> {
             }
             frame.Initialize(bag.as_ref())?;
             frame.SetSize(img.w, img.h)?;
+            if let Some(d) = img.dpi() {
+                let _ = frame.SetResolution(d as f64, d as f64);
+            }
             // The encoder answers with the pixel format that it accepts.
             let mut fmt = GUID_WICPixelFormat24bppBGR;
             frame.SetPixelFormat(&mut fmt)?;
@@ -173,12 +180,15 @@ fn from_decoder(f: &IWICImagingFactory, d: &IWICBitmapDecoder) -> windows::core:
         let mut px = vec![0u8; (w as usize) * (h as usize) * 4];
         c.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
         let img = Image::new(w, h, px);
-        Ok(match turn {
+        let img = match turn {
             3 => img.rotate(2),
             6 => img.rotate(1),
             8 => img.rotate(3),
             _ => img,
-        })
+        };
+        let (mut dx, mut dy) = (0.0, 0.0);
+        let _ = frame.GetResolution(&mut dx, &mut dy);
+        Ok(img.with_scale(dx as f32 / 96.0))
     }
 }
 

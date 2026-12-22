@@ -1,5 +1,6 @@
 //! Continuous capture of a monitor or a window with Windows Graphics Capture.
 
+use super::hdr;
 use crate::gfx::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -16,11 +17,11 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::WinRT::Direct3D11::*;
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
-pub fn item_for_window(h: HWND) -> Result<GraphicsCaptureItem> {
+fn item_for_window(h: HWND) -> Result<GraphicsCaptureItem> {
     let i = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
     unsafe { i.CreateForWindow(h) }
 }
-pub fn item_for_monitor(m: HMONITOR) -> Result<GraphicsCaptureItem> {
+fn item_for_monitor(m: HMONITOR) -> Result<GraphicsCaptureItem> {
     let i = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
     unsafe { i.CreateForMonitor(m) }
 }
@@ -70,10 +71,19 @@ pub struct Stream {
 unsafe impl Send for Stream {}
 
 impl Stream {
-    pub fn start(g: &Gfx, item: &GraphicsCaptureItem, cursor: bool, min_interval_100ns: Option<i64>) -> Result<Stream> {
+    pub fn of_monitor(g: &Gfx, m: HMONITOR, cursor: bool, min_interval_100ns: Option<i64>) -> Result<Stream> {
+        Self::start(g, &item_for_monitor(m)?, cursor, min_interval_100ns, hdr::white(m))
+    }
+    pub fn of_window(g: &Gfx, h: HWND) -> Result<Stream> {
+        Self::start(g, &item_for_window(h)?, false, None, None)
+    }
+
+    /// `white` is the brightness of normal white when the source has linear light values.
+    fn start(g: &Gfx, item: &GraphicsCaptureItem, cursor: bool, min_interval_100ns: Option<i64>, white: Option<f32>) -> Result<Stream> {
+        let tone = white.map(|w| hdr::ToneMap::new(g, w)).transpose()?;
         let dev: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&g.dxgi)? }.cast()?;
         let size = item.Size()?;
-        let fmt = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+        let fmt = if tone.is_some() { DirectXPixelFormat::R16G16B16A16Float } else { DirectXPixelFormat::B8G8R8A8UIntNormalized };
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&dev, fmt, 3, size)?;
         let session = pool.CreateCaptureSession(item)?;
         let _ = session.SetIsCursorCaptureEnabled(cursor);
@@ -86,6 +96,7 @@ impl Stream {
         let (sh, g2) = (shared.clone(), g.clone());
         let current = Mutex::new(size);
         let dev2 = Agile(dev.clone());
+        let tone = Mutex::new(tone);
         let on_frame = move |p: &Direct3D11CaptureFramePool| -> Result<()> {
             let Ok(f) = p.TryGetNextFrame() else { return Ok(()) };
             let cs: SizeInt32 = f.ContentSize()?;
@@ -96,9 +107,12 @@ impl Stream {
             let (w, h) = ((cs.Width.max(1) as u32).min(d.Width), (cs.Height.max(1) as u32).min(d.Height));
             // The pool reuses its textures. A private copy stays valid for the reader.
             let tex = texture(&g2, w, h, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET)?;
-            unsafe {
-                let b = D3D11_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
-                g2.ctx.CopySubresourceRegion(&tex, 0, 0, 0, 0, &src, 0, Some(&b));
+            match &*tone.lock().unwrap() {
+                Some(t) => t.run(&src, &tex)?,
+                None => unsafe {
+                    let b = D3D11_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
+                    g2.ctx.CopySubresourceRegion(&tex, 0, 0, 0, 0, &src, 0, Some(&b));
+                },
             }
             let time = f.SystemRelativeTime()?.Duration;
             *sh.latest.lock().unwrap() = Some(Frame { texture: tex, w, h, time });

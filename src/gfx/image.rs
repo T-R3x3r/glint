@@ -1,7 +1,7 @@
 //! A CPU image: premultiplied BGRA, 8 bits per channel, tightly packed rows.
 
 use super::geom::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub struct ImageData {
@@ -10,6 +10,8 @@ pub struct ImageData {
     pub px: Vec<u8>,
     pub id: u64,
     alpha: std::sync::OnceLock<bool>,
+    /// The scale factor of the source monitor as bits of a float. Zero means unknown.
+    scale: AtomicU32,
 }
 
 #[derive(Clone)]
@@ -27,7 +29,20 @@ impl std::ops::Deref for Image {
 impl Image {
     pub fn new(w: u32, h: u32, px: Vec<u8>) -> Image {
         debug_assert_eq!(px.len(), (w * h * 4) as usize);
-        Image(Arc::new(ImageData { w, h, px, id: NEXT_ID.fetch_add(1, Ordering::Relaxed), alpha: Default::default() }))
+        Image(Arc::new(ImageData { w, h, px, id: NEXT_ID.fetch_add(1, Ordering::Relaxed), alpha: Default::default(), scale: AtomicU32::new(0) }))
+    }
+    /// Sets the scale factor of the source monitor. Image files store it as their resolution.
+    pub fn with_scale(self, k: f32) -> Image {
+        self.0.scale.store(k.to_bits(), Ordering::Relaxed);
+        self
+    }
+    /// The scale factor of the source monitor, or zero when it is not known.
+    pub fn scale(&self) -> f32 {
+        f32::from_bits(self.0.scale.load(Ordering::Relaxed))
+    }
+    /// The resolution for image files in dots per inch. 96 is the standard of Windows.
+    pub fn dpi(&self) -> Option<f32> {
+        Some(self.scale() * 96.0).filter(|d| *d > 97.0 && *d < 1000.0)
     }
     pub fn solid(w: u32, h: u32, c: Color) -> Image {
         let q = |v: f32| (v * c.a * 255.0).round() as u8;
@@ -114,7 +129,7 @@ impl Image {
                 out[d..d + 4].copy_from_slice(&self.px[s..s + 4]);
             }
         }
-        Image::new(nw as u32, nh as u32, out)
+        Image::new(nw as u32, nh as u32, out).with_scale(self.scale())
     }
     pub fn flip(&self, horizontal: bool) -> Image {
         let s = self.stride();
@@ -130,7 +145,7 @@ impl Image {
                 out.extend_from_slice(row);
             }
         }
-        Image::new(self.w, self.h, out)
+        Image::new(self.w, self.h, out).with_scale(self.scale())
     }
     /// High quality resize on the GPU.
     pub fn resize(&self, w: u32, h: u32) -> Image {

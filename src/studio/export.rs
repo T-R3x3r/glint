@@ -89,7 +89,7 @@ pub fn run(src: &Source, p: &Project, tracks: &Tracks, f: Format, to: PathBuf, j
     let mut sink = if f.gif {
         Sink::Gif(GifWriter::create(&to, w, h, f.quality as f32 / 100.0)?)
     } else {
-        let s = Spec { w, h, fps: f.fps, channels: if sound { 2 } else { 0 }, quality: f.quality, live: false };
+        let s = Spec { w, h, fps: f.fps, channels: if sound { 2 } else { 0 }, tracks: 1, quality: f.quality, live: false };
         Sink::Video(Mp4::create(&g, &to, s).map_err(e)?)
     };
     let scene = Scene { src, p, motion: &mo, steps: 16, fine: true };
@@ -126,7 +126,7 @@ pub fn run(src: &Source, p: &Project, tracks: &Tracks, f: Format, to: PathBuf, j
                 while sound && heard * SEC / (RATE as i64) < ft + fd && heard < (total * RATE as f64) as i64 {
                     mix(p, tracks, heard, &mut buf);
                     let pcm: Vec<i16> = buf.iter().map(|v| to_i16(*v)).collect();
-                    m.audio(&pcm, heard * SEC / RATE as i64).map_err(e)?;
+                    m.audio(0, &pcm, heard * SEC / RATE as i64).map_err(e)?;
                     heard += buf.len() as i64 / 2;
                 }
             }
@@ -135,7 +135,7 @@ pub fn run(src: &Source, p: &Project, tracks: &Tracks, f: Format, to: PathBuf, j
         job.done.store(((n + 1) as f32 / frames as f32).to_bits(), Ordering::Relaxed);
     }
     match sink {
-        Sink::Video(m) => m.finish().map_err(e)?,
+        Sink::Video(m) => m.finish()?,
         Sink::Gif(w) => w.finish(total)?,
     }
     let thumb = thumb.ok_or("The video has no pictures.")?;

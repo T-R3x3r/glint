@@ -67,7 +67,16 @@ impl Entry {
         if let Ok(b) = serde_json::to_vec_pretty(self) {
             if let Err(e) = std::fs::write(self.dir().join("meta.json"), b) {
                 crate::log!("history entry could not be saved: {e}");
+                return;
             }
+        }
+        let _ = std::fs::remove_file(self.dir().join(MARK));
+    }
+    /// Notes that a recording into this entry starts. `save_meta` removes the note.
+    pub fn mark_unfinished(&self) {
+        let m = Mark { process: std::process::id(), entry: self.clone() };
+        if let Ok(b) = serde_json::to_vec_pretty(&m) {
+            let _ = std::fs::write(self.dir().join(MARK), b);
         }
     }
     pub fn save_thumb(&self, img: &Image) {
@@ -82,6 +91,39 @@ impl Entry {
             let _ = std::fs::remove_dir_all(self.dir());
         }
     }
+    /// Moves the capture to the recycle bin. The user can restore it there, and it then
+    /// appears in the history again.
+    pub fn trash(&self) {
+        if self.id.is_empty() {
+            return;
+        }
+        if !crate::testing::headless() {
+            crate::util::recycle(&self.dir());
+        }
+        // Some drives have no recycle bin.
+        self.delete();
+    }
+}
+
+/// The file name of the note about a running recording.
+const MARK: &str = "recording.json";
+
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    process: u32,
+    entry: Entry,
+}
+
+/// Recordings of other processes that ended without their last steps.
+pub fn unfinished() -> Vec<Entry> {
+    let Ok(rd) = std::fs::read_dir(root()) else { return vec![] };
+    rd.flatten()
+        .filter_map(|d| {
+            let m: Mark = serde_json::from_slice(&std::fs::read(d.path().join(MARK)).ok()?).ok()?;
+            let id = d.file_name().to_string_lossy().to_string();
+            (m.process != std::process::id() && !d.path().join("meta.json").exists()).then_some(Entry { id, ..m.entry })
+        })
+        .collect()
 }
 
 /// Creates an entry with a new id. The caller fills and saves it.
@@ -138,7 +180,8 @@ pub fn of_file(p: &Path) -> Option<Entry> {
     load(&d.file_name()?.to_string_lossy())
 }
 
-/// Deletes entries that are older than the limit in the settings.
+/// Deletes entries that are older than the limit in the settings, and leftovers of
+/// interrupted exports. No other window or task may use the history at this time.
 pub fn clean() {
     let days = crate::settings::get().history_days as u64;
     // Without a history, the files stay for some hours, because the clipboard can point to them.
@@ -147,6 +190,20 @@ pub fn clean() {
     for e in list() {
         if e.created < limit {
             e.delete();
+        }
+    }
+    let day = std::time::Duration::from_secs(24 * 3600);
+    let old = |p: &Path| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > day));
+    for d in std::fs::read_dir(root()).into_iter().flatten().flatten() {
+        let has = |n: &str| d.path().join(n).exists();
+        if !has("meta.json") && !has(MARK) && old(&d.path()) {
+            let _ = std::fs::remove_dir_all(d.path());
+            continue;
+        }
+        for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+            if f.file_name().to_string_lossy().starts_with("render-") && old(&f.path()) {
+                let _ = std::fs::remove_file(f.path());
+            }
         }
     }
 }

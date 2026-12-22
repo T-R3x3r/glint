@@ -67,6 +67,8 @@ fn dib(img: &Image) -> Vec<u8> {
         biBitCount: 32,
         biCompression: BI_RGB.0,
         biSizeImage: img.px.len() as u32,
+        biXPelsPerMeter: img.dpi().map_or(0, |d| (d / 0.0254).round() as i32),
+        biYPelsPerMeter: img.dpi().map_or(0, |d| (d / 0.0254).round() as i32),
         ..Default::default()
     };
     let mut v = Vec::with_capacity(40 + img.px.len());
@@ -181,7 +183,6 @@ pub enum Pasted {
     Image(Image),
 }
 
-/// Reads an image or a list of files from the clipboard.
 /// A number that changes with each new clipboard content.
 pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }

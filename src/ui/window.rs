@@ -157,7 +157,23 @@ thread_local! {
 
 const CLASS: PCWSTR = w!("GlintWindow");
 const TIMER_WAKE: usize = 1;
-const TIMER_HEADLESS: usize = 2;
+
+thread_local! {
+    /// Hidden windows of a test run that need a new frame.
+    static HEADLESS: RefCell<Vec<isize>> = const { RefCell::new(vec![]) };
+}
+
+/// Draws each waiting window one time. One common timer treats all windows equally; separate
+/// timers would let busy windows stop the others.
+unsafe extern "system" fn headless_frames(_: HWND, _: u32, timer: usize, _: u32) {
+    let _ = KillTimer(None, timer);
+    for h in HEADLESS.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+        if let Some(w) = get(h) {
+            w.queued.set(false);
+            w.frame();
+        }
+    }
+}
 
 pub fn count() -> usize {
     WINDOWS.with(|m| m.borrow().len())
@@ -371,11 +387,24 @@ impl WinCore {
             });
         }
     }
+    /// Removes the window at once. Only for the end of the process.
+    pub fn destroy(&self) {
+        self.closing.set(true);
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
     pub fn invalidate(&self) {
         if testing::headless() {
             // Hidden windows get no paint messages.
             if !self.queued.replace(true) {
-                unsafe { SetTimer(Some(self.hwnd), TIMER_HEADLESS, 10, None) };
+                let first = HEADLESS.with(|q| {
+                    q.borrow_mut().push(self.hwnd.0 as isize);
+                    q.borrow().len() == 1
+                });
+                if first {
+                    unsafe { SetTimer(None, 0, 10, Some(headless_frames)) };
+                }
             }
             return;
         }
@@ -776,12 +805,6 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         WM_ERASEBKGND => Some(LRESULT(1)),
         WM_TIMER if wp.0 == TIMER_WAKE => {
             let _ = KillTimer(Some(h), TIMER_WAKE);
-            win.frame();
-            zero
-        }
-        WM_TIMER if wp.0 == TIMER_HEADLESS => {
-            let _ = KillTimer(Some(h), TIMER_HEADLESS);
-            win.queued.set(false);
             win.frame();
             zero
         }

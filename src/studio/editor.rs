@@ -192,7 +192,8 @@ pub(super) fn open(e: Entry, l: Loaded) {
         } else if gif {
             Tracks::default()
         } else {
-            Tracks { computer: Pcm::decode(&src.screen).ok().flatten().map(Arc::new), mic: None }
+            let open = |n: usize| Pcm::decode(&src.screen, n).ok().flatten().map(Arc::new);
+            Tracks { computer: open(0), mic: open(1) }
         };
         let (a, b) = (t.computer.as_ref().map(|p| p.peaks(50)), t.mic.as_ref().map(|p| p.peaks(50)));
         let peaks = match (a, b) {
@@ -570,6 +571,7 @@ impl Studio {
             self.p.cursor_smooth = n == 1;
         }
         v.check("Hide the cursor when idle", &mut self.p.cursor_idle);
+        v.check("Hide the cursor while typing", &mut self.p.cursor_typing);
         v.y += 4.0;
         v.ui.enabled = true;
         v.line();
@@ -579,7 +581,10 @@ impl Studio {
         v.ui.enabled = true;
         v.check("Ripple animation", &mut self.p.ripple);
         if self.p.ripple {
-            v.y += 4.0;
+            v.y += 6.0;
+            if let Some(n) = v.seg("Ripple style", &["Outline", "Filled"], self.p.ripple_filled as usize) {
+                self.p.ripple_filled = n == 1;
+            }
             let step = (v.w - 20.0) / COLORS.len() as f32;
             for (i, k) in COLORS.iter().enumerate() {
                 let at = pt(v.l + 10.0 + step * i as f32, v.y + 10.0);
@@ -626,9 +631,15 @@ impl Studio {
     fn audio_panel(&mut self, v: &mut Rows) {
         v.head("Audio");
         let mut any = false;
+        // A video file does not tell what its tracks contain.
+        let names = match (self.src.raw, self.tracks.mic.is_some()) {
+            (true, _) => ["Computer audio", "Microphone"],
+            (false, true) => ["Track 1", "Track 2"],
+            (false, false) => ["Volume", ""],
+        };
         let tracks = [
-            (self.tracks.computer.is_some(), if self.src.raw { "Computer audio" } else { "Volume" }, &mut self.p.vol_computer),
-            (self.tracks.mic.is_some(), "Microphone", &mut self.p.vol_mic),
+            (self.tracks.computer.is_some(), names[0], &mut self.p.vol_computer),
+            (self.tracks.mic.is_some(), names[1], &mut self.p.vol_mic),
         ];
         for (on, name, vol) in tracks {
             if !on {
@@ -655,9 +666,9 @@ impl Studio {
         let s = format!("{:.0}%", self.p.cam_size * 100.0);
         v.slider("Camera size", s, &mut self.p.cam_size, 0.0, 1.0, 0.05, 0);
         v.label("Shape");
-        let w = (v.w - 24.0) / 4.0;
-        for (n, s) in ["circle", "square", "rounded", "rect"].iter().enumerate() {
-            let r = rect(v.l + (w + 8.0) * n as f32, v.y, w, 42.0);
+        let w = (v.w - 24.0) / 5.0;
+        for (n, s) in ["circle", "square", "rounded", "rect", "vertical"].iter().enumerate() {
+            let r = rect(v.l + (w + 6.0) * n as f32, v.y, w, 42.0);
             let o = v.ui.interact(idn("cam-shape", n), r);
             let on = self.p.cam_shape == *s;
             let (c, th) = (v.ui.c, v.ui.th);
@@ -665,8 +676,9 @@ impl Studio {
             if on {
                 c.stroke_round(r.inset(1.0), 8.0, 2.0, th.accent);
             }
-            let q = Rect::centered(r.center(), if n == 3 { 28.0 } else { 19.0 }, 19.0);
-            let radius = [9.5, 2.5, 6.0, 4.0][n];
+            let (qw, qh) = [(19.0, 19.0), (19.0, 19.0), (19.0, 19.0), (27.0, 17.0), (17.0, 25.0)][n];
+            let q = Rect::centered(r.center(), qw, qh);
+            let radius = [9.5, 2.5, 6.0, 4.0, 4.0][n];
             c.stroke_round(q, radius, 1.8, th.text.alpha(v.alpha()));
             if o.clicked && v.ui.enabled {
                 self.p.cam_shape = s.to_string();

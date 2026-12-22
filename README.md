@@ -29,6 +29,8 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
   appear only one time.
 - Text recognition on your computer. Tables keep their columns, so you can paste them into a
   spreadsheet. QR codes also work.
+- Correct colors on screens in HDR mode. Image files store the resolution of the screen, thus
+  other apps show them in their original size.
 
 ### Quick Access
 
@@ -36,7 +38,8 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
 
 Each capture appears as a card. Drag it into any app, copy it, save it, pin it above all
 windows, share it, or open the editor. The menu of the card turns, flips and scales the
-picture, prints it and reads its text. The history keeps your last captures and restores them.
+picture, prints it and reads its text. A long picture can use more than one page. The history
+keeps your last captures and restores them. Deleted captures go to the recycle bin.
 
 ### Annotate
 
@@ -44,7 +47,8 @@ picture, prints it and reads its text. The history keeps your last captures and 
 
 Arrows, boxes, ellipses, lines, text, counters, pencil, highlighter that snaps to text,
 spotlight, blur and pixelate that cannot be reversed, crop, combined images, and backgrounds
-with padding, shadow and corners. Projects stay editable.
+with padding, shadow, corners, and a ratio or an exact size such as 1200 × 630. Projects stay
+editable. Each tool has a one-letter shortcut that you can change.
 
 ### Record
 
@@ -52,17 +56,21 @@ with padding, shadow and corners. Projects stay editable.
 
 MP4 with up to 60 frames per second, or GIF. System sound, microphone, camera, highlighted
 clicks, keystrokes, countdown, pause, restart, and Do Not Disturb during the recording. The
-encoder of your graphics card does the work.
+encoder of your graphics card does the work. The microphone and the system sound can go to
+separate audio tracks.
+
+Glint writes each recording to the disk while it runs. After a crash, a sign-out or a power
+failure, the recording is back in the history at the next start.
 
 ### Edit the recording
 
 ![The video editor](docs/video-editor.webp)
 
 *Record in Studio Mode* keeps the screen, the pointer, the camera and both sounds apart. After
-the recording you can cut, zoom automatically at each click, change the size and the style of
-the pointer, smooth its motion, move the camera, set a background and add motion blur. Click
-the camera during the recording to show it on the full screen. Export as MP4 or GIF, or copy
-the file directly.
+the recording, the editor opens with a zoom at each click, which stays while you type. You can
+cut, change the zooms, change the size and the style of the pointer, smooth its motion, move
+the camera, set a background and add motion blur. Click the camera during the recording to show
+it on the full screen. Export as MP4 or GIF, or copy the file directly.
 
 ## Install
 
@@ -96,6 +104,7 @@ These keys operate during a capture:
 | Shift | Window: transparent background. Other captures: no background preset |
 | Ctrl | Also copy to the clipboard. While you move an edge: do not snap to windows |
 | Space | Select a window, or move the area while you draw it |
+| Ctrl+C, S, E, P, W, Space, Delete | On a card: copy, save, edit, pin, close, preview, delete. Move the pointer on the card first |
 | Alt + Save on a card | Asks for the folder, or does not ask: the opposite of your setting |
 
 ## Commands

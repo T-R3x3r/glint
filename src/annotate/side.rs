@@ -9,6 +9,11 @@ use crate::{settings, util};
 pub const WIDTH: f32 = 268.0;
 const COLS: usize = 5;
 
+/// The numbers of a ratio with at most two decimals.
+fn side_texts(r: (f32, f32)) -> [String; 2] {
+    [r.0, r.1].map(|v| format!("{}", (v * 100.0).round() / 100.0))
+}
+
 pub struct Side {
     more: bool,
     /// Pictures of all gradients, drawn one time.
@@ -19,6 +24,12 @@ pub struct Side {
     pop: Option<(ColorPop, Rect)>,
     /// The name of a new preset while the user types it.
     naming: Option<String>,
+    /// The fields for a free ratio are visible.
+    free: bool,
+    /// The texts in these fields.
+    sides: [String; 2],
+    /// The user changed one of these texts.
+    typed: bool,
     /// The color popover asked for a color from the image.
     pub dropper: bool,
     pub video: bool,
@@ -38,7 +49,7 @@ impl Side {
         let thumbs = all.map(|a| (0..n).map(|i| a.crop(rect(i as f32 * S, 0.0, S, S))).collect()).unwrap_or_default();
         let wall = desktop().map(|i| i.fit_within(240, 240));
         let wall_blur = wall.as_ref().map(|w| soft_blur(w, 48));
-        Side { more: false, thumbs, wall, wall_blur, soft: None, pop: None, naming: None, dropper: false, video }
+        Side { more: false, thumbs, wall, wall_blur, soft: None, pop: None, naming: None, free: false, sides: Default::default(), typed: false, dropper: false, video }
     }
 
     /// Uses a color that the user picked from the image.
@@ -319,11 +330,49 @@ impl Side {
                     bg.align = (cx, cy);
                 }
             }
-            let names: Vec<&str> = RATIOS.iter().map(|r| r.0).collect();
-            let sel = RATIOS.iter().position(|r| r.1 == bg.ratio);
+            let mut names: Vec<&str> = RATIOS.iter().map(|r| r.0).collect();
+            names.push("Custom...");
+            let sel = RATIOS.iter().position(|r| r.1 == bg.ratio).filter(|_| !self.free);
             let label = sel.map_or("Custom", |i| names[i]);
-            if let Some(n) = ui.dropdown(id("ratio"), rect(l + half + 18.0, y, half, 28.0), label, &names, sel) {
-                bg.ratio = RATIOS[n].1;
+            let x = l + half + 18.0;
+            if let Some(n) = ui.dropdown(id("ratio"), rect(x, y, half, 28.0), label, &names, sel.or(Some(RATIOS.len()))) {
+                self.free = n == RATIOS.len();
+                if self.free {
+                    let r = bg.ratio.unwrap_or((16.0, 9.0));
+                    bg.ratio = Some(r);
+                    self.sides = side_texts(r);
+                    ui.m.focus_next = Some(idn("side", 0));
+                } else {
+                    bg.ratio = RATIOS[n].1;
+                }
+            }
+            if let (None, Some(r)) = (sel, bg.ratio) {
+                // The numbers can be a ratio, such as 21 and 9, or a size in pixels.
+                let fw = (half - 14.0) / 2.0;
+                let ids = [idn("side", 0), idn("side", 1)];
+                let writes = ids.iter().any(|i| ui.m.focus == Some(*i));
+                if !writes && !self.typed {
+                    self.sides = side_texts(r);
+                }
+                for (i, wid) in ids.into_iter().enumerate() {
+                    let f = rect(x + (fw + 14.0) * i as f32, y + 35.0, fw, 28.0);
+                    self.typed |= ui.text_field(wid, f, &mut self.sides[i], "", Some(ts(12.5, th.text).center())).0;
+                }
+                let both = rect(x, y + 35.0, half, 28.0);
+                if !self.video && ui.hovering(both) {
+                    let o = Resp { hover: true, ..Default::default() };
+                    ui.tooltip(&o, both, "A ratio such as 21 × 9, or a size in pixels such as 1200 × 630");
+                }
+                ui.c.text("\u{d7}", rect(x + fw, y + 35.0, 14.0, 28.0), &ts(12.5, th.text2.alpha(a)).center());
+                let v = self.sides.each_ref().map(|s| s.trim().replace(',', ".").parse::<f32>().unwrap_or(0.0));
+                // An unusual ratio is often only half of the input. It waits for the end of the input.
+                let usual = (0.25..=4.0).contains(&(v[0] / v[1].max(0.01)));
+                if self.typed && (usual || !writes || ui.key(windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN, "")) {
+                    if v.iter().all(|v| *v > 0.0 && *v < 100_000.0) {
+                        bg.ratio = Some((v[0], v[1]));
+                    }
+                    self.typed = writes;
+                }
             }
             ui.enabled = true;
             y += 63.0 + 18.0;

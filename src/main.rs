@@ -15,6 +15,7 @@ mod install;
 mod ipc;
 mod keys;
 mod look;
+mod mp4;
 mod ocr;
 mod pin;
 mod prefs;

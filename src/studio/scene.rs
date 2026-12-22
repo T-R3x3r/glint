@@ -132,7 +132,7 @@ impl Scene<'_> {
         let pos = |t: f64| self.motion.cursor(t).map(|(x, y)| pt(pl.content.l + x * kx, pl.content.t + y * kx));
         let secs = t as f32;
         if p.ripple && self.src.raw {
-            let s = ClickStyle { color: p.ripple_color, size: p.ripple_size, filled: false };
+            let s = ClickStyle { color: p.ripple_color, size: p.ripple_size, filled: p.ripple_filled };
             for k in ev.clicks.iter().filter(|k| secs - k.t < 60.0 && k.t <= secs) {
                 if let Some(v) = click_view(k, secs, true) {
                     let at = pt(pl.content.l + k.x * kx, pl.content.t + k.y * kx);
@@ -147,7 +147,8 @@ impl Scene<'_> {
         let Some(art) = (shape >= 0).then(|| self.src.cursors.get(shape as usize)).flatten().and_then(|s| s.art(p.cursor_style)) else {
             return;
         };
-        let alpha = if p.cursor_idle { idle_alpha(ev, secs) } else { 1.0 };
+        let idle = if p.cursor_idle { idle_alpha(ev, secs) } else { 1.0 };
+        let alpha = if p.cursor_typing { idle.min(typing_alpha(ev, secs)) } else { idle };
         if alpha <= 0.0 {
             return;
         }
@@ -232,6 +233,22 @@ fn pressed(ev: &Events, t: f32) -> f32 {
     let out = ((t - up) / 0.16).clamp(0.0, 1.0);
     let s = |x: f32| x * x * (3.0 - 2.0 * x);
     s(inn) * (1.0 - s(out))
+}
+
+/// The visibility of a pointer that hides while the user types. It appears again with the next
+/// movement or click.
+fn typing_alpha(ev: &Events, t: f32) -> f32 {
+    let i = ev.path.partition_point(|p| p.0 <= t);
+    let place = |i: usize| (ev.path[i].1, ev.path[i].2);
+    // Some points change only the shape of the pointer.
+    let last = (1..i).rev().find(|i| place(*i) != place(i - 1)).map_or(0.0, |i| ev.path[i].0);
+    let click = ev.clicks.partition_point(|c| c.t <= t).checked_sub(1).map_or(0.0, |i| ev.clicks[i].t);
+    let from = ev.keys.partition_point(|k| k.t <= last.max(click));
+    let Some(key) = ev.keys[from..].iter().find(|k| !k.shortcut).filter(|k| k.t <= t) else { return 1.0 };
+    let next = (i.max(1)..ev.path.len()).find(|i| place(*i) != place(i - 1)).map_or(9.0, |i| ev.path[i].0 - t);
+    let hide = 1.0 - ((t - key.t) / 0.25).clamp(0.0, 1.0);
+    let show = 1.0 - (next / 0.2).clamp(0.0, 1.0);
+    hide.max(show)
 }
 
 /// The visibility of a pointer that hides after some time without a movement.

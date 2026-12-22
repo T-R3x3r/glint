@@ -341,7 +341,7 @@ pub fn to_i16(v: f32) -> i16 {
     (soft_clip(v) * 32767.0) as i16
 }
 /// Adds all tracks and converts the result to 16 bit.
-pub fn mix(tracks: &[Vec<f32>], mono: bool) -> Vec<i16> {
+pub fn mix(tracks: &[&[f32]], mono: bool) -> Vec<i16> {
     let n = tracks.first().map_or(0, |t| t.len() / 2);
     let mut out = Vec::with_capacity(n * 2);
     for i in 0..n {
@@ -361,6 +361,13 @@ pub fn mix(tracks: &[Vec<f32>], mono: bool) -> Vec<i16> {
 pub struct Wav {
     f: std::io::BufWriter<std::fs::File>,
     bytes: u32,
+}
+
+/// Writes the correct sizes into the header of a file whose recording was interrupted.
+pub fn repair_wav(p: &Path) -> std::io::Result<()> {
+    let mut f = std::fs::File::options().write(true).open(p)?;
+    let n = f.metadata()?.len().saturating_sub(44).min(u32::MAX as u64 - 36);
+    f.write_all(&Wav::header(n as u32 / 4 * 4))
 }
 
 impl Wav {

@@ -111,7 +111,8 @@ pub fn start(r: Rect, action: Option<String>) {
         let right = rect(r.r - sw - 12.0 * k, r.center().y - sh / 2.0, sw, sh);
         add("Glint Auto-Scroll Right", right.inset(-p), false, Part::Auto(AUTO_RIGHT));
     }
-    if let Some(w) = windows.get(1).and_then(|h| window::get(*h)) {
+    let keys = !testing::headless();
+    if let Some(w) = windows.get(1).and_then(|h| window::get(*h)).filter(|_| keys) {
         unsafe {
             let _ = RegisterHotKey(Some(w.hwnd), 1, HOT_KEY_MODIFIERS(0), VK_ESCAPE.0 as u32);
             let _ = RegisterHotKey(Some(w.hwnd), 2, HOT_KEY_MODIFIERS(0), VK_RETURN.0 as u32);

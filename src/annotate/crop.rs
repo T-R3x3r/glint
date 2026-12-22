@@ -180,8 +180,9 @@ impl Editor {
             c.drag = if h.is_some() || frame.contains(ui.i.mouse) {
                 Some((h, p, c.r))
             } else {
-                // A drag outside the frame draws a new one.
-                let q = full.clamp_pt(p);
+                // A drag outside the frame draws a new one. It starts at the edge of the picture
+                // when the pointer is next to the picture.
+                let q = c.view.clamp_pt(p);
                 Some((Some(Handle::Br), q, Rect::from_pts(q, q)))
             };
         }

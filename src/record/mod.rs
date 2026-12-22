@@ -9,6 +9,7 @@ pub mod events;
 pub mod gif;
 pub mod input;
 pub mod paint;
+pub mod restore;
 
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
@@ -45,6 +46,8 @@ struct Session {
     /// Starts a new recording of the same area after this one was discarded.
     again: bool,
     ending: bool,
+    /// The program ends after the recording is stored.
+    quit: bool,
     _keep: app::KeepAlive,
 }
 
@@ -111,6 +114,7 @@ pub fn start(area: Rect, kind: Kind) {
         keys: s.rec_keys.then_some((paint::KeyStyle { size: s.keys_size, light: s.keys_light, pos: s.keys_pos }, s.keys_all)),
         mono: s.rec_mono,
         computer: s.rec_sys_audio,
+        split: s.rec_split_audio,
         mic: s.rec_mic.clone(),
         camera: s.rec_camera.clone(),
         cam_shape: s.cam_shape.clone(),
@@ -118,6 +122,7 @@ pub fn start(area: Rect, kind: Kind) {
         gif_quality: s.gif_quality,
         own_keys: s.shortcuts.values().cloned().collect(),
     };
+    e.mark_unfinished();
     let shared = Arc::new(Shared::default());
     *shared.cam_shape.lock().unwrap() = cfg.cam_shape.clone();
     let windows = bar::Windows::open(&cfg, &shared, &m);
@@ -131,10 +136,11 @@ pub fn start(area: Rect, kind: Kind) {
         windows: Some(windows),
         again: false,
         ending: false,
+        quit: false,
         _keep: app::KeepAlive::new(),
     };
     SESSION.with(|s| *s.borrow_mut() = Some(sess));
-    ipc::to_agent("recording?on=1&paused=0");
+    tell_agent(false);
     if s.rec_dnd && !testing::headless() {
         quiet(true);
     }
@@ -150,6 +156,7 @@ pub fn start(area: Rect, kind: Kind) {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine::record(&cfg, &sh)));
         let r = r.unwrap_or_else(|_| Err("The recording stopped because of an internal error.".into()));
         app::post(move || finished(id, r));
+        sh.ended.store(true, Ordering::Release);
     });
     if s.rec_countdown {
         countdown::run(area, 3, move |go| {
@@ -165,6 +172,11 @@ pub fn start(area: Rect, kind: Kind) {
         util::play(util::Sound::Start);
         begin();
     }
+}
+
+/// The agent shows the state in the tray and watches this process.
+fn tell_agent(paused: bool) {
+    ipc::to_agent(&format!("recording?on=1&paused={}&pid={}", paused as u8, std::process::id()));
 }
 
 /// Changes the "Do Not Disturb" mode on a thread, because the system can answer slowly.
@@ -196,6 +208,7 @@ fn end(cmd: u8) {
         s.windows.take()
     });
     drop(w);
+    countdown::cancel();
 }
 
 pub fn stop() {
@@ -206,6 +219,24 @@ pub fn stop() {
 pub fn discard() {
     end(DISCARD);
 }
+/// Stops and stores the recording. The program ends after that.
+pub fn stop_and_quit() {
+    with(|s| s.quit = true);
+    stop();
+}
+
+/// Stores the recording while the user signs out. Windows ends the process soon after the
+/// return, so this function waits for the recording thread.
+pub fn stop_for_shutdown() {
+    let Some(sh) = with(|s| s.shared.clone()) else { return };
+    stop_and_quit();
+    let t = std::time::Instant::now();
+    while !sh.ended.load(Ordering::Acquire) && t.elapsed().as_millis() < 4500 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app::run_waiting_jobs();
+}
+
 pub fn restart() {
     with(|s| s.again = true);
     end(DISCARD);
@@ -222,7 +253,7 @@ pub fn toggle_pause() {
         Some(c.load(Ordering::Relaxed) == PAUSE)
     });
     if let Some(Some(p)) = paused {
-        ipc::to_agent(if p { "recording?on=1&paused=1" } else { "recording?on=1&paused=0" });
+        tell_agent(p);
         bar::invalidate();
     }
 }
@@ -233,7 +264,8 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
     }
     let Some(mut s) = SESSION.with(|x| x.borrow_mut().take()) else { return };
     s.windows = None;
-    if !s.again {
+    let again = s.again && !s.quit && matches!(r, Ok(None));
+    if !again {
         ipc::to_agent("recording?on=0");
         quiet(false);
     }
@@ -245,7 +277,7 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
         }
         Ok(None) => {
             s.entry.delete();
-            if s.again {
+            if again {
                 let (a, k) = (s.area, s.kind);
                 app::defer(move || start(a, k));
             }
@@ -257,11 +289,16 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
             e.save_meta();
             e.save_thumb(&d.thumb);
             let mut todo = shot::steps(None, true);
-            if s.kind == Kind::Studio {
+            if s.quit {
+                (todo.overlay, todo.edit) = (false, false);
+            } else if s.kind == Kind::Studio {
                 todo.edit = true;
                 todo.overlay = false;
             }
             shot::deliver_recording(e, d.thumb, todo);
         }
+    }
+    if s.quit {
+        app::quit();
     }
 }

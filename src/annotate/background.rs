@@ -69,6 +69,10 @@ const PAD: f32 = 0.36;
 const CORNER: f32 = 0.12;
 
 impl Background {
+    /// The exact size of the picture in pixels. Small numbers are only a ratio.
+    pub fn exact(&self) -> Option<(f32, f32)> {
+        self.ratio.filter(|r| self.active() && r.0 >= 100.0 && r.1 >= 100.0 && r.0 <= 16000.0 && r.1 <= 16000.0)
+    }
     pub fn active(&self) -> bool {
         self.fill != Fill::None
     }
@@ -95,7 +99,7 @@ impl Background {
         let pad = (self.padding * short * PAD).round();
         let (mut tw, mut th) = (cw + pad * 2.0, ch + pad * 2.0);
         if let Some((rw, rh)) = self.ratio {
-            let k = rw / rh;
+            let k = (rw / rh.max(0.01)).clamp(0.1, 10.0);
             if tw / th < k {
                 tw = (th * k).round();
             } else {
@@ -395,15 +399,15 @@ pub const PLAIN_COLORS: [u32; 16] = [
 
 pub const RATIOS: [(&str, Option<(f32, f32)>); 10] = [
     ("Auto", None),
+    ("1:1", Some((1.0, 1.0))),
+    ("5:4", Some((5.0, 4.0))),
     ("4:3", Some((4.0, 3.0))),
     ("3:2", Some((3.0, 2.0))),
     ("16:9", Some((16.0, 9.0))),
-    ("1:1", Some((1.0, 1.0))),
-    ("5:4", Some((5.0, 4.0))),
+    ("2:1", Some((2.0, 1.0))),
     ("4:5", Some((4.0, 5.0))),
     ("3:4", Some((3.0, 4.0))),
     ("9:16", Some((9.0, 16.0))),
-    ("2:1", Some((2.0, 1.0))),
 ];
 
 /// The color that most pixels on the image border have.

@@ -100,6 +100,18 @@ impl View for Prompt {
         let y = b.b - 30.0;
         let ok = ui.button(id("ok"), rect(b.r - 84.0, y, 84.0, 30.0), "Save", Kind::Primary).clicked || submit;
         let cancel = ui.button(id("cancel"), rect(b.r - 176.0, y, 84.0, 30.0), "Cancel", Kind::Normal).clicked || ui.key(VK_ESCAPE, "");
+        if ui.button(id("discard"), rect(b.l, y, 84.0, 30.0), "Discard", Kind::Normal).clicked {
+            let e = self.e.clone();
+            app::defer(move || {
+                quick::close_id(&e.id);
+                if let Some(p) = e.saved.as_ref().filter(|p| p.exists()) {
+                    util::recycle(p);
+                }
+                e.trash();
+                toast::show("trash-2", "Moved to the Recycle Bin", "");
+            });
+            ui.close = true;
+        }
         if ok {
             let name = util::clean_name(&self.name);
             if !name.is_empty() {

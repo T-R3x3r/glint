@@ -108,7 +108,8 @@ impl Strip {
                 self.sel = self.sel.min(self.shown().len().saturating_sub(1));
                 ui.defer(move || {
                     quick::close_id(&e.id);
-                    e.delete();
+                    e.trash();
+                    toast::show("trash-2", "Moved to the Recycle Bin", "");
                 });
             }
             _ => ui.defer(move || look::open(&e.path())),

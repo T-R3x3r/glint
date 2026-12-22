@@ -16,6 +16,10 @@ const PAD: f32 = 30.0;
 pub fn show(icon: &'static str, title: &str, text: &str) {
     show_for(icon, title, text, 1.9);
 }
+/// A message with more text, which stays longer.
+pub fn show_long(icon: &'static str, title: &str, text: &str) {
+    show_for(icon, title, text, 4.0);
+}
 pub fn error(title: &str, text: &str) {
     crate::log!("{title}: {text}");
     show_for("triangle-alert", title, &crate::util::plain_error(text), 4.5);

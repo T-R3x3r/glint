@@ -1,8 +1,9 @@
 //! Text commands between the agent, the worker and the command line.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::System::Console::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -84,8 +85,17 @@ pub fn to_worker(cmd: &str) {
 }
 
 pub fn spawn(args: &[&str]) {
+    // A script that reads the output of this process must not wait for the new one.
+    for h in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        unsafe {
+            if let Ok(h) = GetStdHandle(h) {
+                let _ = SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
+            }
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
-        if let Err(e) = Command::new(exe).args(args).spawn() {
+        let none = Stdio::null;
+        if let Err(e) = Command::new(exe).args(args).stdin(none()).stdout(none()).stderr(none()).spawn() {
             crate::log!("process start failed: {e}");
         }
     }

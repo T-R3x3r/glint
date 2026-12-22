@@ -1,11 +1,12 @@
 //! The settings window and the welcome window.
 
+use crate::annotate::editor::{tool_key, TOOL_KEYS};
 use crate::annotate::picker::{panel, ColorPop, Pick};
 use crate::gfx::*;
 use crate::settings::{self, Settings, ACTIONS};
 use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
 use crate::ui::*;
-use crate::{annotate::background, app, files, history, install, ipc, keys, ocr, record, util};
+use crate::{annotate::background, app, files, history, install, ipc, keys, ocr, record, toast, util};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -16,7 +17,7 @@ const TOP: f32 = 48.0;
 /// id, label, icon and the two colors of the icon tile.
 const PAGES: [(&str, &str, &str, u32, u32); 9] = [
     ("general", "General", "settings", 0x8e8e93, 0x6d6d72),
-    ("shortcuts", "Shortcuts", "command", 0x8e8e93, 0x6d6d72),
+    ("shortcuts", "Shortcuts", "keyboard", 0x8e8e93, 0x6d6d72),
     ("quick", "Quick Access", "gallery-horizontal-end", 0x34c759, 0x1fa447),
     ("wallpaper", "Wallpaper", "image", 0x5ac8fa, 0x2ba3dd),
     ("screenshots", "Screenshots", "camera", 0x3a8dff, 0x0a6cf0),
@@ -372,6 +373,20 @@ impl Prefs {
             }
             f.gap();
         }
+        let list: Vec<usize> = (0..TOOL_KEYS.len()).filter(|k| q.is_empty() || TOOL_KEYS[*k].1.to_lowercase().contains(&q)).collect();
+        if !list.is_empty() {
+            any = true;
+            f.head(ui, "Annotate Tools", "One letter for each tool. The letters work in the image editor.");
+            let r = f.card(ui, &vec![ROW; list.len()]);
+            for (k, n) in list.into_iter().enumerate() {
+                let (name, label, _) = TOOL_KEYS[n];
+                let cur = tool_key(&self.s, name).map(String::from);
+                if self.key_field(ui, r[k], 1000 + n, label, &format!("tool:{name}"), cur) {
+                    self.s.tool_keys.insert(name.into(), String::new());
+                }
+            }
+            f.gap();
+        }
         if !any {
             ui.c.text("No shortcut has this name.", rect(f.x, f.y + 40.0, f.w, 24.0), &ts(13.0, ui.th.text2).center());
             f.y += 80.0;
@@ -380,17 +395,27 @@ impl Prefs {
         let b = rect(f.x + f.w - 130.0, f.y, 130.0, 28.0);
         if ui.button(id("keys-reset"), b, "Reset Defaults", Kind::Normal).clicked {
             self.s.shortcuts = Settings::default().shortcuts;
+            self.s.tool_keys.clear();
         }
         f.y += 36.0;
     }
 
     fn shortcut_row(&mut self, ui: &mut Ui, r: Rect, n: usize) {
-        let th = ui.th;
         let (cmd, name, ..) = ACTIONS[n];
+        let cur = self.s.shortcuts.get(cmd).cloned();
+        if self.key_field(ui, r, n, name, cmd, cur) {
+            self.s.shortcuts.remove(cmd);
+        }
+    }
+
+    /// A row with a field that records a shortcut. Returns true when the user removes the shortcut.
+    fn key_field(&mut self, ui: &mut Ui, r: Rect, n: usize, name: &str, cmd: &str, cur: Option<String>) -> bool {
+        let th = ui.th;
+        let mut remove = false;
         label(ui, r, name, "");
         let b = ctl(r, 168.0, 28.0);
         let on = self.rec.as_deref() == Some(cmd);
-        let cur = self.s.shortcuts.get(cmd).cloned();
+        let tool = cmd.starts_with("tool:");
         // The small button that removes the shortcut lies on top of the field.
         let x = rect(b.r - 26.0, b.t + 3.0, 22.0, 22.0);
         let ox = (cur.is_some() && !on && ui.hovering(b)).then(|| ui.interact(idn("sc-x", n), x));
@@ -404,7 +429,7 @@ impl Prefs {
             ui.c.stroke_round(b.inset(0.75), 6.5, 1.6, th.accent.alpha(t));
         }
         if on {
-            ui.c.text("Press the keys...", b, &ts(12.5, th.accent).w(500).center());
+            ui.c.text(if tool { "Press a letter..." } else { "Press the keys..." }, b, &ts(12.5, th.accent).w(500).center());
         } else if let Some(k) = &cur {
             ui.c.text(&k.replace('+', " + "), b, &ts(12.5, th.text).w(600).center());
             if self.blocked.contains(k) {
@@ -415,12 +440,10 @@ impl Prefs {
             }
             if let Some(ox) = ox {
                 ui.c.icon("x", x, 13.0, th.text2.mix(th.text, ox.h));
-                if ox.clicked {
-                    self.s.shortcuts.remove(cmd);
-                }
+                remove = ox.clicked;
             }
         } else {
-            ui.c.text("Record shortcut", b, &ts(12.5, th.text2).center());
+            ui.c.text(if tool { "Record letter" } else { "Record shortcut" }, b, &ts(12.5, th.text2).center());
         }
         if o.clicked && !on {
             self.rec = Some(cmd.to_string());
@@ -429,6 +452,17 @@ impl Prefs {
                 ipc::to_agent("suspend-keys");
             });
         }
+        remove
+    }
+
+    /// Gives a letter to an editor tool. Another tool with this letter loses it.
+    fn set_tool_key(&mut self, ui: &mut Ui, tool: &str, key: char) {
+        let old = TOOL_KEYS.iter().find(|t| t.0 != tool && tool_key(&self.s, t.0) == Some(key));
+        if let Some((name, before, _)) = old {
+            self.s.tool_keys.insert(name.to_string(), String::new());
+            ui.defer(move || toast::show_long("keyboard", &format!("{key} moved"), &format!("\"{before}\" has no letter now.")));
+        }
+        self.s.tool_keys.insert(tool.into(), key.into());
     }
 
     /// Takes the next key combination for the shortcut that the user records.
@@ -447,6 +481,17 @@ impl Prefs {
             let win = unsafe { (GetKeyState(VK_LWIN.0 as i32) | GetKeyState(VK_RWIN.0 as i32)) < 0 };
             let plain = !k.ctrl && !k.alt && !win;
             if vk == VK_ESCAPE && plain && !k.shift {
+                done = true;
+                break;
+            }
+            if let Some(tool) = cmd.strip_prefix("tool:") {
+                if matches!(vk, VK_BACK | VK_DELETE) && plain {
+                    self.s.tool_keys.insert(tool.into(), String::new());
+                } else if plain && (b'A' as u16..=b'Z' as u16).contains(&k.vk) {
+                    self.set_tool_key(ui, tool, k.vk as u8 as char);
+                } else {
+                    continue;
+                }
                 done = true;
                 break;
             }
@@ -469,6 +514,11 @@ impl Prefs {
             }
             s += &name;
             // One combination belongs to one action.
+            let old = self.s.shortcuts.iter().find(|(c, v)| **v == s && **c != cmd).map(|(c, _)| c.clone());
+            if let Some(a) = old.and_then(|c| ACTIONS.iter().find(|a| a.0 == c)) {
+                let (keys, before) = (s.replace('+', " + "), a.1);
+                ui.defer(move || toast::show_long("keyboard", &format!("{keys} moved"), &format!("\"{before}\" has no shortcut now.")));
+            }
             self.s.shortcuts.retain(|_, v| *v != s);
             self.s.shortcuts.insert(cmd.clone(), s);
             done = true;
@@ -714,14 +764,19 @@ impl Prefs {
         f.gap();
 
         f.head(ui, "Audio", "");
-        let r = f.card(ui, &[ROW, NOTE, ROW]);
+        let r = f.card(ui, &[ROW, NOTE, NOTE, ROW]);
         if self.mics.is_none() {
             self.mics = Some(record::audio::microphones());
         }
         let list = self.mics.clone().unwrap_or_default();
         device(ui, "mic", r[0], "Microphone", &list, &mut self.s.rec_mic);
-        toggle(ui, "sys-audio", r[1], "Record system audio", "Records the sound of all other apps.", &mut self.s.rec_sys_audio);
-        toggle(ui, "mono", r[2], "Record audio in mono", "", &mut self.s.rec_mono);
+        let note = "Studio Mode always records it and mutes it when this is off.";
+        toggle(ui, "sys-audio", r[1], "Record system audio", note, &mut self.s.rec_sys_audio);
+        let note = "Most players play only the first track, the microphone.";
+        if let Some(n) = select(ui, "tracks", r[2], "Audio tracks", note, &["Single track", "Separate tracks"], self.s.rec_split_audio as usize) {
+            self.s.rec_split_audio = n == 1;
+        }
+        toggle(ui, "mono", r[3], "Record audio in mono", "", &mut self.s.rec_mono);
         f.gap();
 
         f.head(ui, "Camera", "");
@@ -733,6 +788,11 @@ impl Prefs {
         let cam = &mut self.s.rec_camera;
         device(ui, "cam", Rect { r: r[0].r - 92.0, ..r[0] }, "Camera", &list, cam);
         self.options(ui, "cam-opt", Rect { r: r[0].r + 46.0, ..r[0] }, Sheet::Camera);
+        f.gap();
+
+        f.head(ui, "Studio Mode", "");
+        let r = f.card(ui, &[NOTE]);
+        toggle(ui, "auto-zoom", r[0], "Zoom automatically", "New recordings open with a zoom at each click.", &mut self.s.auto_zoom);
         f.gap();
 
         f.head(ui, "GIF", "");
@@ -804,7 +864,7 @@ impl Prefs {
                     }
                 }
                 Sheet::Camera => {
-                    let sh = [("rounded", "Rounded"), ("circle", "Circle"), ("square", "Square"), ("rect", "Rectangle")];
+                    let sh = [("rounded", "Rounded"), ("circle", "Circle"), ("square", "Square"), ("rect", "Rectangle"), ("vertical", "Vertical")];
                     let n = select(ui, "cam-shape", row(0), "Shape", "", &names(&sh), pos(&sh, &self.s.cam_shape));
                     pick_str(&sh, &mut self.s.cam_shape, n);
                     slider(ui, "cam-size", row(1), "Size", &mut self.s.cam_size, None, 0);

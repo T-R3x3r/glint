@@ -17,7 +17,6 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Memory::*;
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 
 /// A decoded picture on the GPU.
 #[derive(Clone)]
@@ -64,6 +63,18 @@ pub struct Reader {
 }
 unsafe impl Send for Reader {}
 
+/// Selects the color matrix of a video. Small videos without this information use the old standard.
+fn set_colors(conv: &Converter, t: &IMFMediaType, w: u32, h: u32) {
+    unsafe {
+        let old = match t.GetUINT32(&MF_MT_YUV_MATRIX) {
+            Ok(m) if m != MFVideoTransferMatrix_Unknown.0 as u32 => m == MFVideoTransferMatrix_BT601.0 as u32,
+            _ => h < 720 && w < 1280,
+        };
+        let full = t.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).is_ok_and(|n| n == MFNominalRange_0_255.0 as u32);
+        conv.source_colors(old, full);
+    }
+}
+
 impl Reader {
     pub fn open(g: &Gfx, path: &Path) -> Result<Reader> {
         let mgr = device_manager(g)?;
@@ -102,6 +113,7 @@ impl Reader {
             let fps = (rate >> 32) as f64 / ((rate & 0xffff_ffff) as f64).max(1.0);
             let conv = Converter::new(g, (bw, bh), (w, h), false)?;
             conv.source_rect(w, h);
+            set_colors(&conv, &t, w, h);
             let secs = duration(&r);
             Ok(Reader {
                 g: g.clone(),
@@ -126,6 +138,13 @@ impl Reader {
             for _ in 0..200 {
                 let (mut flags, mut time, mut s) = (0u32, 0i64, None);
                 self.r.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut s))?;
+                // The decoder finds the color information in the first picture.
+                if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                    let t = self.r.GetCurrentMediaType(VIDEO)?;
+                    self.lock.Enter();
+                    set_colors(&self.conv, &t, self.w, self.h);
+                    self.lock.Leave();
+                }
                 if let Some(s) = s {
                     return Ok(Some((time as f64 / SEC as f64, s)));
                 }
@@ -282,22 +301,23 @@ impl Pcm {
         }
     }
 
-    /// Decodes the sound of a video. Returns `None` when the file has no sound.
-    pub fn decode(path: &Path) -> Result<Option<Pcm>> {
+    /// Decodes one audio track of a video. Returns `None` when the file does not have the track.
+    pub fn decode(path: &Path, track: usize) -> Result<Option<Pcm>> {
         unsafe {
             let r = open_reader(path, &attributes(1)?)?;
             r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
-            if r.SetStreamSelection(AUDIO, true).is_err() {
-                return Ok(None);
-            }
-            r.SetCurrentMediaType(AUDIO, None, &pcm_type(2)?)?;
+            let kinds = (0..64).map_while(|n| r.GetNativeMediaType(n, 0).ok().map(|t| (n, t)));
+            let mut sound = kinds.filter(|(_, t)| t.GetGUID(&MF_MT_MAJOR_TYPE).is_ok_and(|k| k == MFMediaType_Audio));
+            let Some((stream, _)) = sound.nth(track) else { return Ok(None) };
+            r.SetStreamSelection(stream, true)?;
+            r.SetCurrentMediaType(stream, None, &pcm_type(2)?)?;
             let tmp = std::env::temp_dir().join(format!("glint-{:x}.wav", crate::util::random()));
             let io = |e: std::io::Error| windows::core::Error::new(E_FAIL, e.to_string());
             let mut w = Wav::create(&tmp).map_err(io)?;
             let mut at = 0i64;
             loop {
                 let (mut flags, mut time, mut s) = (0u32, 0i64, None);
-                r.ReadSample(AUDIO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut s))?;
+                r.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut time), Some(&mut s))?;
                 if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
                     break;
                 }

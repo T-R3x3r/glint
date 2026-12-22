@@ -110,6 +110,14 @@ pub struct Mem {
     hot: Option<Id>,
     hot_next: Option<Id>,
     pub focus: Option<Id>,
+    /// The text fields of the last frame and the frame in progress. Tab goes from one to the next
+    /// in the same layer.
+    pub fields: Vec<(u32, Id)>,
+    pub fields_next: Vec<(u32, Id)>,
+    /// The field that gets the focus in the next frame.
+    pub focus_next: Option<Id>,
+    /// The field that selects its complete text when it draws the next time.
+    pub select: Option<Id>,
     /// Popovers of the last frame and the frame in progress: (layer, rectangle).
     overlays: Vec<(u32, Rect)>,
     overlays_next: Vec<(u32, Rect)>,
@@ -185,6 +193,11 @@ impl<'a> Ui<'a> {
         m.seen.clear();
         m.max_button = None;
         m.overlays = std::mem::take(&mut m.overlays_next);
+        m.fields = std::mem::take(&mut m.fields_next);
+        if let Some(f) = m.focus_next.take() {
+            m.focus = Some(f);
+            m.select = Some(f);
+        }
         m.hot = m.hot_next.take();
         if i.pressed {
             m.press_at = i.mouse;

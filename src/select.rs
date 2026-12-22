@@ -825,9 +825,8 @@ impl Select {
             let (_, submit, focus) = ui.text_field(wid, r, &mut self.fields[i], "", Some(st));
             if submit || (focus && ui.key(VK_TAB, "")) {
                 changed = self.fields[i].trim().parse::<f32>().ok().map(|v| (i, v));
-                ui.m.focus = if submit { None } else { Some(idn("size", 1 - i)) };
-                if !submit {
-                    edit::select_all(ui, idn("size", 1 - i), &self.fields[1 - i].clone());
+                if submit {
+                    ui.m.focus = None;
                 }
             }
             if focus && ui.i.keys.iter().any(|k| k.vk == VK_UP.0 || k.vk == VK_DOWN.0) {

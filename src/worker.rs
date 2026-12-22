@@ -12,6 +12,7 @@ use windows::core::HSTRING;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::WindowsAndMessaging::WM_ENDSESSION;
 
 /// The idle time before the process ends when the settings do not keep it ready.
 const IDLE_MS: u32 = 60_000;
@@ -66,7 +67,14 @@ pub fn main(first: &str) {
         std::thread::sleep(Duration::from_millis(20));
     }
     let idle = if settings::get().keep_warm { 0 } else { IDLE_MS };
-    if let Err(e) = app::init(&ipc::worker_class(), run, idle, false) {
+    // Only a top-level window hears about the end of the Windows session.
+    app::set_hook(|_, msg, wp, _| {
+        if msg == WM_ENDSESSION && wp.0 != 0 {
+            record::stop_for_shutdown();
+        }
+        None
+    });
+    if let Err(e) = app::init(&ipc::worker_class(), run, idle, true) {
         crate::log!("worker window: {e}");
         return;
     }
@@ -81,10 +89,16 @@ pub fn main(first: &str) {
         // Only a recording that ended without its last steps leaves something to restore here.
         util::com_thread();
         dnd::off();
+        record::restore::run();
         std::thread::sleep(Duration::from_secs(4));
         history::clean();
     });
     app::run();
+    // The views use thread data. They must end before the system removes that data.
+    for w in window::all() {
+        w.destroy();
+    }
+    app::run_waiting_jobs();
 }
 
 /// Runs one command.
@@ -203,6 +217,7 @@ pub fn run(text: &str) {
         }
         "warm" => {}
         "test" => crate::testing::run(&c),
+        "quit" if record::active() => record::stop_and_quit(),
         "quit" => app::quit(),
         other => crate::log!("unknown command: {other}"),
     }

@@ -64,6 +64,17 @@ g "record?mode=gif&x=300&y=200&width=640&height=360"; sleep 2; g record-stop; sl
 check "a GIF is in the history" '[ "$(files gif | wc -l)" = 1 ]'
 g "record?mode=studio&x=300&y=200&width=1280&height=720"; sleep 2; g record-stop; sleep 3
 check "the video editor opens" 'wins | grep -q "Video Editor"'
+
+# A recording continues to exist when its process ends without a warning.
+fresh
+g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 3
+taskkill //F //IM glint.exe > /dev/null 2>&1; sleep 0.5
+g warm; sleep 2.5
+check "an interrupted recording is restored" '[ "$(files mp4 | wc -l)" = 1 ] && wins | grep -q "Glint Quick Access"'
+fresh '{"welcomed":true,"sounds":false,"rec_countdown":true}'
+g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 1; g record-stop; sleep 1.5
+check "a stop during the countdown leaves no window" '! wins | grep -q "title"'
+
 check "no error is in the log" '! grep -qiE "panic|failed|error" "$GLINT_DATA_DIR/glint.log"'
 quit
 exit $bad

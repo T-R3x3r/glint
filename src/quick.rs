@@ -42,8 +42,16 @@ struct Card {
     leave_after: Option<f64>,
     dragging: bool,
     hot: bool,
+    /// The last position of the pointer on the screen while it is on the card.
+    pointer: Option<Pt>,
+    /// The time of the last pointer movement on the card.
+    moved: f64,
     idle_since: f64,
 }
+
+/// The card takes keys for this time after a pointer movement. A resting pointer must not
+/// change the keys of the app in which the user types.
+const KEY_SECS: f64 = 4.0;
 
 fn card_size() -> (f32, f32) {
     let w = 156.0 + settings::get().qa_size * 150.0;
@@ -108,6 +116,8 @@ pub fn add(e: &Entry, img: &Image, ready: bool) {
         leave_after: None,
         dragging: false,
         hot: false,
+        pointer: None,
+        moved: f64::MIN,
         idle_since: 0.0,
     };
     let o = Opts { round: true, exclude: true, title: "Glint Quick Access".into(), ..Opts::popup(rect(from.x, from.y, pw, ph)) };
@@ -326,7 +336,7 @@ impl Card {
 
     /// The card never has the keyboard focus. Its shortcuts work while the pointer is on it.
     fn hotkeys(&mut self, win: isize, on: bool) {
-        if on == self.hot {
+        if on == self.hot || crate::testing::headless() {
             return;
         }
         self.hot = on;
@@ -434,7 +444,8 @@ impl Card {
                 self.leave = Some(Leave::Slide);
                 let e = self.e.clone();
                 ui.defer(move || {
-                    e.delete();
+                    e.trash();
+                    toast::show("trash-2", "Moved to the Recycle Bin", "");
                     relayout();
                 });
             }
@@ -540,7 +551,20 @@ impl View for Card {
         let r = ui.size;
         let c = ui.c;
         let hover = ui.i.inside && self.leave.is_none() && !self.dragging;
-        self.hotkeys(win, hover && self.ready);
+        if hover {
+            let p = window::cursor_pos();
+            if self.pointer.is_some_and(|o| o != p) {
+                self.moved = ui.now;
+            }
+            self.pointer = Some(p);
+        } else {
+            (self.pointer, self.moved) = (None, f64::MIN);
+        }
+        let left = self.moved + KEY_SECS - ui.now;
+        self.hotkeys(win, hover && self.ready && left > 0.0);
+        if left > 0.0 {
+            ui.wake_in(left + 0.01);
+        }
         let show_status = self.status.as_ref().is_some_and(|x| ui.now < x.2);
         let h = ui.anim(id("hover"), if hover && !show_status { 1.0 } else { 0.0 }, 16.0);
         let st = ui.anim(id("status"), if show_status { 1.0 } else { 0.0 }, 18.0);

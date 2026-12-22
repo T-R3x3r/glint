@@ -9,7 +9,7 @@ use super::gif::GifWriter;
 use super::input::{self, Hooks, Raw};
 use super::paint::{self, ClickStyle, KeyStyle};
 use super::Kind;
-use crate::capture::stream::{item_for_monitor, read_texture, texture, Stream};
+use crate::capture::stream::{read_texture, texture, Stream};
 use crate::capture;
 use crate::gfx::*;
 use crate::ui::window;
@@ -47,7 +47,10 @@ pub struct Config {
     pub clicks: Option<(ClickStyle, bool)>,
     pub keys: Option<(KeyStyle, bool)>,
     pub mono: bool,
+    /// The video contains the computer sound.
     pub computer: bool,
+    /// The microphone and the computer sound get separate audio tracks.
+    pub split: bool,
     pub mic: String,
     pub camera: String,
     pub cam_shape: String,
@@ -72,6 +75,8 @@ pub struct Shared {
     /// How far the camera picture covers the area, 0 to 1. The value is an `f32`.
     pub cam_full: AtomicU32,
     pub mic_level: AtomicU32,
+    /// The recording thread wrote everything and ended.
+    pub ended: AtomicBool,
     pub mic_muted: AtomicBool,
     pub keys: Mutex<Vec<Key>>,
     pub clicks: Mutex<Vec<Click>>,
@@ -114,10 +119,9 @@ impl Eye {
         let list = || -> windows::core::Result<Vec<Screen>> {
             let mut v = vec![];
             for m in window::monitors().iter().filter(|m| m.rect.intersects(&area)) {
-                let item = item_for_monitor(m.handle)?;
                 // Without a limit the service delivers at most 60 pictures each second.
                 let every = if fps > 60 { Some(SEC / fps as i64) } else { None };
-                v.push(Screen { stream: Stream::start(g, &item, cursor, every)?, rect: m.rect, last: None });
+                v.push(Screen { stream: Stream::of_monitor(g, m.handle, cursor, every)?, rect: m.rect, last: None });
             }
             for s in &v {
                 s.stream.wait_first(1500);
@@ -265,7 +269,8 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     let camera = (!cfg.camera.is_empty()).then(|| Camera::open(&cfg.camera));
     let mut sources = vec![];
     if cfg.kind != Kind::Gif {
-        if cfg.computer {
+        // The studio keeps the computer sound in any case, so that it can be added later.
+        if cfg.computer || studio {
             sources.push(("computer", Source::open(Input::Computer)));
         }
         if !cfg.mic.is_empty() {
@@ -281,8 +286,16 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     // The studio draws the pointer later. Thus its raw picture must not contain one.
     let mut eye = Eye::open(&g, cfg.area, cfg.fps, cfg.cursor && !studio);
     let main = Plate::new(&g, &c, cfg.out.0, cfg.out.1).map_err(e)?;
-    let channels = if mixer.sources.is_empty() { 0 } else if cfg.mono { 1 } else { 2 };
-    let spec = Spec { w: main.w, h: main.h, fps: cfg.fps, channels, quality: 72, live: true };
+    // The tracks of the video. Each one is a mix of the sources with these numbers.
+    let heard: Vec<usize> = (0..names.len()).filter(|i| names[*i] != "computer" || cfg.computer).collect();
+    let tracks: Vec<Vec<usize>> = match heard.len() {
+        0 => vec![],
+        // Most players use only the first track. Thus the voice comes first.
+        2 if cfg.split => vec![vec![1], vec![0]],
+        _ => vec![heard],
+    };
+    let channels = if tracks.is_empty() { 0 } else if cfg.mono { 1 } else { 2 };
+    let spec = Spec { w: main.w, h: main.h, fps: cfg.fps, channels, tracks: tracks.len() as u32, quality: 72, live: true };
     if cfg.kind != Kind::Gif {
         let _ = std::fs::create_dir_all(&cfg.studio);
     }
@@ -324,7 +337,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
             if let Some(f) = cam.frame() {
                 let (w, h) = super::encode::fit_size(f.w as f32, f.h as f32, 0);
                 let p = Plate::new(&g, &c, w, h).map_err(e)?;
-                let s = Spec { w, h, fps: 30, channels: 0, quality: 80, live: true };
+                let s = Spec { w, h, fps: 30, channels: 0, tracks: 1, quality: 80, live: true };
                 cam_file = Some((Mp4::create(&g, &cfg.studio.join("camera.mp4"), s).map_err(e)?, p, -1i64));
             }
         }
@@ -342,7 +355,15 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     let scale = main.w as f32 / cfg.area.w();
     // Output pixels for each drawing unit.
     let unit = scale * cfg.scale;
-    let mut ev = Events { w: cfg.area.w(), h: cfg.area.h(), scale: cfg.scale, ..Default::default() };
+    let mut ev = Events {
+        w: cfg.area.w(),
+        h: cfg.area.h(),
+        scale: cfg.scale,
+        computer_off: studio && !cfg.computer,
+        ..Default::default()
+    };
+    let mut saved = now();
+    let mut saver = None;
     let mut shapes = Shapes { list: vec![], studio: studio.then(|| cfg.studio.clone()) };
     let mut thumb = None;
     let (mut start, mut base) = (now(), 0i64);
@@ -354,14 +375,17 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     const LAG: i64 = SEC * 12 / 100;
     mixer.start_at(start);
     let write_audio = |mixer: &mut Mixer, sink: &mut Sink, wavs: &mut Vec<Wav>, until: i64| {
-        mixer.pump(until, |tracks, t| {
-            for (w, tr) in wavs.iter_mut().zip(tracks) {
-                let _ = w.write(tr);
+        mixer.pump(until, |parts, t| {
+            for (w, p) in wavs.iter_mut().zip(parts) {
+                let _ = w.write(p);
             }
-            match sink {
-                Sink::Video(m) => m.audio(&audio::mix(tracks, cfg.mono), t),
-                _ => Ok(()),
+            if let Sink::Video(m) = sink {
+                for (n, tr) in tracks.iter().enumerate() {
+                    let list: Vec<&[f32]> = tr.iter().map(|i| &parts[*i][..]).collect();
+                    m.audio(n, &audio::mix(&list, cfg.mono), t)?;
+                }
             }
+            Ok(())
         })
     };
 
@@ -532,6 +556,13 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         }
         write_audio(&mut mixer, &mut sink, &mut wavs, t - LAG).map_err(e)?;
 
+        // An interrupted recording can be restored with the last saved events.
+        if studio && t - saved > 3 * SEC {
+            saved = t;
+            let (ev, dir) = (ev.clone(), cfg.studio.clone());
+            saver = Some(std::thread::spawn(move || ev.save(&dir)));
+        }
+
         let next = start + ((last + 1) * SEC / cfg.fps as i64 + 1) - base;
         let wait = next - now();
         if wait > 0 {
@@ -539,9 +570,15 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         }
     }
 
-    let discard = sh.cmd() == DISCARD;
+    if sh.cmd() == DISCARD {
+        if let Sink::Gif(tx, j) = sink {
+            drop(tx);
+            let _ = j.join();
+        }
+        return Ok(None);
+    }
     let total = base.max(SEC / cfg.fps as i64);
-    if !discard && !mixer.sources.is_empty() {
+    if !mixer.sources.is_empty() {
         std::thread::sleep(Duration::from_millis(LAG as u64 / 10_000));
         let end = now() - LAG;
         write_audio(&mut mixer, &mut sink, &mut wavs, end).map_err(e)?;
@@ -551,26 +588,28 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         w.finish().map_err(|e| e.to_string())?;
     }
     if let Some((m, _)) = raw {
-        m.finish().map_err(e)?;
+        m.finish()?;
     }
-    if let Some((m, ..)) = cam_file {
-        m.finish().map_err(e)?;
+    if let Some((m, _, n)) = cam_file {
+        if n >= 0 {
+            m.finish()?;
+        }
     }
     match sink {
-        Sink::Video(m) => m.finish().map_err(e)?,
+        Sink::Video(m) => m.finish()?,
         Sink::Gif(tx, j) => {
             let _ = tx.send((None, total as f64 / SEC as f64));
             drop(tx);
             j.join().map_err(|_| "The GIF could not be written.".to_string())??;
         }
     }
-    if discard {
-        return Ok(None);
-    }
     if cfg.kind != Kind::Gif {
         if !studio {
             // Without the studio, typed text stays out of the files.
             ev.keys.clear();
+        }
+        if let Some(j) = saver.take() {
+            let _ = j.join();
         }
         ev.save(&cfg.studio).map_err(|e| e.to_string())?;
     }
