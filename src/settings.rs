@@ -122,6 +122,8 @@ pub struct Settings {
     pub name_format: String,
     pub name_utc: bool,
     pub name_counter: u32,
+    /// The names of screenshots end with the scale of the screen, such as "@2x".
+    pub name_scale: bool,
     /// "both", "image" or "file".
     pub clipboard: String,
     pub history_days: u32,
@@ -280,6 +282,7 @@ impl Default for Settings {
             name_format: "Glint %y-%m-%d at %H.%M.%S".into(),
             name_utc: false,
             name_counter: 1,
+            name_scale: false,
             clipboard: "both".into(),
             history_days: 7,
             ocr_lang: String::new(),

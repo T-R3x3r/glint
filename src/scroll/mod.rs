@@ -389,6 +389,7 @@ impl Hud {
                 hit = glass::pill(ui, id("auto"), r, Some("f-play"), "Auto-Scroll", true).clicked;
             } else {
                 let o = ui.interact(id("auto"), r);
+                ui.node(id("auto"), r, Role::Button, "Auto-Scroll to the Right");
                 let bg = rgb(0xf4f4f6).mix(Color::WHITE, o.h);
                 ui.c.shadow(r, r.w() / 2.0, 12.0, 3.0, rgba(0, 0.35));
                 ui.c.fill_round(r, r.w() / 2.0, bg);

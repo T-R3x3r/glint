@@ -46,6 +46,8 @@ wins() { rm -f "$OUT/windows.json"; t "do=windows&out=$OUT/windows.json"; await 
 snap() { rm -f "$OUT/$2.png"; t "do=snap&win=${1// /%20}&n=${3:-0}&out=$OUT/$2.png"; await "$OUT/$2.png"; }
 # Lists the controls of a window: controls <window> [file name]
 controls() { rm -f "$OUT/${2:-controls}.json"; t "do=controls&win=${1// /%20}&out=$OUT/${2:-controls}.json"; await "$OUT/${2:-controls}.json"; }
+# The position of a control for `click`: at <window> <name of the control>
+at() { controls "$1" at; grep -A8 "\"name\": \"$2\"" "$OUT/at.json" | grep -m2 -E '"[xy]":' | grep -oE '[0-9]+' | awk 'NR % 2' | tr '\n' ' '; }
 scene() { rm -f "$OUT/$1.png"; t "do=scene&out=$OUT/$1.png"; await "$OUT/$1.png"; }
 mouse() { t "do=mouse&win=${1// /%20}&ev=$2&x=$3&y=$4&mods=$5" "${6:-0.15}"; }
 move() { mouse "$1" move "$2" "$3"; }

@@ -61,7 +61,7 @@ impl TextStyle {
 
 struct GpuImage {
     owner: Weak<ImageData>,
-    tiles: Vec<(ID2D1Bitmap1, Rect)>,
+    tiles: Vec<(ID2D1Bitmap1, Rect, Rect)>,
 }
 
 type FormatKey = (u32, u16, &'static str);
@@ -80,7 +80,11 @@ pub struct Canvas {
     current: Cell<Matrix3x2>,
 }
 
-const TILE: u32 = 4096;
+/// The largest side of a target for `render_image`.
+const TARGET: u32 = 4096;
+/// The common part of two tiles of a large image. All tiles start at a multiple of this
+/// number, which gives whole pixels for the usual scales 1/2, 2/3 and 4/5.
+const OVERLAP: u32 = 120;
 
 pub fn identity() -> Matrix3x2 {
     Matrix3x2::identity()
@@ -346,13 +350,29 @@ impl Canvas {
             ..Default::default()
         }
     }
-    pub fn upload(&self, img: &Image) -> Result<Vec<(ID2D1Bitmap1, Rect)>> {
+    /// Copies the image to the GPU in tiles: the bitmap, its area in the image, and the part of
+    /// it that the tile shows. The tiles overlap, because the scaling of a pixel at the edge
+    /// needs its neighbors.
+    fn upload(&self, img: &Image) -> Result<Vec<(ID2D1Bitmap1, Rect, Rect)>> {
         let mut tiles = vec![];
-        let (cols, rows) = (img.w.div_ceil(TILE), img.h.div_ceil(TILE));
+        let max = unsafe { self.dc.GetMaximumBitmapSize() }.max(2048);
+        let step = (max / OVERLAP - 2) * OVERLAP;
+        let count = |n: u32| if n <= max { 1 } else { n.div_ceil(step) };
+        let (cols, rows) = (count(img.w), count(img.h));
         for ty in 0..rows {
             for tx in 0..cols {
-                let (x, y) = (tx * TILE, ty * TILE);
-                let (w, h) = (TILE.min(img.w - x), TILE.min(img.h - y));
+                // The start and the length of the tile and of its shown part in one direction.
+                let part = |i: u32, n: u32, size: u32| {
+                    if n == 1 {
+                        return (0, size, 0, size);
+                    }
+                    let (a, b) = (i * step, ((i + 1) * step).min(size));
+                    let from = a.saturating_sub(OVERLAP);
+                    (from, (b + OVERLAP).min(size) - from, a, b - a)
+                };
+                let (x, w, sx, sw) = part(tx, cols, img.w);
+                let (y, h, sy, sh) = part(ty, rows, img.h);
+                let show = rect(sx as f32, sy as f32, sw as f32, sh as f32);
                 let src = &img.px[y as usize * img.stride() + x as usize * 4..];
                 let b = unsafe {
                     self.dc.CreateBitmap(
@@ -362,7 +382,7 @@ impl Canvas {
                         &Self::bitmap_props(D2D1_BITMAP_OPTIONS_NONE),
                     )?
                 };
-                tiles.push((b, rect(x as f32, y as f32, w as f32, h as f32)));
+                tiles.push((b, rect(x as f32, y as f32, w as f32, h as f32), show));
             }
         }
         Ok(tiles)
@@ -396,9 +416,25 @@ impl Canvas {
         } else {
             D2D1_INTERPOLATION_MODE_CUBIC
         });
-        for (b, r) in &gi.tiles {
-            let d = Rect { l: dst.l + r.l * kx, t: dst.t + r.t * ky, r: dst.l + r.r * kx, b: dst.t + r.b * ky };
-            unsafe { self.dc.DrawBitmap(b, Some(&d.d2d()), opacity, mode, None, None) };
+        let place = |r: &Rect| Rect { l: dst.l + r.l * kx, t: dst.t + r.t * ky, r: dst.l + r.r * kx, b: dst.t + r.b * ky };
+        for (b, r, show) in &gi.tiles {
+            let draw = || unsafe { self.dc.DrawBitmap(b, Some(&place(r).d2d()), opacity, mode, None, None) };
+            if gi.tiles.len() == 1 {
+                draw();
+                continue;
+            }
+            // Each pixel comes from exactly one tile. The outer edges of the image have no limit.
+            let mut s = place(show);
+            let far = 1e6;
+            s.l -= if show.l <= 0.0 { far } else { 0.0 };
+            s.t -= if show.t <= 0.0 { far } else { 0.0 };
+            s.r += if show.r >= img.w as f32 { far } else { 0.0 };
+            s.b += if show.b >= img.h as f32 { far } else { 0.0 };
+            unsafe {
+                self.dc.PushAxisAlignedClip(&s.d2d(), D2D1_ANTIALIAS_MODE_ALIASED);
+                draw();
+                self.dc.PopAxisAlignedClip();
+            }
         }
     }
     pub fn image_round(&self, img: &Image, dst: Rect, radius: f32, opacity: f32) {
@@ -482,7 +518,7 @@ impl Canvas {
         let part = img.crop(src);
         let src = src.round();
         let Ok(tiles) = self.upload(&part) else { return };
-        let Some((bmp, _)) = tiles.first() else { return };
+        let Some((bmp, ..)) = tiles.first() else { return };
         let _ = (|| -> Result<()> {
             unsafe {
                 let e = self.dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
@@ -694,11 +730,11 @@ impl Canvas {
     pub fn render_image(&self, w: u32, h: u32, mut f: impl FnMut(&Canvas)) -> Result<Image> {
         let (w, h) = (w.max(1), h.max(1));
         let saved = (self.scale.get(), self.base.get(), self.current.get());
-        let strips: Vec<(u32, u32, u32, u32)> = (0..h.div_ceil(TILE))
+        let strips: Vec<(u32, u32, u32, u32)> = (0..h.div_ceil(TARGET))
             .flat_map(|ty| {
-                (0..w.div_ceil(TILE)).map(move |tx| {
-                    let (x, y) = (tx * TILE, ty * TILE);
-                    (x, y, TILE.min(w - x), TILE.min(h - y))
+                (0..w.div_ceil(TARGET)).map(move |tx| {
+                    let (x, y) = (tx * TARGET, ty * TARGET);
+                    (x, y, TARGET.min(w - x), TARGET.min(h - y))
                 })
             })
             .collect();

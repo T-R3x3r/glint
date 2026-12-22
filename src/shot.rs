@@ -86,7 +86,8 @@ pub fn deliver(shot: Shot, action: Option<&str>) {
     let mut todo = steps(action, false);
     todo.copy |= shot.held.copy;
     let mut e = history::create(Media::Image);
-    e.file = format!("{}.{}", next_name(&shot.title, &shot.app), files::ready_format(&s.format));
+    let suffix = if s.name_scale { scale_suffix(scale) } else { String::new() };
+    e.file = format!("{}{suffix}.{}", next_name(&shot.title, &shot.app), files::ready_format(&s.format));
     (e.w, e.h, e.app, e.title, e.scale) = (img.w, img.h, shot.app, shot.title, scale);
 
     if todo.overlay {
@@ -196,6 +197,14 @@ pub fn deliver_recording(mut e: Entry, thumb: Image, todo: AfterCapture) {
     } else if settings::get().ask_name {
         crate::prompt::rename(e, todo.copy);
     }
+}
+
+/// The end of a file name that tells the scale of the picture, such as "@2x" or "@1.5x".
+pub fn scale_suffix(scale: f32) -> String {
+    if scale < 1.01 {
+        return String::new();
+    }
+    format!("@{}x", (scale * 100.0).round() / 100.0)
 }
 
 /// The name for the next file, without an extension.

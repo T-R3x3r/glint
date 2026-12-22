@@ -1,5 +1,6 @@
 //! The dark translucent material of toolbars that float above the screen.
 
+use super::access::Role;
 use super::core::*;
 use crate::gfx::*;
 
@@ -22,6 +23,7 @@ pub fn panel(c: &Canvas, r: Rect, radius: f32, behind: Option<(&Image, Rect)>) {
 /// A light or dark pill button for use above dimmed screen content.
 pub fn pill(ui: &mut Ui, id: Id, r: Rect, icon: Option<&'static str>, label: &str, light: bool) -> Resp {
     let o = ui.interact(id, r);
+    ui.node(id, r, Role::Button, label);
     let rad = r.h() / 2.0;
     let r = r.inset(0.8 * o.p);
     ui.c.shadow(r, rad, 12.0, 3.0, rgba(0, 0.35));

@@ -220,8 +220,13 @@ impl Editor {
                     Tool::RectFill => matches!(o.shape, Shape::Rect { filled: true, .. }),
                     _ => false,
                 };
-                let text_only = self.tool == Tool::Text && !matches!(o.shape, Shape::Text { .. });
-                let allowed = select || (chosen && !text_only) || (!free && !text_only && (!area || same));
+                // These tools add their object also on top of other objects.
+                let other = match self.tool {
+                    Tool::Text => !matches!(o.shape, Shape::Text { .. }),
+                    Tool::Counter => !matches!(o.shape, Shape::Counter { .. }),
+                    _ => false,
+                };
+                let allowed = select || (!other && (chosen || !free && (!area || same)));
                 allowed && o.hit(p, tol)
             })
             .map(|o| o.id)

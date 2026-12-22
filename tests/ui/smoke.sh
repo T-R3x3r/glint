@@ -66,6 +66,10 @@ check "the editor copies its picture" '[ "$(clip image)" = 2 ]'
 key Annotate T; click Annotate 500 300; text Annotate "Hello"; key Annotate Esc
 key Annotate Ctrl+Shift+C; sleep 0.5
 check "the shortcuts operate after text input" '[ "$(clip image)" = 3 ]'
+click Annotate $(at Annotate "Resize Image"); sleep 0.4
+click Annotate $(at Annotate Width); key Annotate Ctrl+A; text Annotate 600; key Annotate Enter; sleep 0.4
+key Annotate R; drag Annotate 420 380 520 440; key Annotate Ctrl+C; sleep 0.6
+check "Ctrl+C copies the picture after the input of a size" '[ "$(clip image)" = 4 ] && wins | grep -q Annotate'
 fresh
 
 g "record?mode=video&x=300&y=200&width=1280&height=720"; sleep 3; g record-stop; sleep 2

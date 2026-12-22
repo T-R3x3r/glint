@@ -46,6 +46,8 @@ struct Prefs {
     search: String,
     /// The file name format while its editor is open.
     naming: Option<String>,
+    /// The other values of the name dialog before it opened: UTC, scale and next number.
+    before_naming: (bool, bool, u32),
     sheet: Option<(Sheet, Rect)>,
     color: Option<ColorPop>,
     color_at: Rect,
@@ -76,6 +78,7 @@ pub fn open(page: &str) {
         rec: None,
         search: String::new(),
         naming: None,
+        before_naming: Default::default(),
         sheet: None,
         color: None,
         color_at: Rect::EMPTY,
@@ -927,9 +930,11 @@ impl Prefs {
         let r = f.card(ui, &[ROW, NOTE]);
         toggle(ui, "ask-name", r[0], "Ask for name after every capture", "", &mut self.s.ask_name);
         let ex = util::expand_name(&self.s.name_format, self.s.name_utc, self.s.name_counter, "Window title", "App");
-        label(ui, r[1], "File name format", &format!("{ex}.{}", self.s.format));
+        let end = if self.s.name_scale { "@2x" } else { "" };
+        label(ui, r[1], "File name format", &format!("{ex}{end}.{}", self.s.format));
         if button(ui, "name-edit", r[1], "Customize...", 0.0).clicked {
             self.naming = Some(self.s.name_format.clone());
+            self.before_naming = (self.s.name_utc, self.s.name_scale, self.s.name_counter);
             ui.m.focus = Some(id("name-field"));
             edit::select_all(ui, id("name-field"), "");
         }
@@ -1082,7 +1087,7 @@ impl Prefs {
         ui.popover(full, |ui| {
             ui.block(full);
             ui.c.fill(full, rgba(0, 0.4));
-            let r = Rect::centered(full.center(), 500.0, 446.0).round();
+            let r = Rect::centered(full.center(), 500.0, 474.0).round();
             panel(ui, r, 14.0);
             let b = r.inset(22.0);
             ui.c.text("File Name Format", rect(b.l, b.t - 2.0, b.w(), 22.0), &ts(15.0, th.text).w(600));
@@ -1090,6 +1095,7 @@ impl Prefs {
             let (_, submit, _) = ui.text_field(fid, rect(b.l, b.t + 32.0, b.w(), 34.0), &mut text, "Glint %y-%m-%d", Some(ts(14.0, th.text)));
             let ex = util::expand_name(&text, self.s.name_utc, self.s.name_counter, "Window title", "App");
             ui.c.text("Preview:", rect(b.l, b.t + 76.0, 60.0, 20.0), &ts(12.5, th.text2).w(500));
+            let ex = if self.s.name_scale { ex + "@2x" } else { ex };
             ui.c.text(&ex, rect(b.l + 62.0, b.t + 76.0, b.w() - 62.0, 20.0), &ts(12.5, th.text));
             let g = rect(b.l, b.t + 108.0, b.w(), 7.0 * 28.0 + 16.0);
             ui.c.fill_round(g, 9.0, th.card);
@@ -1115,6 +1121,8 @@ impl Prefs {
                     self.s.name_counter = n.trim().parse().unwrap_or(1);
                 }
             }
+            let label = "Add the scale of the screen to screenshots, such as @2x";
+            ui.checkbox(id("name-scale"), rect(b.l, y + 28.0, b.w(), 24.0), label, &mut self.s.name_scale);
             let y = b.b - 30.0;
             if ui.button(id("name-reset"), rect(b.l, y, 130.0, 30.0), "Restore Default", Kind::Normal).clicked {
                 text = Settings::default().name_format;
@@ -1124,8 +1132,11 @@ impl Prefs {
                 self.s.name_format = text.trim().to_string();
                 close = true;
             }
-            close |= ui.button(id("name-cancel"), rect(b.r - 172.0, y, 84.0, 30.0), "Cancel", Kind::Normal).clicked;
-            close |= ui.key(VK_ESCAPE, "");
+            let cancel = ui.button(id("name-cancel"), rect(b.r - 172.0, y, 84.0, 30.0), "Cancel", Kind::Normal).clicked;
+            if cancel || ui.key(VK_ESCAPE, "") {
+                (self.s.name_utc, self.s.name_scale, self.s.name_counter) = self.before_naming;
+                close = true;
+            }
         });
         if !close {
             self.naming = Some(text);

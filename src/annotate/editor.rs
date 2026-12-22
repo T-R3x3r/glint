@@ -203,6 +203,12 @@ pub fn find_open(id: &str) -> Option<Win> {
     window::all().into_iter().find(|w| w.is::<Editor>() && w.with::<Editor, _>(|e| e.entry.id == id).unwrap_or(false))
 }
 
+/// Copies the stored picture of an entry to the clipboard.
+fn put_image(e: &Entry, img: &Image) {
+    let png = if e.file.ends_with(".png") { std::fs::read(e.path()).ok() } else { None };
+    clipboard::copy_image(img, png, Some(&e.path()));
+}
+
 impl Editor {
     /// The tool whose options are visible: that of the selected object, or the active one.
     pub fn kind(&self) -> Tool {
@@ -1073,7 +1079,9 @@ impl Editor {
             x -= 8.0;
             (ui.icon_button(id(name), r, ib(icon, tip).bg()), r)
         };
-        if btn(ui, "copy", "copy", "Copy and Close\tCtrl+C").0.clicked {
+        // With a selected object, the key does not close the window.
+        let tip = if self.sel.is_empty() { "Copy and Close\tCtrl+C" } else { "Copy and Close" };
+        if btn(ui, "copy", "copy", tip).0.clicked {
             self.copy(ui, !ui.i.alt);
         }
         if btn(ui, "pin", "f-pin", "Pin to the Screen").0.clicked {
@@ -1193,8 +1201,7 @@ impl Editor {
             let pic = img.clone();
             e.store(&img, move |e| {
                 if copy {
-                    let png = if e.file.ends_with(".png") { std::fs::read(e.path()).ok() } else { None };
-                    clipboard::copy_image(&pic, png, Some(&e.path()));
+                    put_image(e, &pic);
                 }
                 if show && !quick::shows(&e.id) {
                     quick::show_entry(e);
@@ -1203,12 +1210,35 @@ impl Editor {
             w.close();
         });
     }
+    /// Makes the selected objects ready for `paste`.
+    fn keep_objects(&mut self) {
+        let v = self.selected();
+        COPIED.with(|c| *c.borrow_mut() = (clipboard::sequence(), v));
+        self.paste_shift = 0.0;
+    }
+    /// Other apps get the full picture from the clipboard. An editor inserts the selected objects.
+    fn copy_objects(&mut self, ui: &mut Ui) {
+        self.keep_objects();
+        self.output(ui, |_, e, img| {
+            let img2 = img.clone();
+            e.store(&img, move |e| {
+                let before = clipboard::sequence();
+                put_image(e, &img2);
+                COPIED.with(|c| {
+                    let mut c = c.borrow_mut();
+                    if c.0 == before {
+                        c.0 = clipboard::sequence();
+                    }
+                });
+                toast::show("check", "Copied to clipboard", "Ctrl+V adds the selected object again");
+            });
+        });
+    }
     fn copy(&mut self, ui: &mut Ui, close: bool) {
         self.output(ui, move |w, e, img| {
             let img2 = img.clone();
             e.store(&img, move |e| {
-                let png = if e.file.ends_with(".png") { std::fs::read(e.path()).ok() } else { None };
-                clipboard::copy_image(&img2, png, Some(&e.path()));
+                put_image(e, &img2);
                 if !close {
                     toast::show("check", "Copied to clipboard", "");
                 }
@@ -1357,18 +1387,17 @@ impl Editor {
         if ui.key_ch('D', "c") {
             self.duplicate();
         }
-        if ui.key_ch('C', "c") || ui.key_ch('X', "c") {
+        if ui.key_ch('C', "c") {
             if self.sel.is_empty() {
                 self.copy(ui, true);
             } else {
-                let v = self.selected();
-                COPIED.with(|c| *c.borrow_mut() = (clipboard::sequence(), v));
-                self.paste_shift = 0.0;
-                if ui.key_ch('X', "c") {
-                    self.delete_selection();
-                    self.paste_shift = -14.0 * self.st.doc.scale;
-                }
+                self.copy_objects(ui);
             }
+        }
+        if ui.key_ch('X', "c") && !self.sel.is_empty() {
+            self.keep_objects();
+            self.delete_selection();
+            self.paste_shift = -14.0 * self.st.doc.scale;
         }
         if ui.key_ch('C', "ca") || ui.key_ch('C', "cs") {
             self.copy(ui, false);
@@ -1455,9 +1484,7 @@ impl Editor {
         }
         match ui.menu_pick(id("ctx-obj")) {
             Some(0) => {
-                let v = self.selected();
-                COPIED.with(|c| *c.borrow_mut() = (clipboard::sequence(), v));
-                self.paste_shift = 0.0;
+                self.copy_objects(ui);
             }
             Some(1) => self.duplicate(),
             Some(2) => self.reorder(true),

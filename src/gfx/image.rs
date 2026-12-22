@@ -162,3 +162,33 @@ impl Image {
         self.resize((self.w as f32 * k).round() as u32, (self.h as f32 * k).round() as u32)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_images_scale_without_lines() {
+        // The size of one GPU bitmap is limited, so this image has more than one part.
+        let (w, h) = (39000, 60);
+        let mut px = vec![0; (w * h * 4) as usize];
+        for (i, p) in px.chunks_exact_mut(4).enumerate() {
+            let x = i % w as usize;
+            let wave = |n: f32| (128.0 + 100.0 * (x as f32 / n).sin()) as u8;
+            p.copy_from_slice(&[wave(15.0), wave(40.0), (i / w as usize * 4) as u8, 255]);
+        }
+        let img = Image::new(w, h, px);
+        let all = img.resize(26000, 40);
+        assert!(all.px.chunks_exact(4).all(|p| p[3] == 255));
+        for from in (0..38400).step_by(600) {
+            let part = img.crop(rect(from as f32, 0.0, 600.0, h as f32)).resize(400, 40);
+            for y in 0..40usize {
+                for x in 20..380usize {
+                    let a = &part.px[(y * 400 + x) * 4..][..4];
+                    let b = &all.px[(y * 26000 + from / 3 * 2 + x) * 4..][..4];
+                    assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 4), "{from} {x} {y}: {a:?} {b:?}");
+                }
+            }
+        }
+    }
+}

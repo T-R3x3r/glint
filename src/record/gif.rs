@@ -7,14 +7,14 @@ use crate::gfx::Image;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 
 /// The palette index of unchanged pixels.
 const CLEAR: u8 = 0;
 
-pub struct GifWriter {
-    enc: gif::Encoder<BufWriter<File>>,
+pub struct GifWriter<W: Write> {
+    enc: gif::Encoder<W>,
     w: usize,
     h: usize,
     /// The colors that a viewer shows after the last picture.
@@ -29,10 +29,15 @@ pub struct GifWriter {
     colors: usize,
 }
 
-impl GifWriter {
+impl GifWriter<BufWriter<File>> {
     /// `quality` is between 0 and 1.
-    pub fn create(p: &Path, w: u32, h: u32, quality: f32) -> Result<GifWriter, String> {
-        let f = BufWriter::new(File::create(p).map_err(|e| e.to_string())?);
+    pub fn create(p: &Path, w: u32, h: u32, quality: f32) -> Result<Self, String> {
+        Self::new(BufWriter::new(File::create(p).map_err(|e| e.to_string())?), w, h, quality)
+    }
+}
+
+impl<W: Write> GifWriter<W> {
+    pub fn new(f: W, w: u32, h: u32, quality: f32) -> Result<Self, String> {
         let mut enc = gif::Encoder::new(f, w as u16, h as u16, &[]).map_err(|e| e.to_string())?;
         enc.set_repeat(gif::Repeat::Infinite).map_err(|e| e.to_string())?;
         let q = quality.clamp(0.0, 1.0);
@@ -109,8 +114,13 @@ impl GifWriter {
         Ok(())
     }
 
+    /// Continues as if a viewer showed this picture. The file does not get it.
+    pub fn jump(&mut self, img: &Image) {
+        self.shown.copy_from_slice(&img.px);
+    }
+
     /// Writes the waiting picture, which ends at the time `t`.
-    fn flush(&mut self, t: f64) -> Result<(), String> {
+    pub fn flush(&mut self, t: f64) -> Result<(), String> {
         let Some(mut f) = self.pending.take() else { return Ok(()) };
         // Viewers show delays below 2 as a much slower value.
         let end = ((t * 100.0).round() as u64).max(self.written + 2);

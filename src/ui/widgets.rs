@@ -293,6 +293,7 @@ impl Ui<'_> {
             changed |= edit::handle_keys(self, id, s, None, false);
             if self.key(VK_RETURN, "") {
                 submit = true;
+                self.m.focus = None;
             }
             if self.key(VK_ESCAPE, "") {
                 self.m.focus = None;

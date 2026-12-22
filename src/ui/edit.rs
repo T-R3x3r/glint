@@ -78,6 +78,25 @@ pub fn select_all(ui: &mut Ui, id: Id, s: &str) {
     ui.m.edits.insert(id, EditState { caret: len16(s), blink_at: now, ..Default::default() });
 }
 
+/// Replaces the selection and adds an undo step. Letters that follow each other are one step.
+fn replace(s: &mut String, e: &mut EditState, with: &str) {
+    let letter = |c: char| !c.is_whitespace() && c.len_utf16() == 1;
+    let one = with.chars().count() == 1 && with.chars().all(letter) && e.caret == e.anchor;
+    if !(one && e.typed == Some(e.caret)) {
+        if e.undo.len() >= 100 {
+            e.undo.remove(0);
+        }
+        e.undo.push((s.clone(), e.caret, e.anchor));
+    }
+    e.redo.clear();
+    let (a, b) = (e.caret.min(e.anchor), e.caret.max(e.anchor));
+    let (ba, bb) = (byte_at(s, a), byte_at(s, b));
+    s.replace_range(ba..bb, with);
+    e.caret = a + len16(with);
+    e.anchor = e.caret;
+    e.typed = one.then_some(e.caret);
+}
+
 /// Applies the keyboard input of this frame to `s`. Returns true if the text changed.
 pub fn handle_keys(ui: &mut Ui, id: Id, s: &mut String, layout: Option<&IDWriteTextLayout>, multiline: bool) -> bool {
     let mut e = ui.m.edits.get(&id).cloned().unwrap_or_default();
@@ -87,22 +106,6 @@ pub fn handle_keys(ui: &mut Ui, id: Id, s: &mut String, layout: Option<&IDWriteT
     let before = (e.caret, e.anchor);
     let mut changed = false;
 
-    fn replace(s: &mut String, e: &mut EditState, with: &str) {
-        let one = with.chars().count() == 1 && !with.contains(char::is_whitespace) && e.caret == e.anchor;
-        if !(one && e.typed == Some(e.caret)) {
-            if e.undo.len() >= 100 {
-                e.undo.remove(0);
-            }
-            e.undo.push((s.clone(), e.caret, e.anchor));
-        }
-        e.redo.clear();
-        let (a, b) = (e.caret.min(e.anchor), e.caret.max(e.anchor));
-        let (ba, bb) = (byte_at(s, a), byte_at(s, b));
-        s.replace_range(ba..bb, with);
-        e.caret = a + with.encode_utf16().count();
-        e.anchor = e.caret;
-        e.typed = one.then_some(e.caret);
-    }
     fn step(s: &mut String, e: &mut EditState, back: bool) -> bool {
         let (from, to) = if back { (&mut e.undo, &mut e.redo) } else { (&mut e.redo, &mut e.undo) };
         let Some((t, caret, anchor)) = from.pop() else { return false };
@@ -211,14 +214,13 @@ pub fn handle_keys(ui: &mut Ui, id: Id, s: &mut String, layout: Option<&IDWriteT
     changed
 }
 
-/// Replaces the selection with `with`, as if the user typed it.
+/// Replaces the selection with `with`. This is always a separate undo step.
 pub fn insert(ui: &mut Ui, id: Id, s: &mut String, with: &str) {
     let mut e = ui.m.edits.get(&id).cloned().unwrap_or_default();
     let n = len16(s);
-    let (a, b) = (e.caret.min(e.anchor).min(n), e.caret.max(e.anchor).min(n));
-    s.replace_range(byte_at(s, a)..byte_at(s, b), with);
-    e.caret = a + len16(with);
-    e.anchor = e.caret;
+    (e.caret, e.anchor, e.typed) = (e.caret.min(n), e.anchor.min(n), None);
+    replace(s, &mut e, with);
+    e.typed = None;
     e.blink_at = ui.now;
     ui.m.edits.insert(id, e);
 }

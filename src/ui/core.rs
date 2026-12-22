@@ -243,7 +243,14 @@ impl<'a> Ui<'a> {
     /// Call one time after the view finished its frame.
     pub fn finish(&mut self) {
         self.draw_tooltip();
-        if self.i.pressed && self.m.active.is_none() {
+        // A press on another control ends the input in a text field, and also a popover that
+        // closes with its field. The text editor on a picture is not a field: it continues
+        // while the user changes the style of the text.
+        let focus = self.m.focus;
+        let field = |v: &[Node]| v.iter().any(|n| Some(n.id) == focus && n.role == Role::Field);
+        let (here, before) = (field(&self.m.nodes), field(&self.m.nodes_last));
+        let other = self.i.pressed && (self.m.active.is_none() || here && self.m.active != focus);
+        if other || before && !here {
             self.m.focus = None;
         }
         if self.i.released || (!self.i.down && !self.i.pressed) {

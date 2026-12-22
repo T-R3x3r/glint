@@ -2,7 +2,7 @@
 
 use super::cursor::{Art, Set};
 use super::decode::Pcm;
-use super::export::{output_size, Format, Job, Last};
+use super::export::{self, output_size, Format, Job, Last, SizeJob};
 use super::motion::Motion;
 use super::player::Player;
 use super::project::{Clip, Project, Zoom};
@@ -88,6 +88,7 @@ pub struct Studio {
     /// The export settings while their popover is open.
     menu: bool,
     gif: bool,
+    sizing: Option<Sizing>,
     job: Option<Arc<Job>>,
     confirm: bool,
     /// The next click in the preview takes a color for the background.
@@ -96,6 +97,40 @@ pub struct Studio {
     pending: Option<Then>,
     /// The user closes the window without an export.
     leave: bool,
+}
+
+/// The measurement of the GIF size for one format and one project.
+struct Sizing {
+    format: Format,
+    p: Project,
+    /// The time of the request.
+    from: f64,
+    job: Option<Arc<SizeJob>>,
+}
+impl Drop for Sizing {
+    fn drop(&mut self) {
+        if let Some(j) = &self.job {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+fn measure_gif(src: Arc<Source>, p: Project, f: Format, win: isize) -> Arc<SizeJob> {
+    let job = Arc::new(SizeJob::default());
+    let j = job.clone();
+    std::thread::spawn(move || {
+        util::com_thread();
+        let changed = || {
+            app::post(move || {
+                if let Some(w) = window::get(win) {
+                    w.invalidate();
+                }
+            })
+        };
+        if let Err(e) = export::gif_size(&src, &p, f, &j, changed) {
+            crate::log!("size of the GIF: {e}");
+        }
+    });
+    job
 }
 
 fn project_file(e: &Entry) -> PathBuf {
@@ -158,6 +193,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
         color: None,
         menu: false,
         gif: gif || e.media == Media::Gif,
+        sizing: None,
         job: None,
         confirm: false,
         cam_drag: false,
@@ -843,6 +879,10 @@ impl Studio {
 
         let ex = rect(r.r - 42.0, r.t + 10.0, 32.0, 30.0);
         let (icon, tip) = if self.big { ("minimize-2", "Show the Tools\tF") } else { ("maximize-2", "Large Preview\tF") };
+        if self.big {
+            // The button can be above a light picture.
+            c.fill_round(ex, 8.0, rgba(0x1c1c1e, 0.72));
+        }
         if ui.icon_button(id("expand"), ex, ib(icon, tip).size(15.0)).clicked {
             self.big = !self.big;
         }
@@ -880,8 +920,7 @@ impl Studio {
     }
 
     fn transport(&mut self, ui: &mut Ui, r: Rect) {
-        // The large preview is always dark.
-        let th = if self.big { &theme::DARK } else { ui.th };
+        let th = ui.th;
         ui.c.fill(r, if self.big { rgb(0x0b0b0d) } else { th.canvas });
         let cy = r.center().y - 2.0;
         let secs = self.p.secs();
@@ -1012,7 +1051,7 @@ impl Studio {
             y += 12.0;
             let (ow, oh) = output_size(&self.src, &self.p, &f);
             let mut s = format!("{ow} \u{d7} {oh}  \u{b7}  {}", util::clock(self.p.secs()));
-            if let Some(b) = self.estimate(&f, ow, oh) {
+            if let Some(b) = if f.gif { self.gif_size(ui, f) } else { self.estimate(&f, ow, oh) } {
                 s += &format!("  \u{b7}  about {}", util::human_size(b));
             }
             ui.c.text(&s, rect(l, y, w, 20.0), &ts(12.5, th.text2).w(500).center());
@@ -1034,14 +1073,28 @@ impl Studio {
         });
         if !self.menu {
             ui.anim_set(id("export-menu"), 0.0);
+            self.sizing = None;
         }
     }
 
-    /// A rough file size, based on the size of the source file.
-    fn estimate(&self, f: &Format, w: u32, h: u32) -> Option<u64> {
-        if f.gif {
-            return None;
+    /// The file size of a GIF. A thread measures it with some parts of the video.
+    fn gif_size(&mut self, ui: &mut Ui, f: Format) -> Option<u64> {
+        if self.sizing.as_ref().is_none_or(|s| s.format != f || s.p != self.p) {
+            self.sizing = Some(Sizing { format: f, p: self.p.clone(), from: ui.now, job: None });
         }
+        let s = self.sizing.as_mut()?;
+        if s.job.is_none() {
+            // A slider changes the format many times before it stops.
+            ui.animating = true;
+            if ui.now - s.from > 0.2 {
+                s.job = Some(measure_gif(self.src.clone(), s.p.clone(), f, ui.win));
+            }
+        }
+        s.job.as_ref().map(|j| j.bytes.load(Ordering::Relaxed)).filter(|n| *n > 0)
+    }
+
+    /// A rough file size of a video, based on the size of the source file.
+    fn estimate(&self, f: &Format, w: u32, h: u32) -> Option<u64> {
         let bytes = std::fs::metadata(&self.src.screen).ok()?.len() as f32 / self.src.secs as f32;
         let px = (w * h) as f32 / (self.src.w * self.src.h);
         let rate = (f.fps as f32 / self.src.fps as f32).min(1.0).powf(0.4);
@@ -1208,8 +1261,14 @@ impl View for Studio {
         let tl = Rect { t: size.b - (timeline::HEIGHT * k).round(), ..size };
         let tr = Rect { l: left, t: tl.t - TRANSPORT, r: size.r, b: tl.t };
         let view = Rect { l: left, t: BAR, r: size.r, b: tr.t };
+        // The large preview is always dark.
+        let th = ui.th;
+        if self.big {
+            ui.th = &theme::DARK;
+        }
         ui.clipped(view, |ui| self.preview(ui, view));
         self.transport(ui, tr);
+        ui.th = th;
         if k > 0.0 {
             let x = left - RAIL - PANEL;
             let rail = Rect { l: x, t: BAR, r: x + RAIL, b: tl.t };

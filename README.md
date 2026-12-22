@@ -74,6 +74,7 @@ the recording, the editor opens with a zoom at each click, which stays while you
 cut, change the zooms, change the size and the style of the cursor, smooth its motion, move
 the camera, set a background and add motion blur. Click the camera during the recording to show
 it on the full screen. Export as MP4 or GIF, or copy the file directly.
+The expected file size is visible before the export.
 
 ## Install
 
@@ -111,6 +112,7 @@ These keys operate during a capture:
 | Ctrl | Also copy to the clipboard. While you move an edge: do not snap to windows |
 | Space | Select a window, or move the area while you draw it |
 | Ctrl+C, S, E, P, W, Space, Delete | On a card: copy, save, edit, pin, close, preview, delete. Move the mouse on the card first |
+| Ctrl+C in the annotation editor | Copy the picture and close the window. With a selected object the window stays open, and Ctrl+V adds the object again |
 | Alt + Save on a card | Asks for the folder, or does not ask: the opposite of your setting |
 
 In the settings and the editors, Tab and Shift+Tab go to the next control, the arrow keys change
