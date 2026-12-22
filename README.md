@@ -1,0 +1,135 @@
+<p align="center"><img src="assets/icon/app.png" width="96" alt=""></p>
+<h1 align="center">Glint</h1>
+<p align="center">Screenshots and screen recording for Windows. Native, fast and local.</p>
+
+<p align="center"><img src="docs/demo.webp" width="860" alt="A recording with automatic zooms, a smooth pointer, keystrokes and a camera"></p>
+
+One key opens the capture bar. One click starts a recording. The result is in the clipboard at
+once, and a small card at the edge of the screen lets you copy, save, drag, pin or edit it.
+
+- **No cloud, no account, no network access.** All files stay on your computer.
+- **Light in the background.** The tray process has 1.7 MB of private memory and uses no CPU time.
+- **Instant.** The overlay is on the screen 15 to 40 ms after you press the key.
+- **One file.** `glint.exe` is less than 5 MB and needs no runtime.
+
+## What it does
+
+### Capture
+
+![The All-In-One bar](docs/all-in-one.webp)
+
+- All-In-One bar with area, fullscreen, window, scrolling, self-timer, text and recording. It
+  keeps your last area.
+- Area selection with magnifier, crosshair, size fields, aspect ratios, and the usual keys:
+  Shift for a square, Alt from the center, Space to move or to pick a window.
+- Window captures with rounded corners and a shadow, on your wallpaper or on a transparent
+  background, also when other windows cover them.
+- Scrolling capture in both directions, with a live preview and auto-scroll. Fixed headers
+  appear only one time.
+- Text recognition on your computer. Tables keep their columns, so you can paste them into a
+  spreadsheet. QR codes also work.
+
+### Quick Access
+
+![The cards after a capture](docs/quick-access.webp)
+
+Each capture appears as a card. Drag it into any app, copy it, save it, pin it above all
+windows, share it, or open the editor. The history keeps your last captures and restores them.
+
+### Annotate
+
+![The annotation editor](docs/annotate.webp)
+
+Arrows, boxes, ellipses, lines, text, counters, pencil, highlighter that snaps to text,
+spotlight, blur and pixelate that cannot be reversed, crop, combined images, and backgrounds
+with padding, shadow and corners. Projects stay editable.
+
+### Record
+
+![The recording controls](docs/recording.webp)
+
+MP4 with up to 60 frames per second, or GIF. System sound, microphone, camera, highlighted
+clicks, keystrokes, countdown, pause, restart, and Do Not Disturb during the recording. The
+encoder of your graphics card does the work.
+
+### Edit the recording
+
+![The video editor](docs/video-editor.webp)
+
+*Record for the editor* keeps the screen, the pointer, the camera and both sounds apart. After
+the recording you can cut, zoom automatically at each click, change the size and the style of
+the pointer, smooth its motion, move the camera, set a background and add motion blur. Export
+as MP4 or GIF, or copy the file directly.
+
+## Install
+
+Download `glint.exe` from the [releases](../../releases) and start it. The welcome window can
+install it for your user account. No administrator rights are necessary. You can remove it in
+the Windows settings, like any other app.
+
+Requirements: Windows 11, or Windows 10 version 2004 or later.
+
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| PrintScreen | All-In-One |
+| Ctrl+Shift+4 | Capture area |
+| Ctrl+Shift+3 | Capture fullscreen |
+| Ctrl+Shift+5 | Record screen |
+| Ctrl+Shift+6 | Record now: one press, last area, no questions |
+| Ctrl+Shift+2 | Capture text |
+
+The settings list all actions. Each of them can have its own shortcut.
+
+## Commands
+
+Other programs can start all functions with links or with the command line:
+
+```
+glint.exe capture-area?action=copy
+glint.exe "record?mode=gif&x=100&y=100&width=1280&height=720"
+start glint://ocr
+```
+
+Names: `all-in-one`, `capture-area`, `capture-window`, `capture-fullscreen`,
+`capture-previous`, `scrolling`, `self-timer`, `ocr`, `record`, `record-now`, `record-stop`,
+`record-pause`, `annotate-last`, `open?path=`, `open-clipboard`, `pin?path=`, `history`,
+`settings`.
+
+`action` can be `copy`, `save`, `annotate`, `pin` or `overlay`. Links work only when *Allow the glint:// URL scheme* is on
+in the advanced settings.
+
+## Build
+
+```
+cargo build --release
+```
+
+You need Rust with the MSVC toolchain and the Windows SDK.
+
+The program is one executable with two roles. The **agent** owns the tray icon and the
+shortcuts and loads no graphics libraries. The **worker** shows all windows. When it has
+nothing to do, it gives its memory back and waits for the next command (about 55 MB reserved,
+2 MB in use). *Keep Glint ready* in the settings turns this off: the worker then ends after one
+minute, and the first capture takes about 0.3 s.
+
+| Folder | Content |
+| --- | --- |
+| `src/ui`, `src/gfx` | A small immediate-mode toolkit on Direct2D and DirectComposition |
+| `src/select.rs`, `src/scroll`, `src/ocr.rs` | Selection overlay, scrolling capture, text recognition |
+| `src/annotate` | Annotation editor |
+| `src/record` | Screen, sound, camera, MP4 and GIF |
+| `src/studio` | Video editor and export |
+| `tests/ui` | A synthetic desktop and scripts that drive the real interface without a visible window |
+
+```
+cargo test
+bash tests/ui/smoke.sh      # Git Bash, needs a release build
+```
+
+## License
+
+[MIT](LICENSE). [THIRD-PARTY.txt](THIRD-PARTY.txt) lists the components of other authors.
+
+Glint is an independent project. It has no connection to CleanShot X or its maker.

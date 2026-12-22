@@ -56,6 +56,13 @@ pub fn fake() -> Option<&'static Fake> {
     .as_ref()
 }
 
+/// The optional file `file.png.wallpaper.png` replaces the wallpaper of the desktop.
+pub fn fake_wallpaper() -> Option<std::path::PathBuf> {
+    fake()?;
+    let p = std::env::var("GLINT_FAKE_SCREEN").ok()? + ".wallpaper.png";
+    Some(std::path::PathBuf::from(p)).filter(|p| p.is_file())
+}
+
 static T0: AtomicI64 = AtomicI64::new(0);
 
 fn micros() -> i64 {

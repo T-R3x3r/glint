@@ -276,6 +276,9 @@ pub fn window(hwnd: isize) -> Result<Image> {
 
 /// The desktop wallpaper of the monitor at the given point.
 pub fn wallpaper_path(at: Pt) -> Option<std::path::PathBuf> {
+    if let Some(p) = crate::testing::fake_wallpaper() {
+        return Some(p);
+    }
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Shell::*;
     unsafe {
