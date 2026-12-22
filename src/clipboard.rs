@@ -143,7 +143,7 @@ pub fn copy_files(files: &[PathBuf]) -> bool {
 
 pub fn copy_text(s: &str) -> bool {
     if crate::testing::headless() {
-        crate::log!("test clipboard: text");
+        crate::log!("test clipboard: text {s:?}");
         return true;
     }
     let Some(_o) = Open::new() else { return false };
