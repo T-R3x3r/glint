@@ -83,17 +83,17 @@ pub fn screen(r: Rect, with_cursor: bool) -> Result<Image> {
     let (w, h) = ((r.w() as i32).max(1), (r.h() as i32).max(1));
     let mut d = Dib::new(w, h)?;
     unsafe {
+        // The pointer comes first, because a slow copy gives it time to change.
+        let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+        let pointer = with_cursor && GetCursorInfo(&mut ci).is_ok() && ci.flags == CURSOR_SHOWING;
         let src = GetDC(None);
         let ok = BitBlt(d.dc, 0, 0, w, h, Some(src), r.l as i32, r.t as i32, SRCCOPY | CAPTUREBLT);
         ReleaseDC(None, src);
         ok?;
-        if with_cursor {
-            let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
-            if GetCursorInfo(&mut ci).is_ok() && ci.flags == CURSOR_SHOWING {
-                let hot = hotspot(ci.hCursor).unwrap_or((0, 0));
-                let (x, y) = (ci.ptScreenPos.x - r.l as i32 - hot.0, ci.ptScreenPos.y - r.t as i32 - hot.1);
-                let _ = DrawIconEx(d.dc, x, y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
-            }
+        if pointer {
+            let hot = hotspot(ci.hCursor).unwrap_or((0, 0));
+            let (x, y) = (ci.ptScreenPos.x - r.l as i32 - hot.0, ci.ptScreenPos.y - r.t as i32 - hot.1);
+            let _ = DrawIconEx(d.dc, x, y, ci.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
         }
     }
     let mut px = d.bytes().to_vec();

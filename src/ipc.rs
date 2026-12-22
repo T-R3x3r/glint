@@ -75,6 +75,8 @@ pub fn to_agent(cmd: &str) -> bool {
 
 /// Sends a command to the worker. Starts the worker if it does not run.
 pub fn to_worker(cmd: &str) {
+    let stamped = crate::testing::enabled().then(|| crate::testing::stamp(cmd));
+    let cmd = stamped.as_deref().unwrap_or(cmd);
     if to_running_worker(cmd) {
         return;
     }

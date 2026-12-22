@@ -27,6 +27,7 @@ static UI_THREAD: AtomicU32 = AtomicU32::new(0);
 
 pub const WM_JOBS: u32 = WM_APP + 1;
 const TIMER_IDLE: usize = 7;
+const TIMER_TRIM: usize = 12;
 
 /// Runs `f` on the UI thread when no view is in use. Call this from the UI thread only.
 pub fn defer(f: impl FnOnce() + 'static) {
@@ -109,6 +110,14 @@ unsafe extern "system" fn hub_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             LRESULT(1)
         }
+        WM_TIMER if wp.0 == TIMER_TRIM => {
+            let _ = KillTimer(Some(h), TIMER_TRIM);
+            if idle() {
+                crate::gfx::trim();
+                trim_memory();
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == TIMER_IDLE => {
             let _ = KillTimer(Some(h), TIMER_IDLE);
             if idle() {
@@ -188,15 +197,18 @@ impl Drop for KeepAlive {
     }
 }
 
-/// Starts the idle countdown. The process ends if it still has no work after that.
+/// Starts the idle countdown. The process frees its caches soon and ends if it still has
+/// no work at the end.
 pub fn schedule_idle_exit() {
     let ms = HUB_STATE.with(|s| s.borrow().as_ref().map_or(0, |h| h.idle_exit_ms));
     let h = HUB.load(Ordering::Relaxed);
-    if ms > 0 && h != 0 && idle() {
+    if h != 0 && idle() {
         unsafe {
-            SetTimer(Some(HWND(h as _)), TIMER_IDLE, ms, None);
+            SetTimer(Some(HWND(h as _)), TIMER_TRIM, 1500, None);
+            if ms > 0 {
+                SetTimer(Some(HWND(h as _)), TIMER_IDLE, ms, None);
+            }
         }
-        trim_memory();
     }
 }
 
@@ -225,9 +237,11 @@ pub fn quit() {
     unsafe { PostQuitMessage(0) }
 }
 
-/// Starts a new worker after a GPU reset. All windows of this process are gone.
-pub fn restart_after_device_loss() {
+/// A GPU reset or a driver update makes all graphics objects useless. A new worker
+/// replaces this one and runs `cmd`.
+pub fn restart_after_device_loss(cmd: &str) -> ! {
     crate::log!("graphics device lost");
+    crate::ipc::spawn(&["--worker", cmd]);
     std::process::exit(4);
 }
 

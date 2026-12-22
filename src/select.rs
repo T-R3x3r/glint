@@ -8,6 +8,9 @@ use crate::shot::{self, Shot};
 use crate::ui::window::{self, Opts, View, Win};
 use crate::ui::*;
 use crate::{app, countdown, ocr, record, scroll, settings, toast};
+use std::cell::OnceCell;
+use std::sync::mpsc;
+use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -30,23 +33,56 @@ pub struct Request {
     pub area: Option<Rect>,
 }
 
-/// The screen content and the windows at the moment of the request.
-pub struct Frozen {
-    pub img: Image,
-    pub rect: Rect,
-    pub windows: Vec<WindowInfo>,
+/// A copy of the screen that another thread makes. Large screens need up to 100 ms for this.
+/// The overlay does not wait: it is excluded from the copy and is transparent until then.
+pub struct Picture {
+    got: OnceCell<Option<Image>>,
+    from: mpsc::Receiver<Option<Image>>,
 }
 
-pub fn freeze() -> Option<Frozen> {
-    let r = window::virtual_screen();
-    let windows = capture::windows();
-    match capture::screen(r, settings::get().shot_cursor) {
-        Ok(img) => Some(Frozen { img, rect: r, windows }),
-        Err(e) => {
-            crate::log!("screen capture: {e}");
-            None
-        }
+impl Picture {
+    fn copy(r: Rect) -> Picture {
+        let (tx, from) = mpsc::channel();
+        std::thread::spawn(move || {
+            let img = capture::screen(r, settings::get().shot_cursor);
+            if let Err(e) = &img {
+                crate::log!("screen capture: {e}");
+            }
+            let _ = tx.send(img.ok());
+            crate::testing::mark("screen copied");
+            app::post(|| {
+                if let Some(w) = window::find::<Select>() {
+                    w.invalidate();
+                }
+            });
+        });
+        Picture { got: OnceCell::new(), from }
     }
+    /// The picture, if it is complete.
+    fn now(&self) -> Option<&Image> {
+        if self.got.get().is_none() {
+            if let Ok(i) = self.from.try_recv() {
+                let _ = self.got.set(i);
+            }
+        }
+        self.got.get().and_then(Option::as_ref)
+    }
+    /// Waits until the picture is complete.
+    fn wait(&self) -> Option<&Image> {
+        self.got.get_or_init(|| self.from.recv_timeout(Duration::from_secs(3)).ok().flatten()).as_ref()
+    }
+}
+
+/// The screen content and the windows at the moment of the request.
+pub struct Frozen {
+    img: Picture,
+    rect: Rect,
+    windows: Vec<WindowInfo>,
+}
+
+pub fn freeze() -> Frozen {
+    let rect = window::virtual_screen();
+    Frozen { img: Picture::copy(rect), rect, windows: capture::windows() }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -61,7 +97,12 @@ enum Drag {
 struct Select {
     mode: Mode,
     req: Request,
-    img: Image,
+    img: Picture,
+    /// The complete overlay, starting at 0, 0.
+    all: Rect,
+    /// The overlay takes the keyboard when the screen copy is complete. Open menus of other
+    /// apps close at that moment and are still in the picture.
+    focused: bool,
     org: Pt,
     windows: Vec<WindowInfo>,
     mons: Vec<(Rect, f32)>,
@@ -82,10 +123,7 @@ pub fn open(mode: Mode, req: Request, f: Option<Frozen>) {
     if window::find::<Select>().is_some() {
         return;
     }
-    let Some(f) = f.or_else(freeze) else {
-        toast::error("The screen could not be captured", "Windows did not give access to the screen content.");
-        return;
-    };
+    let f = f.unwrap_or_else(freeze);
     let org = f.rect.tl();
     let s = settings::get();
     let mons: Vec<(Rect, f32)> =
@@ -103,10 +141,13 @@ pub fn open(mode: Mode, req: Request, f: Option<Frozen>) {
         Mode::Record if s.rec_remember => s.last_rec_area.and_then(local),
         _ => None,
     };
+    let focused = f.img.now().is_some();
     let v = Select {
         mode,
         req,
         img: f.img,
+        all,
+        focused,
         org,
         windows,
         mons,
@@ -122,7 +163,8 @@ pub fn open(mode: Mode, req: Request, f: Option<Frozen>) {
         title: Default::default(),
     };
     let o = Opts {
-        activate: true,
+        activate: focused,
+        click_focus: true,
         exclude: true,
         scale: Some(1.0),
         title: "Glint Selection".into(),
@@ -136,7 +178,7 @@ pub fn open(mode: Mode, req: Request, f: Option<Frozen>) {
 /// Lets the user select an area and gives the image to `f`.
 pub fn pick_image(f: impl FnOnce(Image) + 'static) {
     shot::on_pick(f);
-    open(Mode::Area, Request { action: Some("pick".into()), ..Default::default() }, freeze());
+    open(Mode::Area, Request { action: Some("pick".into()), ..Default::default() }, None);
 }
 
 pub fn is_open() -> bool {
@@ -158,7 +200,7 @@ impl Select {
             .iter()
             .copied()
             .min_by(|a, b| near(&a.0).total_cmp(&near(&b.0)))
-            .unwrap_or((rect(0.0, 0.0, self.img.w as f32, self.img.h as f32), 1.0))
+            .unwrap_or((self.all, 1.0))
     }
     fn screen(&self, r: Rect) -> Rect {
         r.offset(self.org.x, self.org.y)
@@ -168,7 +210,7 @@ impl Select {
         if self.live() {
             capture::screen(self.screen(r), settings::get().shot_cursor).ok()
         } else {
-            Some(self.img.crop(r))
+            self.img.wait().map(|i| i.crop(r))
         }
     }
 
@@ -207,13 +249,13 @@ impl Select {
                 });
             }),
             Mode::Ocr => {
-                let Some(img) = self.pixels(r) else { return };
+                let Some(img) = self.pixels(r) else { return ui.defer(no_access) };
                 ui.defer(move || ocr::capture(img, scale, req.breaks));
             }
             Mode::Scrolling => ui.defer(move || scroll::start(scr, req.action)),
             Mode::Record => {}
             _ => {
-                let Some(img) = self.pixels(r) else { return };
+                let Some(img) = self.pixels(r) else { return ui.defer(no_access) };
                 ui.defer(move || {
                     shot::deliver(Shot { img, app: app_name, title, scale, rect: Some(scr) }, req.action.as_deref())
                 });
@@ -224,11 +266,11 @@ impl Select {
     fn finish_window(&mut self, ui: &mut Ui, i: usize) {
         let w = self.windows[i].clone();
         let action = self.req.action.clone();
-        let fallback = self.img.crop(w.rect);
+        let fallback = self.img.wait().map(|i| i.crop(w.rect));
         let scr = self.screen(w.rect);
         self.done = true;
         ui.close = true;
-        ui.defer(move || capture_window(w, scr, Some(fallback), action));
+        ui.defer(move || capture_window(w, scr, fallback, action));
     }
 
     fn start_recording(&mut self, ui: &mut Ui, kind: record::Kind) {
@@ -266,7 +308,7 @@ impl Select {
     fn mouse(&mut self, ui: &mut Ui, body: &Resp) {
         let m = pt(ui.i.mouse.x.floor(), ui.i.mouse.y.floor());
         let k = self.monitor(m).1;
-        let all = rect(0.0, 0.0, self.img.w as f32, self.img.h as f32);
+        let all = self.all;
         let grip = if self.adjustable() && !self.pick { self.grip(m, k) } else { 0 };
 
         if self.pick {
@@ -472,7 +514,7 @@ impl Select {
         }
         // Arrow keys move the selection. With Ctrl they move the right and lower edges.
         if let Some(r) = self.sel.filter(|_| self.adjustable()) {
-            let all = rect(0.0, 0.0, self.img.w as f32, self.img.h as f32);
+            let all = self.all;
             for (vk, dx, dy) in [(VK_LEFT, -1.0, 0.0), (VK_RIGHT, 1.0, 0.0), (VK_UP, 0.0, -1.0), (VK_DOWN, 0.0, 1.0)] {
                 for (md, k, size) in [("", 1.0, false), ("s", 10.0, false), ("c", 1.0, true), ("cs", 10.0, true)] {
                     if ui.key(vk, md) {
@@ -492,10 +534,17 @@ impl Select {
 
     fn draw(&mut self, ui: &mut Ui) {
         let c = ui.c;
-        let full = self.img.rect();
-        let live = self.live();
-        if !live {
-            c.image_pixels(&self.img, full);
+        let full = self.all;
+        if let Some(img) = self.img.now().filter(|_| !self.live()) {
+            c.image_pixels(img, full);
+        }
+        if !self.focused && self.img.got.get().is_some() {
+            self.focused = true;
+            ui.defer(|| {
+                if let Some(w) = window::find::<Select>() {
+                    app::force_foreground(w.hwnd);
+                }
+            });
         }
         let k = self.monitor(ui.i.mouse).1;
         let veil = ui.anim_from(id("veil"), 0.0, if self.adjustable() && !self.pick { 0.5 } else { 0.0 }, 16.0);
@@ -538,8 +587,9 @@ impl Select {
                 }
             }
             let dragging = self.drag != Drag::None;
-            if s.magnifier && free && ui.i.inside {
-                self.draw_magnifier(ui, k);
+            let img = self.img.now().filter(|_| s.magnifier && free && ui.i.inside);
+            if let Some(img) = img {
+                self.draw_magnifier(ui, k, img);
             } else if dragging && !matches!(self.drag, Drag::Move(..)) && !self.adjustable() {
                 if let Some(r) = self.sel {
                     let t = format!("{} × {}", r.w() as i32, r.h() as i32);
@@ -554,7 +604,7 @@ impl Select {
         let Some(i) = self.hover else { return };
         let (r, app, title) = {
             let w = &self.windows[i];
-            (w.rect.intersect(&self.img.rect()), w.app.clone(), w.title.clone())
+            (w.rect.intersect(&self.all), w.app.clone(), w.title.clone())
         };
         let key = |n: &str| id(n) ^ 0x71;
         let a = Rect {
@@ -581,7 +631,7 @@ impl Select {
         });
     }
 
-    fn draw_magnifier(&self, ui: &mut Ui, k: f32) {
+    fn draw_magnifier(&self, ui: &mut Ui, k: f32, img: &Image) {
         const CELLS: i32 = 17;
         let c = ui.c;
         let m = pt(ui.i.mouse.x.floor(), ui.i.mouse.y.floor());
@@ -606,8 +656,8 @@ impl Select {
             for y in 0..CELLS {
                 for x in 0..CELLS {
                     let (px, py) = (m.x as i32 + x - half, m.y as i32 + y - half);
-                    let inside = px >= 0 && py >= 0 && px < self.img.w as i32 && py < self.img.h as i32;
-                    let col = if inside { self.img.pixel(px, py) } else { rgb(0x101010) };
+                    let inside = px >= 0 && py >= 0 && px < img.w as i32 && py < img.h as i32;
+                    let col = if inside { img.pixel(px, py) } else { rgb(0x101010) };
                     c.fill(rect(r.l + x as f32 * z, r.t + y as f32 * z, z, z), col);
                 }
             }
@@ -624,7 +674,7 @@ impl Select {
             c.stroke(rect(r.l + mid, r.t + mid, z, z), k.max(1.0) * 1.5, Color::WHITE);
         });
         c.hairline_round(whole, rad, rgba(0xffffff, 0.22));
-        let col = self.img.pixel(m.x as i32, m.y as i32);
+        let col = img.pixel(m.x as i32, m.y as i32);
         let line = match self.sel.filter(|_| self.drag != Drag::None) {
             Some(s) => format!("{} × {}", s.w() as i32, s.h() as i32),
             None => format!("X {}   Y {}", (m.x + self.org.x) as i32, (m.y + self.org.y) as i32),
@@ -717,7 +767,7 @@ impl Select {
     }
 
     fn set_size(&mut self, w: f32, h: f32) {
-        let all = rect(0.0, 0.0, self.img.w as f32, self.img.h as f32);
+        let all = self.all;
         let c = self.sel.map_or(self.last_mouse, |r| r.center());
         let (w, h) = (w.clamp(8.0, all.w()), h.clamp(8.0, all.h()));
         self.sel = Some(rect((c.x - w / 2.0).round(), (c.y - h / 2.0).round(), w, h).clamp_into(&all));
@@ -804,8 +854,8 @@ impl Select {
         let h = 62.0;
         let (w1, w2) = (inner, 214.0);
         let (p, k) = self.place(w1 + 18.0 + w2, h, false);
-        let img = self.img.clone();
-        let back = self.img.rect().scale(1.0 / k);
+        let img = self.img.now().cloned();
+        let back = self.all.scale(1.0 / k);
         let mut act = None;
         ui.popover(p, |ui| {
             ui.scaled(k, |ui| {
@@ -813,7 +863,7 @@ impl Select {
                 let a = ui.anim_from(id("bar"), 0.0, 1.0, 14.0);
                 let p = p.offset(0.0, (1.0 - a) * 10.0);
                 let bar = rect(p.l, p.t, w1, h);
-                glass::panel(ui.c, bar, 15.0, Some((&img, back)));
+                glass::panel(ui.c, bar, 15.0, img.as_ref().map(|i| (i, back)));
                 let mut x = bar.l + 5.0;
                 for (i, (icon, name, w)) in ITEMS.iter().enumerate() {
                     if i == 5 || i == 6 {
@@ -840,7 +890,7 @@ impl Select {
                     }
                 }
                 let b2 = rect(bar.r + 18.0, p.t, w2, h);
-                glass::panel(ui.c, b2, 15.0, Some((&img, back)));
+                glass::panel(ui.c, b2, 15.0, img.as_ref().map(|i| (i, back)));
                 self.size_fields(ui, Rect { l: b2.l + 16.0, ..b2 }, 54.0);
                 ui.c.fill(rect(b2.r - 63.0, b2.t + 11.0, 1.0, h - 22.0), rgba(0xffffff, 0.1));
                 self.crop_menu(ui, rect(b2.r - 57.0, b2.t + 10.0, 50.0, h - 20.0), true);
@@ -890,8 +940,8 @@ impl Select {
         const W: f32 = 304.0;
         const H: f32 = 98.0 + 12.0 + 98.0 + 12.0 + 50.0;
         let (p, k) = self.place(W, H, true);
-        let img = self.img.clone();
-        let back = self.img.rect().scale(1.0 / k);
+        let img = self.img.now().cloned();
+        let back = self.all.scale(1.0 / k);
         let mut kind = None;
         ui.popover(p, |ui| {
             ui.scaled(k, |ui| {
@@ -899,11 +949,11 @@ impl Select {
                 let a = ui.anim_from(id("rec"), 0.0, 1.0, 14.0);
                 let p = p.offset(0.0, (1.0 - a) * 10.0);
                 let b1 = rect(p.l, p.t, W, 98.0);
-                glass::panel(ui.c, b1, 19.0, Some((&img, back)));
+                glass::panel(ui.c, b1, 19.0, img.as_ref().map(|i| (i, back)));
                 self.rec_options(ui, b1);
 
                 let b2 = rect(p.l, b1.b + 12.0, W, 98.0);
-                glass::panel(ui.c, b2, 19.0, Some((&img, back)));
+                glass::panel(ui.c, b2, 19.0, img.as_ref().map(|i| (i, back)));
                 let line = rgba(0xffffff, 0.09);
                 ui.c.fill(rect(b2.l, b2.t + 48.5, W, 1.0), line);
                 let rows = [
@@ -911,7 +961,7 @@ impl Select {
                     ("f-video", "Record Video", "", record::Kind::Video, rect(b2.l, b2.t + 49.0, W, 49.0)),
                 ];
                 let b3 = rect(p.l, b2.b + 12.0, W, 50.0);
-                glass::panel(ui.c, b3, 25.0, Some((&img, back)));
+                glass::panel(ui.c, b3, 25.0, img.as_ref().map(|i| (i, back)));
                 for (i, (icon, name, key, kd, r)) in rows.into_iter().enumerate() {
                     let o = ui.interact(idn("rec", i), r);
                     let hr = r.inset2(4.0, 4.0);
@@ -1196,14 +1246,18 @@ pub fn capture_window(w: WindowInfo, scr: Rect, fallback: Option<Image>, action:
 pub fn capture_fullscreen(at: Pt, frozen: Option<Frozen>, action: Option<String>) {
     let m = window::monitor_at(at);
     let img = match frozen {
-        Some(f) => Ok(f.img.crop(m.rect.offset(-f.rect.l, -f.rect.t))),
-        None => capture::screen(m.rect, settings::get().shot_cursor),
+        Some(f) => f.img.wait().map(|i| i.crop(m.rect.offset(-f.rect.l, -f.rect.t))),
+        None => capture::screen(m.rect, settings::get().shot_cursor).ok(),
     };
     match img {
-        Ok(img) => {
+        Some(img) => {
             let s = Shot { img, app: "Screen".into(), title: "Fullscreen".into(), scale: m.scale, rect: Some(m.rect) };
             shot::deliver(s, action.as_deref())
         }
-        Err(e) => toast::error("The screen could not be captured", &e.to_string()),
+        None => no_access(),
     }
+}
+
+fn no_access() {
+    toast::error("The screen could not be captured", "Windows did not give access to the screen content.");
 }

@@ -313,10 +313,12 @@ pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
         }
         super::drop::register(hwnd);
         win.sync_mouse();
+        testing::mark(&format!("window \"{}\" created", opts.title));
         win.frame();
         if opts.show {
             win.show();
         }
+        testing::mark(&format!("window \"{}\" drawn", opts.title));
         Ok(win)
     }
 }
@@ -482,7 +484,7 @@ impl WinCore {
             Err(e) => {
                 crate::log!("window surface: {e}");
                 if gfx().lost() {
-                    app::restart_after_device_loss();
+                    app::restart_after_device_loss("warm");
                 }
                 return;
             }
@@ -518,7 +520,7 @@ impl WinCore {
                 crate::log!("present failed: {drawn:?} {hr:?}");
                 *self.bitmap.borrow_mut() = None;
                 if gfx().lost() {
-                    app::restart_after_device_loss();
+                    app::restart_after_device_loss("warm");
                 }
             }
         }

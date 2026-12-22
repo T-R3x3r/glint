@@ -4,21 +4,21 @@ use crate::command::Command;
 use crate::history::Media;
 use crate::select::{self, Frozen, Mode, Request};
 use crate::ui::window;
-use crate::{annotate, app, capture, clipboard, dnd, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, toast, util};
+use crate::{annotate, app, capture, clipboard, dnd, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, testing, toast, util};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 use std::time::Duration;
 use windows::core::HSTRING;
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::Threading::CreateMutexW;
 
-const IDLE_MS: u32 = 25_000;
+/// The idle time before the process ends when the settings do not keep it ready.
+const IDLE_MS: u32 = 60_000;
 
 thread_local! {
     /// The screen content that was captured during the start of the process.
-    static EARLY: RefCell<Option<mpsc::Receiver<Option<Frozen>>>> = const { RefCell::new(None) };
+    static EARLY: RefCell<Option<Frozen>> = const { RefCell::new(None) };
 }
 
 fn needs_screen(name: &str) -> bool {
@@ -30,25 +30,33 @@ fn needs_screen(name: &str) -> bool {
 
 pub fn main(first: &str) {
     let cmd = Command::parse(first);
+    testing::start_clock(&cmd);
+    testing::mark("process runs");
     // The screen content is read first. Menus and tooltips are then still visible.
     if needs_screen(&cmd.name) && !settings::get().hide_icons {
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(select::freeze());
-        });
-        EARLY.with(|e| *e.borrow_mut() = Some(rx));
+        EARLY.with(|e| *e.borrow_mut() = Some(select::freeze()));
     }
-    std::thread::spawn(gfx::warm_up);
+    std::thread::spawn(|| {
+        gfx::warm_up();
+        testing::mark("graphics ready");
+    });
 
-    let _mutex = unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\{}", ipc::worker_class()))) };
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        // Another worker starts or stops at this moment.
-        for _ in 0..40 {
+    // Another worker can start or stop at this moment. It gets the command, or this process
+    // takes its place.
+    let name = HSTRING::from(format!("Local\\{}", ipc::worker_class()));
+    for _ in 0..200 {
+        unsafe {
+            let mutex = CreateMutexW(None, false, &name);
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                // The handle stays open until the process ends.
+                break;
+            }
             if ipc::to_running_worker(first) {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(50));
+            let _ = mutex.map(|m| CloseHandle(m));
         }
+        std::thread::sleep(Duration::from_millis(20));
     }
     unsafe {
         if let Err(e) = OleInitialize(None) {
@@ -77,13 +85,15 @@ pub fn main(first: &str) {
     app::run();
 }
 
-fn early() -> Option<Frozen> {
-    EARLY.with(|e| e.borrow_mut().take()).and_then(|r| r.recv_timeout(Duration::from_secs(2)).ok()).flatten()
-}
-
 /// Runs one command.
 pub fn run(text: &str) {
     let c = Command::parse(text);
+    testing::start_clock(&c);
+    if gfx::device_lost() {
+        app::restart_after_device_loss(text);
+    }
+    // The hidden window gets no message when the system theme changes.
+    app::refresh_theme();
     let action = c.get("action").map(String::from);
     let req = Request { action: action.clone(), breaks: c.get("linebreaks").map(|v| v != "0"), area: c.area() };
     if record::active() && matches!(c.name.as_str(), "record" | "record-now" | "all-in-one" | "record-stop") {
@@ -93,7 +103,7 @@ pub fn run(text: &str) {
     if needs_screen(&c.name) && select::is_open() {
         return;
     }
-    let frozen = early();
+    let frozen = EARLY.with(|e| e.borrow_mut().take());
     if needs_screen(&c.name) && settings::get().hide_icons {
         hide_icons_for_capture();
     }

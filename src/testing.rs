@@ -8,9 +8,11 @@
 use crate::capture::WindowInfo;
 use crate::command::Command;
 use crate::gfx::{pt, rect, Image};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use crate::ui::window::{self, Win};
 use crate::ui::Key;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub fn enabled() -> bool {
@@ -52,6 +54,33 @@ pub fn fake() -> Option<&'static Fake> {
         Some(Fake { img, scale: j["scale"].as_f64().unwrap_or(1.0) as f32, windows })
     })
     .as_ref()
+}
+
+static T0: AtomicI64 = AtomicI64::new(0);
+
+fn micros() -> i64 {
+    let (mut t, mut f) = (0, 1);
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut t);
+        let _ = QueryPerformanceFrequency(&mut f);
+    }
+    (t as i128 * 1_000_000 / f as i128) as i64
+}
+/// Adds the current time to a command, so that the receiver can measure its delay.
+pub fn stamp(cmd: &str) -> String {
+    format!("{cmd}{}t0={}", if cmd.contains('?') { '&' } else { '?' }, micros())
+}
+pub fn start_clock(c: &Command) {
+    if let Some(t) = c.get("t0").and_then(|t| t.parse().ok()) {
+        T0.store(t, Ordering::Relaxed);
+    }
+}
+/// Writes the time since the command to the log.
+pub fn mark(what: &str) {
+    let t0 = T0.load(Ordering::Relaxed);
+    if t0 != 0 {
+        crate::log!("{:6.1} ms: {what}", (micros() - t0) as f64 / 1000.0);
+    }
 }
 
 static SCROLL: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));

@@ -11,7 +11,8 @@ pub use canvas::*;
 pub use geom::*;
 pub use image::Image;
 
-use std::cell::OnceCell;
+use std::cell::RefCell;
+use std::rc::Rc;
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct2D::*;
@@ -119,19 +120,40 @@ pub fn gfx() -> &'static Gfx {
     })
 }
 
+/// True when the shared device exists and is not usable any more.
+pub fn device_lost() -> bool {
+    SHARED.get().is_some_and(Gfx::lost)
+}
+
+/// Frees caches of the graphics libraries and of the driver. Does nothing before the first use.
+pub fn trim() {
+    let Some(g) = SHARED.get() else { return };
+    SCRATCH.with(|c| drop(c.take()));
+    unsafe {
+        g.ctx.ClearState();
+        g.ctx.Flush();
+        g.d2d.ClearResources(0);
+        if let Ok(d) = g.dxgi.cast::<IDXGIDevice3>() {
+            d.Trim();
+        }
+    }
+}
+
 thread_local! {
-    static SCRATCH: OnceCell<Canvas> = const { OnceCell::new() };
+    static SCRATCH: RefCell<Option<Rc<Canvas>>> = const { RefCell::new(None) };
+}
+
+fn scratch() -> Rc<Canvas> {
+    let make = || Rc::new(Canvas::new(gfx()).expect("canvas"));
+    SCRATCH.with(|c| c.borrow_mut().get_or_insert_with(make).clone())
 }
 
 /// Runs `f` with a canvas that draws into a new image of `w` x `h` pixels.
 pub fn render_image(w: u32, h: u32, f: impl FnMut(&Canvas)) -> Result<Image> {
-    SCRATCH.with(|c| {
-        let canvas = c.get_or_init(|| Canvas::new(gfx()).expect("canvas"));
-        canvas.render_image(w, h, f)
-    })
+    scratch().render_image(w, h, f)
 }
 
 /// Gives access to a canvas for text measurement only.
 pub fn render_measure<R>(f: impl FnOnce(&Canvas) -> R) -> R {
-    SCRATCH.with(|c| f(c.get_or_init(|| Canvas::new(gfx()).expect("canvas"))))
+    f(&scratch())
 }

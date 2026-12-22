@@ -277,7 +277,7 @@ impl Default for Settings {
             pin_shadow: true,
             pin_border: false,
             url_api: true,
-            keep_warm: false,
+            keep_warm: true,
             last_area: None,
             last_rec_area: None,
             colors: vec![],

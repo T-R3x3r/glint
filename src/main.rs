@@ -42,6 +42,10 @@ fn main() {
         "" => agent::main(false),
         "--agent" => agent::main(true),
         "--worker" => worker::main(args.get(1).map_or("warm", |s| s.as_str())),
+        "quit" => {
+            ipc::to_running_worker("quit");
+            ipc::to_agent("quit");
+        }
         "--install" => install::install(args.iter().any(|a| a == "--quiet")),
         "--uninstall" => install::uninstall(args.iter().any(|a| a == "--quiet")),
         u if u.starts_with("glint:") => {
