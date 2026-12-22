@@ -69,6 +69,8 @@ pub struct Project {
     /// Column and row of the camera picture, 0 to 2.
     pub cam_pos: (u32, u32),
     pub cam_shrink: bool,
+    /// Uses the parts of the recording in which the camera covers the complete picture.
+    pub cam_full: bool,
 
     pub bg: Background,
 
@@ -107,6 +109,7 @@ impl Default for Project {
             cam_flip: true,
             cam_pos: (2, 2),
             cam_shrink: true,
+            cam_full: true,
             bg: Background::default(),
             blur: 0.5,
             blur_cursor: true,

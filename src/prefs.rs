@@ -264,8 +264,17 @@ impl Prefs {
         f.gap();
 
         f.head(ui, "Sounds", "");
-        let r = f.card(ui, &[ROW]);
+        let r = f.card(ui, &[ROW, ROW]);
         toggle(ui, "sounds", r[0], "Play sounds", "", &mut self.s.sounds);
+        let kinds = [("camera", "Camera"), ("pop", "Pop"), ("click", "Click"), ("glass", "Glass")];
+        ui.enabled = self.s.sounds;
+        let n = select(ui, "shutter", r[1], "Capture sound", "", &names(&kinds), pos(&kinds, &self.s.shutter));
+        if n.is_some() {
+            pick_str(&kinds, &mut self.s.shutter, n);
+            // The new sound plays after the settings are stored.
+            app::after(60, || util::play(util::Sound::Shutter));
+        }
+        ui.enabled = true;
         f.gap();
 
         f.head(ui, "Export", "");
@@ -385,7 +394,7 @@ impl Prefs {
         // The small button that removes the shortcut lies on top of the field.
         let x = rect(b.r - 26.0, b.t + 3.0, 22.0, 22.0);
         let ox = (cur.is_some() && !on && ui.hovering(b)).then(|| ui.interact(idn("sc-x", n), x));
-        let o = ui.interact(idn("sc", n), b);
+        let o = ui.interact_below(idn("sc", n), b);
         let t = ui.anim(idn("sc-on", n), if on { 1.0 } else { 0.0 }, 24.0);
         let filled = cur.is_some() && !on;
         let base = if filled { if th.dark { rgba(0xffffff, 0.16) } else { Color::WHITE } } else { th.ctl };
@@ -489,8 +498,8 @@ impl Prefs {
         let acts = [("close", "Close"), ("save", "Save and Close")];
         let n = select(ui, "qa-act", r[1], "Action", "", &names(&acts), pos(&acts, &self.s.qa_auto_action));
         pick_str(&acts, &mut self.s.qa_auto_action, n);
-        let secs = [5, 10, 15, 30, 60, 120, 300];
-        let labels = ["5 seconds", "10 seconds", "15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"];
+        let secs = [5, 10, 15, 30, 60, 120, 300, 600];
+        let labels = ["5 seconds", "10 seconds", "15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes"];
         let cur = secs.iter().position(|s| *s == self.s.qa_auto_secs).unwrap_or(3);
         if let Some(n) = select(ui, "qa-secs", r[2], "Interval", "", &labels, cur) {
             self.s.qa_auto_secs = secs[n];
@@ -578,10 +587,17 @@ impl Prefs {
 
     fn screenshots(&mut self, ui: &mut Ui, f: &mut Flow) {
         f.head(ui, "Output", "");
-        let fm = [("png", "PNG"), ("jpg", "JPEG"), ("webp", "WebP"), ("heic", "HEIC")];
-        let lossy = matches!(self.s.format.as_str(), "jpg" | "heic");
-        let r = f.card(ui, if lossy { &[ROW, ROW] } else { &[ROW] });
-        let n = select(ui, "format", r[0], "File format", "", &names(&fm), pos(&fm, &self.s.format));
+        let heic = crate::files::heic_ready();
+        let mut fm = vec![("png", "PNG"), ("jpg", "JPEG"), ("webp", "WebP")];
+        if heic {
+            fm.push(("heic", "HEIC"));
+        }
+        let lossy = matches!(crate::files::ready_format(&self.s.format), "jpg" | "heic");
+        let first = if heic { ROW } else { NOTE };
+        let rows = [first, ROW];
+        let r = f.card(ui, &rows[..1 + lossy as usize]);
+        let note = if heic { "" } else { "HEIC needs the HEVC extension from the Microsoft Store." };
+        let n = select(ui, "format", r[0], "File format", note, &names(&fm), pos(&fm, &self.s.format));
         pick_str(&fm, &mut self.s.format, n);
         if lossy && r.len() > 1 {
             let mut q = (self.s.jpg_quality as f32 - 40.0) / 60.0;

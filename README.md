@@ -23,7 +23,8 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
 - Area selection with magnifier, crosshair, size fields, aspect ratios, and the usual keys:
   Shift for a square, Alt from the center, Space to move or to pick a window.
 - Window captures with rounded corners and a shadow, on your wallpaper or on a transparent
-  background, also when other windows cover them.
+  background, also when other windows cover them. You can change the background later in the
+  editor.
 - Scrolling capture in both directions, with a live preview and auto-scroll. Fixed headers
   appear only one time.
 - Text recognition on your computer. Tables keep their columns, so you can paste them into a
@@ -34,7 +35,8 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
 ![The cards after a capture](docs/quick-access.webp)
 
 Each capture appears as a card. Drag it into any app, copy it, save it, pin it above all
-windows, share it, or open the editor. The history keeps your last captures and restores them.
+windows, share it, or open the editor. The menu of the card turns, flips and scales the
+picture, prints it and reads its text. The history keeps your last captures and restores them.
 
 ### Annotate
 
@@ -56,10 +58,11 @@ encoder of your graphics card does the work.
 
 ![The video editor](docs/video-editor.webp)
 
-*Record for the editor* keeps the screen, the pointer, the camera and both sounds apart. After
+*Record in Studio Mode* keeps the screen, the pointer, the camera and both sounds apart. After
 the recording you can cut, zoom automatically at each click, change the size and the style of
-the pointer, smooth its motion, move the camera, set a background and add motion blur. Export
-as MP4 or GIF, or copy the file directly.
+the pointer, smooth its motion, move the camera, set a background and add motion blur. Click
+the camera during the recording to show it on the full screen. Export as MP4 or GIF, or copy
+the file directly.
 
 ## Install
 
@@ -82,6 +85,19 @@ Requirements: Windows 11, or Windows 10 version 2004 or later.
 
 The settings list all actions. Each of them can have its own shortcut.
 
+These keys operate during a capture:
+
+| Key | Action |
+| --- | --- |
+| A, F, W, S, T, O, R | The buttons of the All-In-One bar, from left to right |
+| Enter, Ctrl+C | Capture the area, or only copy it |
+| Arrow keys, area selection | Move the pointer by 1 pixel, with Ctrl by 10 pixels |
+| Arrow keys, All-In-One | Move the area by 1 pixel, with Shift by 10 pixels. Ctrl changes the size |
+| Shift | Window: transparent background. Other captures: no background preset |
+| Ctrl | Also copy to the clipboard. While you move an edge: do not snap to windows |
+| Space | Select a window, or move the area while you draw it |
+| Alt + Save on a card | Asks for the folder, or does not ask: the opposite of your setting |
+
 ## Commands
 
 Other programs can start all functions with links or with the command line:
@@ -95,10 +111,10 @@ start glint://ocr
 Names: `all-in-one`, `capture-area`, `capture-window`, `capture-fullscreen`,
 `capture-previous`, `scrolling`, `self-timer`, `ocr`, `record`, `record-now`, `record-stop`,
 `record-pause`, `annotate-last`, `open?path=`, `open-clipboard`, `pin?path=`, `history`,
-`settings`.
+`overlays-toggle`, `pins-toggle`, `settings`.
 
-`action` can be `copy`, `save`, `annotate`, `pin` or `overlay`. Links work only when *Allow the glint:// URL scheme* is on
-in the advanced settings.
+`action` can be `copy`, `save`, `annotate`, `pin` or `overlay`. Links work only when *Allow the
+glint:// URL scheme* is on in the advanced settings.
 
 ## Build
 

@@ -719,39 +719,28 @@ pub fn flatten(st: &State) -> Result<Image, String> {
     render_image(p.w.round() as u32, p.h.round() as u32, |c| draw(c, st)).map_err(|e| e.to_string())
 }
 
-/// Puts a background behind an image.
-pub fn with_background(img: &Image, bg: &Background, scale: f32) -> Image {
-    let mut st = State::new(img.clone(), scale);
-    st.doc.bg = bg.clone();
-    flatten(&st).unwrap_or_else(|_| img.clone())
+/// The radius of window corners in Windows 11, for a monitor with a scale of 100 %.
+const WINDOW_RADIUS: f32 = 8.0;
+
+/// Cuts the corners of a window picture. They are not a part of the window.
+pub fn round_window(img: &Image, scale: f32) -> Image {
+    let r = rect(0.0, 0.0, img.w as f32, img.h as f32);
+    render_image(img.w, img.h, |c| c.clip_round(r, WINDOW_RADIUS * scale, || c.image(img, r, 1.0))).unwrap_or_else(|_| img.clone())
 }
 
-/// The look of a window screenshot: rounded corners and a shadow, on the wallpaper or on a
-/// transparent background.
-pub fn window_background(img: &Image, scale: f32) -> Image {
+/// The look of a window screenshot from the settings: space and a shadow, on the wallpaper or
+/// on a transparent background.
+pub fn window_look(img: &Image, scale: f32, plain: bool) -> Background {
     let s = crate::settings::get();
-    let (w, h) = (img.w as f32, img.h as f32);
-    let pad = if s.window_wallpaper {
-        ((16.0 + s.window_padding * 130.0) * scale).round()
-    } else if s.window_shadow {
-        (34.0 * scale).round()
-    } else {
-        0.0
+    let wall = s.window_wallpaper && !plain;
+    let fill = match (wall, s.window_shadow) {
+        (true, _) => Fill::Desktop,
+        (false, true) => Fill::Color(Color::CLEAR),
+        (false, false) => return Background::default(),
     };
-    let out = rect(0.0, 0.0, w + pad * 2.0, h + pad * 2.0);
-    let card = rect(pad, pad, w, h);
-    let radius = 8.0 * scale;
-    render_image(out.w() as u32, out.h() as u32, |c| {
-        if s.window_wallpaper {
-            background::draw_fill(c, &Fill::Desktop, out, None);
-        }
-        if s.window_shadow {
-            c.shadow(card, radius, 30.0 * scale, 11.0 * scale, rgba(0, 0.42));
-            c.shadow(card, radius, 7.0 * scale, 2.0 * scale, rgba(0, 0.2));
-        }
-        c.clip_round(card, radius, || c.image(img, card, 1.0));
-    })
-    .unwrap_or_else(|_| img.clone())
+    let pad = if wall { 16.0 + s.window_padding * 130.0 } else { 34.0 } * scale;
+    let shadow = if s.window_shadow { 190.0 * scale } else { 0.0 };
+    Background::in_pixels(fill, img.w as f32, img.h as f32, pad, shadow, WINDOW_RADIUS * scale)
 }
 
 #[cfg(test)]

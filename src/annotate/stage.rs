@@ -11,7 +11,8 @@ use crate::ui::{edit, *};
 use std::cell::Cell;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-const EDIT: Id = id("stage-text");
+/// The text input of the text object that the user edits.
+pub const EDIT: Id = id("stage-text");
 const HALO: Color = rgba(0x3d9bff, 0.45);
 
 thread_local! {
@@ -670,6 +671,7 @@ impl Editor {
     fn text_input(&mut self, ui: &mut Ui) {
         let Some(i) = self.edit else { return };
         let (o, k, off) = VIEW.get();
+        let on_handle = self.handle_at(ui.i.mouse).is_some();
         let Some(obj) = self.st.obj_mut(i) else {
             self.edit = None;
             return;
@@ -683,7 +685,9 @@ impl Editor {
         }
         let Some(l) = text_layout(ui.c, text, *style, *size, *wrap) else { return };
         let scr = Rect::from_pts(o + (area.tl() + off) * k, o + (area.br() + off) * k);
-        let r = ui.interact(EDIT, scr);
+        // The handles of the text box stay usable during the input.
+        let hit = if on_handle && ui.m.active != Some(EDIT) { Rect::EMPTY } else { scr };
+        let r = ui.interact(EDIT, hit);
         let local = (ui.i.mouse - o) * (1.0 / k) - off - org;
         if r.pressed {
             ui.m.focus = Some(EDIT);

@@ -11,7 +11,7 @@ use crate::ui::window::caption_buttons;
 use crate::ui::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-pub const RATIOS: [(&str, Option<(f32, f32)>); 10] = [
+pub const RATIOS: [(&str, Option<(f32, f32)>); 11] = [
     ("Freeform", None),
     ("Original", Some((0.0, 0.0))),
     ("Square 1:1", Some((1.0, 1.0))),
@@ -19,6 +19,7 @@ pub const RATIOS: [(&str, Option<(f32, f32)>); 10] = [
     ("3:2", Some((3.0, 2.0))),
     ("16:9", Some((16.0, 9.0))),
     ("16:10", Some((16.0, 10.0))),
+    ("5:4", Some((5.0, 4.0))),
     ("4:5", Some((4.0, 5.0))),
     ("9:16", Some((9.0, 16.0))),
     ("2:1", Some((2.0, 1.0))),

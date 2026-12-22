@@ -145,6 +145,8 @@ pub struct WinCore {
     hidden: Cell<bool>,
     /// A frame is already requested. Only headless tests use this.
     queued: Cell<bool>,
+    /// The pointer position of the last frame.
+    framed_at: Cell<Pt>,
 }
 
 pub type Win = Rc<WinCore>;
@@ -300,6 +302,7 @@ pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
             max_button: Cell::new(None),
             alpha: Cell::new(255),
             queued: Cell::new(false),
+            framed_at: Cell::new(pt(-1.0, -1.0)),
             order: {
                 static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                 N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -495,6 +498,7 @@ impl WinCore {
         };
         let input = self.input.borrow().clone();
         self.input.borrow_mut().end_frame();
+        self.framed_at.set(input.mouse);
         let th = match view.dark() {
             Some(true) => &theme::DARK,
             Some(false) => &theme::LIGHT,
@@ -531,14 +535,7 @@ impl WinCore {
         if self.cursor.replace(cursor) != cursor && input.inside {
             set_cursor(cursor);
         }
-        if anim && testing::headless() {
-            let h = self.hwnd.0 as isize;
-            app::after(12, move || {
-                if let Some(w) = get(h) {
-                    w.frame();
-                }
-            });
-        } else if anim {
+        if anim {
             self.invalidate();
         } else if let Some(w) = wake {
             unsafe { SetTimer(Some(self.hwnd), TIMER_WAKE, (w * 1000.0).ceil().max(1.0) as u32, None) };
@@ -620,6 +617,19 @@ impl WinCore {
             return HTCAPTION;
         }
         HTCLIENT
+    }
+
+    /// Moves the pointer. Frames find the widget below the pointer for the next press, thus a
+    /// new position needs a frame before the press.
+    fn mouse_at(self: &Rc<Self>, p: Pt) {
+        let old = {
+            let mut i = self.input.borrow_mut();
+            i.mouse = p;
+            std::mem::replace(&mut i.inside, true).then_some(self.framed_at.get())
+        };
+        if old != Some(p) {
+            self.frame();
+        }
     }
 
     /// Feeds synthetic input. The interface tests use this function.
@@ -892,10 +902,9 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         | WM_MBUTTONUP => {
             let (x, y) = lparam_pt(lp);
             let s = win.scale.get();
+            win.mouse_at(pt(x as f32 / s, y as f32 / s));
             {
                 let mut i = win.input.borrow_mut();
-                i.mouse = pt(x as f32 / s, y as f32 / s);
-                i.inside = true;
                 mods(&mut i);
                 match msg {
                     WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -1141,6 +1150,21 @@ pub fn monitor_info(m: HMONITOR) -> Option<Monitor> {
             scale: dx as f32 / 96.0,
             primary: mi.monitorInfo.dwFlags & 1 != 0,
         })
+    }
+}
+
+/// Moves the pointer by `d` screen pixels.
+pub fn nudge_pointer(win: isize, d: Pt) {
+    if testing::headless() {
+        if let Some(w) = get(win) {
+            let (p, s) = (w.input.borrow().mouse, w.scale.get());
+            w.mouse_at(p + d * (1.0 / s));
+        }
+        return;
+    }
+    let p = cursor_pos() + d;
+    unsafe {
+        let _ = SetCursorPos(p.x.round() as i32, p.y.round() as i32);
     }
 }
 

@@ -139,6 +139,12 @@ pub fn start(area: Rect, kind: Kind) {
         quiet(true);
     }
 
+    let mic = s.rec_mic.clone();
+    std::thread::spawn(move || {
+        if audio::microphone_muted(&mic) {
+            app::post(|| toast::show("mic-off", "Your microphone is muted", "Turn it on in the sound settings of Windows."));
+        }
+    });
     let sh = shared.clone();
     std::thread::spawn(move || {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine::record(&cfg, &sh)));

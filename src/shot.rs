@@ -1,5 +1,6 @@
 //! What happens after a screenshot is taken: history, clipboard, saving and overlays.
 
+use crate::annotate::background::Background;
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
 use crate::settings::AfterCapture;
@@ -13,6 +14,18 @@ pub struct Shot {
     pub scale: f32,
     /// The captured area in screen pixels.
     pub rect: Option<Rect>,
+    /// The background behind the picture. It stays editable in the annotation editor.
+    pub bg: Background,
+    pub held: Held,
+}
+
+/// The keys that the user held at the end of the capture.
+#[derive(Clone, Copy, Default)]
+pub struct Held {
+    /// Shift: no background preset, and a transparent background for windows.
+    pub plain: bool,
+    /// Ctrl: the picture also goes to the clipboard.
+    pub copy: bool,
 }
 
 /// The steps for a capture. An explicit action replaces the steps from the settings.
@@ -47,36 +60,53 @@ pub fn deliver(shot: Shot, action: Option<&str>) {
     util::play(util::Sound::Shutter);
     let s = settings::get();
     let mut img = shot.img;
-    if s.scale_1x && shot.scale > 1.01 {
-        img = img.resize((img.w as f32 / shot.scale).round() as u32, (img.h as f32 / shot.scale).round() as u32);
+    let mut scale = shot.scale;
+    if s.scale_1x && scale > 1.01 {
+        img = img.resize((img.w as f32 / scale).round() as u32, (img.h as f32 / scale).round() as u32);
+        scale = 1.0;
     }
     if s.border && !img.has_alpha() {
         img = with_border(&img);
     }
-    if let Some(p) = s.presets.iter().find(|p| !s.auto_preset.is_empty() && p.name == s.auto_preset) {
-        img = annotate::apply_background(&img, &p.bg);
+    let preset = s.presets.iter().find(|p| !shot.held.plain && !s.auto_preset.is_empty() && p.name == s.auto_preset);
+    let bg = preset.map_or(shot.bg, |p| p.bg.clone());
+    let mut doc = None;
+    if bg.active() {
+        let mut st = annotate::doc::State::new(img.clone(), scale.max(1.0));
+        st.doc.bg = bg;
+        match annotate::render::flatten(&st) {
+            Ok(i) => {
+                img = i;
+                doc = Some(st);
+            }
+            Err(m) => crate::log!("background: {m}"),
+        }
     }
-    let todo = steps(action, false);
+    let mut todo = steps(action, false);
+    todo.copy |= shot.held.copy;
     let mut e = history::create(Media::Image);
-    e.file = format!("{}.{}", next_name(&shot.title, &shot.app), s.format);
-    (e.w, e.h, e.app, e.title, e.scale) = (img.w, img.h, shot.app, shot.title, shot.scale);
+    e.file = format!("{}.{}", next_name(&shot.title, &shot.app), files::ready_format(&s.format));
+    (e.w, e.h, e.app, e.title, e.scale) = (img.w, img.h, shot.app, shot.title, scale);
 
     if todo.overlay {
         quick::add(&e, &img, false);
     }
     if todo.edit {
-        annotate::open_entry(e.clone(), Some(img.clone()));
+        match doc.clone() {
+            Some(st) => annotate::open_doc(st, e.clone()),
+            None => annotate::open_entry(e.clone(), Some(img.clone())),
+        }
     }
     if todo.pin {
         pin::open(img.clone(), Some(e.path()), shot.rect);
     }
     let keep = SendBox(app::KeepAlive::new());
     std::thread::spawn(move || {
-        let r = write(&e, &img);
+        let r = write(e, &img, doc.as_ref());
         app::post(move || {
             let _keep = keep.take();
             match r {
-                Ok(png) => finish(e, img, png, todo),
+                Ok((e, png)) => finish(e, img, png, todo),
                 Err(m) => toast::error("The screenshot could not be stored", &m),
             }
         });
@@ -92,21 +122,31 @@ impl<T> SendBox<T> {
     }
 }
 
-/// Stores the image file and the thumbnail. Returns the PNG bytes for the clipboard.
-fn write(e: &Entry, img: &Image) -> Result<Vec<u8>, String> {
+/// Stores the image file and the editable document. Returns the PNG bytes for the clipboard.
+/// A picture that its format cannot store becomes a PNG file.
+fn write(mut e: Entry, img: &Image, doc: Option<&annotate::doc::State>) -> Result<(Entry, Vec<u8>), String> {
     let png = files::encode_png(img)?;
     std::fs::create_dir_all(e.dir()).map_err(|x| x.to_string())?;
+    if !e.file.ends_with(".png") {
+        if let Err(m) = files::save(img, &e.path()) {
+            crate::log!("{}: {m}", e.file);
+            let _ = std::fs::remove_file(e.path());
+            e.file = Path::new(&e.file).with_extension("png").to_string_lossy().to_string();
+        }
+    }
     if e.file.ends_with(".png") {
         std::fs::write(e.path(), &png).map_err(|x| x.to_string())?;
-    } else {
-        files::save(img, &e.path())?;
+    }
+    if let Some(Err(m)) = doc.map(|st| annotate::project::save(st, &e.doc_path())) {
+        crate::log!("document: {m}");
     }
     e.save_meta();
-    Ok(png)
+    Ok((e, png))
 }
 
 fn finish(mut e: Entry, img: Image, png: Vec<u8>, todo: AfterCapture) {
     e.save_thumb(&img);
+    quick::renamed(&e);
     quick::ready(&e.id);
     if todo.copy && !clipboard::copy_image(&img, Some(png), Some(&e.path())) {
         toast::error("The clipboard is in use", "Another app blocks the clipboard. Use Copy on the overlay to try again.");
@@ -174,8 +214,12 @@ pub fn next_name(title: &str, app: &str) -> String {
 /// Copies the media of an entry to the export folder. The error text is empty when the
 /// user cancels the file dialog.
 pub fn save_copy(e: &mut Entry) -> Result<PathBuf, String> {
+    save_copy_to(e, settings::get().qa_ask_dest)
+}
+/// Like `save_copy`, but the caller decides if a file dialog appears.
+pub fn save_copy_to(e: &mut Entry, ask: bool) -> Result<PathBuf, String> {
     let s = settings::get();
-    let dst = if s.qa_ask_dest {
+    let dst = if ask {
         let dir = if s.last_save_dir.is_empty() { s.export_path() } else { PathBuf::from(&s.last_save_dir) };
         save_as(e, 0, &dir).ok_or_else(String::new)?
     } else {
@@ -191,12 +235,12 @@ pub fn save_copy(e: &mut Entry) -> Result<PathBuf, String> {
 
 /// Asks for a target file with the types that fit to the entry.
 pub fn save_as(e: &Entry, owner: isize, dir: &Path) -> Option<PathBuf> {
-    let types: &[(&str, &str)] = match e.media {
-        Media::Image => &[("PNG image", "*.png"), ("JPEG image", "*.jpg"), ("WebP image", "*.webp"), ("HEIC image", "*.heic")],
-        Media::Gif => &[("GIF", "*.gif")],
-        Media::Video => &[("MP4 video", "*.mp4")],
+    let types = match e.media {
+        Media::Image => files::save_types(),
+        Media::Gif => vec![("GIF", "*.gif")],
+        Media::Video => vec![("MP4 video", "*.mp4")],
     };
-    let p = util::pick_save(owner, &e.file, Some(dir), types)?;
+    let p = util::pick_save(owner, &e.file, Some(dir), &types)?;
     if let Some(d) = p.parent() {
         let d = d.to_string_lossy().to_string();
         settings::update(|s| s.last_save_dir = d);

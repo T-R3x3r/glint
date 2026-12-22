@@ -68,15 +68,24 @@ fn encode_wic(img: &Image, container: &GUID, quality: f32) -> Res<Vec<u8>> {
             }
             frame.Initialize(bag.as_ref())?;
             frame.SetSize(img.w, img.h)?;
+            // The encoder answers with the pixel format that it accepts.
             let mut fmt = GUID_WICPixelFormat24bppBGR;
             frame.SetPixelFormat(&mut fmt)?;
-            // JPEG has no alpha channel. Transparent pixels are placed on white.
-            let mut px = Vec::with_capacity((img.w * img.h * 3) as usize);
+            let four = fmt == GUID_WICPixelFormat32bppBGR || fmt == GUID_WICPixelFormat32bppBGRA;
+            if !four && fmt != GUID_WICPixelFormat24bppBGR {
+                return Err(windows::Win32::Foundation::WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT.into());
+            }
+            let n = if four { 4 } else { 3 };
+            // These formats have no alpha channel here. Transparent pixels are placed on white.
+            let mut px = Vec::with_capacity((img.w * img.h * n) as usize);
             for p in img.px.chunks_exact(4) {
                 let k = 255 - p[3];
                 px.extend_from_slice(&[p[0].saturating_add(k), p[1].saturating_add(k), p[2].saturating_add(k)]);
+                if four {
+                    px.push(255);
+                }
             }
-            frame.WritePixels(img.h, img.w * 3, &px)?;
+            frame.WritePixels(img.h, img.w * n, &px)?;
             frame.Commit()?;
             enc.Commit()?;
             let mut st = STATSTG::default();
@@ -90,6 +99,28 @@ fn encode_wic(img: &Image, container: &GUID, quality: f32) -> Res<Vec<u8>> {
         }
     };
     run().map_err(e2s)
+}
+
+/// Tells if this computer can write HEIC files. Windows gets the encoder from the Store.
+pub fn heic_ready() -> bool {
+    static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *READY.get_or_init(|| encode(&Image::solid(256, 256, crate::gfx::Color::WHITE), "heic").is_ok())
+}
+/// The file extension for new screenshots. PNG replaces a format that is not available.
+pub fn ready_format(f: &str) -> &str {
+    if f == "heic" && !heic_ready() {
+        "png"
+    } else {
+        f
+    }
+}
+/// The types for the file dialogs that save a picture.
+pub fn save_types() -> Vec<(&'static str, &'static str)> {
+    let mut v = vec![("PNG image", "*.png"), ("JPEG image", "*.jpg"), ("WebP image", "*.webp")];
+    if heic_ready() {
+        v.push(("HEIC image", "*.heic"));
+    }
+    v
 }
 
 /// Encodes for the given file extension: png, jpg, webp or heic.

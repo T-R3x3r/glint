@@ -83,7 +83,7 @@ pub fn open(anchor: Rect, items: Vec<MenuItem>, min_w: f32, done: impl FnOnce(Op
     }
     let r = r.clamp_into(&mon.work.inset(4.0));
     let view = MenuView { items, hot: None, done: Some(Box::new(done)), key_nav: false, has_marks };
-    let o = Opts { activate: true, round: true, backdrop: Backdrop::Acrylic, exclude: false, ..Opts::popup(r) };
+    let o = Opts { activate: true, round: true, backdrop: Backdrop::Acrylic, exclude: crate::record::active(), ..Opts::popup(r) };
     if let Err(e) = window::open(o, Box::new(view)) {
         crate::log!("menu: {e}");
     }

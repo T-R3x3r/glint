@@ -19,15 +19,10 @@ jobs:
         run: cargo test --release --locked
       - name: Build
         run: cargo build --release --locked
-      - uses: actions/upload-artifact@v4
-        with:
-          name: glint
-          path: target/release/glint.exe
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          cp target/release/glint.exe "Glint-${GITHUB_REF_NAME#v}.exe"
-          gh release create "$GITHUB_REF_NAME" "Glint-${GITHUB_REF_NAME#v}.exe" --title "Glint ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "$GITHUB_REF_NAME" target/release/glint.exe --title "Glint ${GITHUB_REF_NAME#v}" --generate-notes

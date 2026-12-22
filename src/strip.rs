@@ -260,7 +260,7 @@ impl View for Strip {
                 self.dragged = false;
             }
             if o.double {
-                act = Some((0, *i));
+                act = Some((2, *i));
             }
             if o.held && !self.dragged && ui.drag_total().len() > 8.0 {
                 // The user drags the file into another app.

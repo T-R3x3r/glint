@@ -18,7 +18,7 @@ pub fn show(icon: &'static str, title: &str, text: &str) {
 }
 pub fn error(title: &str, text: &str) {
     crate::log!("{title}: {text}");
-    show_for("triangle-alert", title, text, 4.5);
+    show_for("triangle-alert", title, &crate::util::plain_error(text), 4.5);
 }
 
 fn show_for(icon: &'static str, title: &str, text: &str, secs: f64) {

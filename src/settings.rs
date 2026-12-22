@@ -28,6 +28,8 @@ pub struct Settings {
     pub theme: String,
     pub launch_at_login: bool,
     pub sounds: bool,
+    /// The sound of a capture: "camera", "pop", "click" or "glass".
+    pub shutter: String,
     pub export_dir: String,
     pub after_shot: AfterCapture,
     pub after_rec: AfterCapture,
@@ -184,6 +186,7 @@ pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
     ("pin-clipboard", "Pin from Clipboard", "Annotate", ""),
     ("overlays-save", "Save All Overlays", "Quick Access", ""),
     ("overlays-close", "Close All Overlays", "Quick Access", ""),
+    ("overlays-toggle", "Hide / Show Overlays", "Quick Access", ""),
     ("pins-toggle", "Hide / Show Pinned Screenshots", "Quick Access", ""),
     ("pins-close", "Close All Pinned Screenshots", "Quick Access", ""),
 ];
@@ -194,6 +197,7 @@ impl Default for Settings {
             theme: "system".into(),
             launch_at_login: true,
             sounds: true,
+            shutter: "camera".into(),
             export_dir: String::new(),
             after_shot: AfterCapture::default(),
             after_rec: AfterCapture::default(),

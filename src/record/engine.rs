@@ -69,6 +69,8 @@ pub struct Shared {
     pub cam_frame: Mutex<Option<Image>>,
     /// The shape that the user selected for the camera picture.
     pub cam_shape: Mutex<String>,
+    /// How far the camera picture covers the area, 0 to 1. The value is an `f32`.
+    pub cam_full: AtomicU32,
     pub mic_level: AtomicU32,
     pub mic_muted: AtomicBool,
     pub keys: Mutex<Vec<Key>>,
@@ -440,6 +442,10 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         if let Some(cam) = &camera {
             let f = cam.frame();
             let r = *sh.cam_rect.lock().unwrap();
+            let full = f32::from_bits(sh.cam_full.load(Ordering::Relaxed));
+            if ev.cam_full.last().map_or(0.0, |k| k.1) != full {
+                ev.cam_full.push((secs, full));
+            }
             let new = f.as_ref().is_some_and(|f| last_cam.as_ref().is_none_or(|l| l.0.id != f.id || l.1 != r));
             if let (true, Some(f)) = (new, f) {
                 *sh.cam_frame.lock().unwrap() = Some(f.clone());
@@ -494,7 +500,8 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
                     if let Some((f, Some(r))) = &last_cam {
                         let r = r.offset(-cfg.area.l, -cfg.area.t).scale(scale);
                         let shape = sh.cam_shape.lock().unwrap().clone();
-                        paint::camera(&c, f, r, &shape, cfg.cam_flip, unit);
+                        let full = f32::from_bits(sh.cam_full.load(Ordering::Relaxed));
+                        paint::camera(&c, f, r, (&shape, full), cfg.cam_flip, unit);
                     }
                     if let Some((s, v)) = &keys {
                         paint::keys(&c, rect(0.0, 0.0, w, h), v, s, unit);

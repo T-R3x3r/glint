@@ -49,6 +49,22 @@ fn text(p: PWSTR) -> String {
     }
 }
 
+/// True when Windows mutes the microphone. The recording is then silent.
+pub fn microphone_muted(id: &str) -> bool {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    if crate::testing::headless() || id.is_empty() {
+        return false;
+    }
+    crate::util::com_thread();
+    let run = || -> Result<bool> {
+        unsafe {
+            let v: IAudioEndpointVolume = device(&Input::Mic(id.into()))?.Activate(CLSCTX_ALL, None)?;
+            Ok(v.GetMute()?.as_bool() || v.GetMasterVolumeLevelScalar()? < 0.01)
+        }
+    };
+    run().unwrap_or(false)
+}
+
 /// The active microphones as pairs of id and name.
 pub fn microphones() -> Vec<(String, String)> {
     if crate::testing::headless() {

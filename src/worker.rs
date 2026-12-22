@@ -32,6 +32,13 @@ pub fn main(first: &str) {
     let cmd = Command::parse(first);
     testing::start_clock(&cmd);
     testing::mark("process runs");
+    // Drag and drop needs a single-threaded apartment. This comes before all other COM calls of
+    // the main thread, because the first call selects the apartment type.
+    unsafe {
+        if let Err(e) = OleInitialize(None) {
+            crate::log!("OLE: {e}");
+        }
+    }
     // The screen content is read first. Menus and tooltips are then still visible.
     if needs_screen(&cmd.name) && cmd.area().is_none() && !settings::get().hide_icons {
         EARLY.with(|e| *e.borrow_mut() = Some(select::freeze()));
@@ -57,11 +64,6 @@ pub fn main(first: &str) {
             let _ = mutex.map(|m| CloseHandle(m));
         }
         std::thread::sleep(Duration::from_millis(20));
-    }
-    unsafe {
-        if let Err(e) = OleInitialize(None) {
-            crate::log!("OLE: {e}");
-        }
     }
     let idle = if settings::get().keep_warm { 0 } else { IDLE_MS };
     if let Err(e) = app::init(&ipc::worker_class(), run, idle, false) {
@@ -182,6 +184,7 @@ pub fn run(text: &str) {
         "overlays-save" => quick::save_all(),
         "overlays-close" => quick::close_all(),
         "overlays-show" => quick::restore(),
+        "overlays-toggle" => quick::toggle_hidden(),
         "pins-toggle" => pin::toggle_all(),
         "pins-close" => pin::close_all(),
         "pins-unlock" => pin::unlock_all(),
@@ -209,7 +212,7 @@ fn capture_rect(r: crate::gfx::Rect, action: Option<String>) {
     match capture::screen(r, settings::get().shot_cursor) {
         Ok(img) => {
             let scale = window::monitor_at(r.center()).scale;
-            let s = crate::shot::Shot { img, app: String::new(), title: "Area".into(), scale, rect: Some(r) };
+            let s = crate::shot::Shot { img, app: String::new(), title: "Area".into(), scale, rect: Some(r), bg: Default::default(), held: Default::default() };
             crate::shot::deliver(s, action.as_deref());
         }
         Err(e) => toast::error("The area could not be captured", &e.to_string()),

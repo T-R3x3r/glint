@@ -161,6 +161,31 @@ impl Pin {
             self.resize(win, 1.0, pt(0.5, 0.5));
         }
     }
+    /// Drags the picture as a file into another app.
+    fn drag_out(&mut self, ui: &mut Ui) {
+        ui.m.active = None;
+        let (win, img, path) = (ui.win, self.img.clone(), self.path.clone());
+        ui.defer(move || {
+            let p = match path.filter(|p| p.exists()) {
+                Some(p) => p,
+                None => {
+                    let p = app::data_dir().join("Temp").join("Pin.png");
+                    if let Err(m) = files::save(&img, &p) {
+                        return toast::error("The image could not be created", &m);
+                    }
+                    p
+                }
+            };
+            let ok = clipboard::drag_files(win, &[p], &clipboard::drag_preview(&img));
+            let keep = util::alt_down();
+            if let Some(w) = window::get(win) {
+                w.release_mouse();
+                if ok && !keep {
+                    w.with::<Pin, _>(|p| p.closing = true);
+                }
+            }
+        });
+    }
     fn label(&mut self, now: f64, opacity: bool) {
         self.label_until = now + 1.2;
         self.label_opacity = opacity;
@@ -174,6 +199,13 @@ impl Pin {
         }
         if chip(ui, id("lock"), rect(r.r - 8.0 - q, r.t + 8.0, q, q), "lock-open", "Lock: clicks go to the window below", h).clicked {
             self.lock(ui.win);
+        }
+        if r.w() > 90.0 && r.h() > 80.0 {
+            let at = Rect::centered(pt(r.center().x, r.b - 8.0 - q / 2.0), 46.0, q);
+            let o = chip(ui, id("grip"), at, "grip-horizontal", "Drag Me: into another app. Alt keeps the pin.", h);
+            if o.held && ui.drag_total().len() > 4.0 {
+                self.drag_out(ui);
+            }
         }
         if r.w() > 150.0 {
             let show_opacity = self.label_opacity && self.label_until > ui.now;
@@ -199,6 +231,7 @@ impl Pin {
                 i("Copy").icon("copy").key("Ctrl+C"),
                 i("Save").icon("download").key("Ctrl+S"),
                 i("Annotate...").icon("pencil").key("Ctrl+E"),
+                i("Copy Text (OCR)").icon("scan-text"),
                 MenuItem::sep(),
                 i("Actual Size").icon("scaling").key("Ctrl+0"),
                 i("Lock (click-through)").icon("lock"),
@@ -210,13 +243,13 @@ impl Pin {
             ui.open_menu(id("ctx"), rect(m.x, m.y, 1.0, 1.0), list, 0.0);
         }
         let mut pick = ui.menu_pick(id("ctx"));
-        for (k, n) in [('C', 0), ('S', 1), ('E', 2), ('0', 4), ('W', 7)] {
+        for (k, n) in [('C', 0), ('S', 1), ('E', 2), ('0', 5), ('W', 8)] {
             if ui.key_ch(k, "c") {
                 pick = Some(n);
             }
         }
         if ui.key(VK_ESCAPE, "") {
-            pick = Some(7);
+            pick = Some(8);
         }
         match pick {
             Some(0) => {
@@ -240,10 +273,14 @@ impl Pin {
                     None => annotate::open_image(img, "Pin"),
                 });
             }
-            Some(4) => self.resize(win, 1.0, pt(0.5, 0.5)),
-            Some(5) => self.lock(win),
-            Some(7) => self.closing = true,
-            Some(8) => ui.defer(close_all),
+            Some(3) => {
+                let img = self.img.clone();
+                ui.defer(move || crate::ocr::capture(img, 1.0, None));
+            }
+            Some(5) => self.resize(win, 1.0, pt(0.5, 0.5)),
+            Some(6) => self.lock(win),
+            Some(8) => self.closing = true,
+            Some(9) => ui.defer(close_all),
             _ => {}
         }
         // Arrow keys move the pin by one pixel, or by ten with Shift.
@@ -326,7 +363,7 @@ impl View for Pin {
 
 fn chip(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static str, a: f32) -> Resp {
     let o = ui.interact(wid, r);
-    ui.c.circle(r.center(), r.w() / 2.0, rgba(0x1c1c1f, 0.72 * a).mix(rgba(0x3a3a3e, 0.95 * a), o.h));
+    ui.c.fill_round(r, r.h() / 2.0, rgba(0x1c1c1f, 0.72 * a).mix(rgba(0x3a3a3e, 0.95 * a), o.h));
     ui.c.icon_w(icon, r, 13.0, rgba(0xffffff, 0.95 * a), 2.4);
     ui.tooltip(&o, r, tip);
     if o.hover {

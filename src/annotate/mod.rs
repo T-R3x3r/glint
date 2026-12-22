@@ -27,6 +27,11 @@ pub fn open_entry(e: Entry, img: Option<Image>) {
     }
 }
 
+/// Opens a document that is not in the file of the entry yet.
+pub fn open_doc(st: State, e: Entry) {
+    editor::open_state(st, e, None, false);
+}
+
 /// The document of an entry. The flag tells if the entry was edited before.
 fn load_state(e: &Entry, img: Option<Image>) -> Result<(State, bool), String> {
     if e.doc_path().exists() {
@@ -93,11 +98,11 @@ fn guess_scale(img: &Image) -> f32 {
     m.scale.max((img.w.max(img.h) as f32 / 2200.0).min(4.0)).max(1.0)
 }
 
-/// Rotates a capture of the history clockwise without a window.
-pub fn rotate_entry(mut e: Entry, turns: u32) {
+/// Changes a capture of the history without a window.
+pub fn change_entry(mut e: Entry, f: impl FnOnce(&mut State)) {
     let r = (|| -> Result<Image, String> {
         let (mut st, edited) = load_state(&e, None)?;
-        st.turn(turns);
+        f(&mut st);
         let img = render::flatten(&st)?;
         files::save(&img, &e.path())?;
         if edited {
@@ -110,12 +115,8 @@ pub fn rotate_entry(mut e: Entry, turns: u32) {
     })();
     match r {
         Ok(img) => quick::update(&e, &img),
-        Err(m) => toast::error("The screenshot could not be rotated", &m),
+        Err(m) => toast::error("The screenshot could not be changed", &m),
     }
 }
 
-pub fn apply_background(img: &Image, b: &background::Background) -> Image {
-    render::with_background(img, b, 1.0)
-}
-
-pub use render::window_background;
+pub use render::{round_window, window_look};

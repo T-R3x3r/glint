@@ -14,12 +14,48 @@ check "a screenshot is in the history" '[ "$(files png | wc -l)" = 1 ]'
 check "the screenshot is on the clipboard" '[ "$(clip image)" = 1 ]'
 check "the card appears" 'wins | grep -q "Glint Quick Access"'
 
+# The buttons of the card. Each position is the center of one button.
+C="Glint Quick Access"
+click "$C" 115 64; sleep 0.5
+check "the Copy button copies" '[ "$(clip image)" = 2 ]'
+g capture-area; sleep 1; drag "Glint Selection" 300 300 900 700; sleep 1.2
+click "$C" 210 21; sleep 0.8
+check "the Pin button pins" 'wins | grep -q "Glint Pin"'
+move "Glint Pin" 200 130; click "Glint Pin" 20 20; sleep 0.6
+check "the close button of the pinned picture closes it" '! wins | grep -q "Glint Pin"'
+g capture-area; sleep 1; drag "Glint Selection" 300 300 900 700; sleep 1.2
+click "$C" 21 143; sleep 1.2
+check "the Edit button opens the editor" 'wins | grep -q "Annotate"'
+fresh
+g capture-area; sleep 1; drag "Glint Selection" 300 300 900 700; sleep 1.2
+click "$C" 21 21; sleep 0.8
+check "the Close button closes the card" '! wins | grep -q "$C"'
+
+# The buttons of All-In-One and of the recording controls.
+fresh
+g all-in-one; sleep 1; click "Glint Selection" 1032 1282; sleep 1.5
+check "the Fullscreen button captures the screen" '[ "$(files png | wc -l)" = 1 ]'
+fresh
+B="Glint Recording"
+g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 2
+click "$B" 141 48; sleep 0.4; click "$B" 141 48; sleep 0.8
+click "$B" 75 48; sleep 2
+check "the Stop button ends the recording" '[ "$(files mp4 | wc -l)" = 1 ]'
+g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 2
+click "$B" 217 48; sleep 1.5
+check "the Discard button deletes the recording" '[ "$(files mp4 | wc -l)" = 1 ] && ! wins | grep -q "$B"'
+fresh
+
 g ocr; sleep 1; drag "Glint Selection" 560 850 1800 1140; sleep 1.5
 check "text recognition reads the table" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -q "Tomas Eberle.tEthiopia Guji, 500 g.t€19.50"'
 
+g capture-area; sleep 1; drag "Glint Selection" 300 300 1500 1100; sleep 1.2
 g annotate-last; sleep 1.2
 key Annotate R; drag Annotate 200 200 400 300; key Annotate Ctrl+Shift+C; sleep 0.5
 check "the editor copies its picture" '[ "$(clip image)" = 2 ]'
+key Annotate T; click Annotate 500 300; text Annotate "Hello"; key Annotate Esc
+key Annotate Ctrl+Shift+C; sleep 0.5
+check "the shortcuts operate after text input" '[ "$(clip image)" = 3 ]'
 fresh
 
 g "record?mode=video&x=300&y=200&width=1280&height=720"; sleep 3; g record-stop; sleep 2

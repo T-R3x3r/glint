@@ -4,7 +4,7 @@
 
 use crate::capture::{self, WindowInfo};
 use crate::gfx::*;
-use crate::shot::{self, Shot};
+use crate::shot::{self, Held, Shot};
 use crate::ui::window::{self, Opts, View, Win};
 use crate::ui::*;
 use crate::{app, countdown, ocr, record, scroll, settings, toast};
@@ -93,6 +93,26 @@ enum Drag {
     /// Edge bits: 1 left, 2 top, 4 right, 8 bottom.
     Resize(u8, Pt, Rect),
 }
+
+/// The items of the All-In-One bar: icon, name, width and key.
+const AIO: [(&str, &str, f32, char); 7] = [
+    ("scan", "Area", 66.0, 'A'),
+    ("monitor", "Fullscreen", 82.0, 'F'),
+    ("app-window", "Window", 72.0, 'W'),
+    ("arrow-down", "Scrolling", 76.0, 'S'),
+    ("timer", "Timer", 66.0, 'T'),
+    ("type", "OCR", 64.0, 'O'),
+    ("video", "Recording", 82.0, 'R'),
+];
+const AIO_TIPS: [&str; 7] = [
+    "Capture Area",
+    "Capture Fullscreen",
+    "Capture Window",
+    "Scrolling Capture",
+    "Self-Timer",
+    "Capture Text",
+    "Record Screen",
+];
 
 struct Select {
     mode: Mode,
@@ -235,6 +255,7 @@ impl Select {
         self.done = true;
         ui.close = true;
         let req = self.req.clone();
+        let held = Held { plain: ui.i.shift, copy: ui.i.ctrl };
         let (title, app_name) = self.title.clone();
         match mode {
             Mode::Timer => ui.defer(move || {
@@ -244,7 +265,8 @@ impl Select {
                         return;
                     }
                     if let Ok(img) = capture::screen(scr, settings::get().shot_cursor) {
-                        shot::deliver(Shot { img, app: app_name, title, scale, rect: Some(scr) }, req.action.as_deref());
+                        let s = Shot { img, app: app_name, title, scale, rect: Some(scr), bg: Default::default(), held };
+                        shot::deliver(s, req.action.as_deref());
                     }
                 });
             }),
@@ -257,7 +279,8 @@ impl Select {
             _ => {
                 let Some(img) = self.pixels(r) else { return ui.defer(no_access) };
                 ui.defer(move || {
-                    shot::deliver(Shot { img, app: app_name, title, scale, rect: Some(scr) }, req.action.as_deref())
+                    let s = Shot { img, app: app_name, title, scale, rect: Some(scr), bg: Default::default(), held };
+                    shot::deliver(s, req.action.as_deref())
                 });
             }
         }
@@ -270,7 +293,8 @@ impl Select {
         let scr = self.screen(w.rect);
         self.done = true;
         ui.close = true;
-        ui.defer(move || capture_window(w, scr, fallback, action));
+        let held = Held { plain: ui.i.shift, copy: ui.i.ctrl };
+        ui.defer(move || capture_window(w, scr, fallback, action, held));
     }
 
     fn start_recording(&mut self, ui: &mut Ui, kind: record::Kind) {
@@ -402,6 +426,10 @@ impl Select {
                 if r.b >= all.b - 1.0 {
                     r.b = all.b;
                 }
+                if self.ratio.is_none() && !ui.i.shift && !ui.i.alt && !ui.i.space {
+                    let g = if b.x < a.x { 1 } else { 4 } | if b.y < a.y { 2 } else { 8 };
+                    self.snap(ui, &mut r, g, m);
+                }
                 self.sel = Some(r.intersect(all));
             }
             Drag::Move(p, r) => {
@@ -443,6 +471,9 @@ impl Select {
                     }
                 }
                 let ratio = self.ratio.or(if ui.i.shift { Some((r.w(), r.h())) } else { None });
+                if ratio.is_none() && !ui.i.alt {
+                    self.snap(ui, &mut n, g, m);
+                }
                 if let Some((w, h)) = ratio {
                     let k = w / h;
                     let n0 = n.norm();
@@ -466,6 +497,42 @@ impl Select {
                 }
             }
             Drag::None => {}
+        }
+    }
+
+    /// Moves the edges in `g` to a window edge or a screen edge that is very near. Ctrl stops this.
+    fn snap(&self, ui: &Ui, r: &mut Rect, g: u8, m: Pt) {
+        if !self.adjustable() || ui.i.ctrl {
+            return;
+        }
+        let near = 7.0 * self.monitor(m).1;
+        // An edge counts only where no other window covers it.
+        let free = |i: usize, p: Pt| self.windows.iter().position(|w| w.rect.inset(-1.0).contains(p)) == Some(i);
+        let find = |v: f32, vertical: bool| {
+            let screens = self.mons.iter().flat_map(|(q, _)| if vertical { [q.l, q.r] } else { [q.t, q.b] });
+            let windows = self.windows.iter().enumerate().flat_map(|(i, w)| {
+                let q = w.rect;
+                let edges = if vertical {
+                    [(q.l, pt(q.l, m.y)), (q.r, pt(q.r - 1.0, m.y))]
+                } else {
+                    [(q.t, pt(m.x, q.t)), (q.b, pt(m.x, q.b - 1.0))]
+                };
+                edges.map(|(e, p)| if free(i, p) { e } else { f32::NAN })
+            });
+            let d = |e: &f32| (e - v).abs();
+            screens.chain(windows).filter(|e| d(e) <= near).min_by(|a, b| d(a).total_cmp(&d(b))).unwrap_or(v)
+        };
+        if g & 1 != 0 {
+            r.l = find(r.l, true);
+        }
+        if g & 4 != 0 {
+            r.r = find(r.r, true);
+        }
+        if g & 2 != 0 {
+            r.t = find(r.t, false);
+        }
+        if g & 8 != 0 {
+            r.b = find(r.b, false);
         }
     }
 
@@ -509,13 +576,35 @@ impl Select {
                 self.start_recording(ui, record::Kind::Studio);
             }
         }
-        if ui.key_ch('F', "") && self.adjustable() {
+        if self.mode == Mode::AllInOne {
+            if let Some(n) = AIO.iter().position(|i| ui.key_ch(i.3, "")) {
+                self.pick = false;
+                return self.start_mode(ui, n);
+            }
+            if ui.key_ch('C', "c") && self.sel.is_some() {
+                self.req.action = Some("copy".into());
+                self.finish_area(ui, Mode::Area);
+            }
+        } else if ui.key_ch('F', "") && self.adjustable() {
             self.sel = Some(self.monitor(ui.i.mouse).0);
+        }
+        const ARROWS: [(VIRTUAL_KEY, f32, f32); 4] =
+            [(VK_LEFT, -1.0, 0.0), (VK_RIGHT, 1.0, 0.0), (VK_UP, 0.0, -1.0), (VK_DOWN, 0.0, 1.0)];
+        // Without a finished selection, the arrow keys move the pointer.
+        if !self.pick && (!self.adjustable() || self.sel.is_none() || self.drag != Drag::None) {
+            for (vk, dx, dy) in ARROWS {
+                let far = ui.i.keys.iter().filter(|q| q.vk == vk.0).map(|q| if q.ctrl { 10.0 } else { 1.0 }).sum::<f32>();
+                if far > 0.0 {
+                    let h = ui.win;
+                    ui.defer(move || window::nudge_pointer(h, pt(dx * far, dy * far)));
+                }
+            }
+            return;
         }
         // Arrow keys move the selection. With Ctrl they move the right and lower edges.
         if let Some(r) = self.sel.filter(|_| self.adjustable()) {
             let all = self.all;
-            for (vk, dx, dy) in [(VK_LEFT, -1.0, 0.0), (VK_RIGHT, 1.0, 0.0), (VK_UP, 0.0, -1.0), (VK_DOWN, 0.0, 1.0)] {
+            for (vk, dx, dy) in ARROWS {
                 for (md, k, size) in [("", 1.0, false), ("s", 10.0, false), ("c", 1.0, true), ("cs", 10.0, true)] {
                     if ui.key(vk, md) {
                         let n = if size {
@@ -773,7 +862,7 @@ impl Select {
         self.sel = Some(rect((c.x - w / 2.0).round(), (c.y - h / 2.0).round(), w, h).clamp_into(&all));
     }
 
-    const CROPS: [(&'static str, f32, f32); 16] = [
+    const CROPS: [(&'static str, f32, f32); 17] = [
         ("Freeform", 0.0, 0.0),
         ("", 0.0, 0.0),
         ("1:1", 1.0, 1.0),
@@ -782,6 +871,7 @@ impl Select {
         ("16:9", 16.0, 9.0),
         ("16:10", 16.0, 10.0),
         ("9:16", 9.0, 16.0),
+        ("5:4", 5.0, 4.0),
         ("4:5", 4.0, 5.0),
         ("", 0.0, 0.0),
         ("640 × 480", 640.0, 480.0),
@@ -815,7 +905,7 @@ impl Select {
                     }
                     let now = match self.ratio {
                         None => i == 0,
-                        Some(q) => i < 9 && q == (*a, *b),
+                        Some(q) => i < 10 && q == (*a, *b),
                     };
                     MenuItem::new(n).check(now)
                 })
@@ -826,7 +916,7 @@ impl Select {
             let (_, a, b) = Self::CROPS[n];
             match n {
                 0 => self.ratio = None,
-                1..=8 => {
+                1..=9 => {
                     self.ratio = Some((a, b));
                     let s = self.sel.unwrap_or(Rect::centered(self.last_mouse, 800.0, 600.0));
                     let q = s.fit(a, b);
@@ -841,16 +931,7 @@ impl Select {
     }
 
     fn aio_bar(&mut self, ui: &mut Ui) {
-        const ITEMS: [(&str, &str, f32); 7] = [
-            ("scan", "Area", 66.0),
-            ("monitor", "Fullscreen", 82.0),
-            ("app-window", "Window", 72.0),
-            ("arrow-down", "Scrolling", 76.0),
-            ("timer", "Timer", 66.0),
-            ("type", "OCR", 64.0),
-            ("video", "Recording", 82.0),
-        ];
-        let inner: f32 = ITEMS.iter().map(|i| i.2).sum::<f32>() + 2.0 * 9.0 + 10.0;
+        let inner: f32 = AIO.iter().map(|i| i.2).sum::<f32>() + 2.0 * 9.0 + 10.0;
         let h = 62.0;
         let (w1, w2) = (inner, 214.0);
         let (p, k) = self.place(w1 + 18.0 + w2, h, false);
@@ -865,7 +946,7 @@ impl Select {
                 let bar = rect(p.l, p.t, w1, h);
                 glass::panel(ui.c, bar, 15.0, img.as_ref().map(|i| (i, back)));
                 let mut x = bar.l + 5.0;
-                for (i, (icon, name, w)) in ITEMS.iter().enumerate() {
+                for (i, (icon, name, w, key)) in AIO.iter().enumerate() {
                     if i == 5 || i == 6 {
                         ui.c.fill(rect(x + 4.0, bar.t + 11.0, 1.0, h - 22.0), rgba(0xffffff, 0.1));
                         x += 9.0;
@@ -885,6 +966,7 @@ impl Select {
                     if o.hover {
                         ui.cursor = Cursor::Arrow;
                     }
+                    ui.tooltip(&o, bar, &format!("{}\t{key}", AIO_TIPS[i]));
                     if o.clicked {
                         act = Some(i);
                     }
@@ -896,29 +978,29 @@ impl Select {
                 self.crop_menu(ui, rect(b2.r - 57.0, b2.t + 10.0, 50.0, h - 20.0), true);
             });
         });
-        match act {
-            Some(0) => {
-                if self.sel.is_some() {
-                    self.finish_area(ui, Mode::Area);
-                }
-            }
-            Some(1) => {
+        if let Some(n) = act {
+            self.start_mode(ui, n);
+        }
+    }
+
+    /// Runs the item `n` of the All-In-One bar.
+    fn start_mode(&mut self, ui: &mut Ui, n: usize) {
+        match n {
+            0 => self.finish_area(ui, Mode::Area),
+            1 => {
                 self.sel = Some(self.monitor(self.sel.map_or(ui.i.mouse, |r| r.center())).0);
                 self.finish_area(ui, Mode::Area);
             }
-            Some(2) => {
+            2 => {
                 self.pick = true;
                 self.hover = None;
             }
-            Some(3) => self.mode = Mode::Scrolling,
-            Some(4) if self.sel.is_some() => self.finish_area(ui, Mode::Timer),
-            Some(5) if self.sel.is_some() => self.finish_area(ui, Mode::Ocr),
-            Some(6) => self.mode = Mode::Record,
-            _ => {}
+            3 => self.mode = Mode::Scrolling,
+            4 => self.finish_area(ui, Mode::Timer),
+            5 => self.finish_area(ui, Mode::Ocr),
+            _ => self.mode = Mode::Record,
         }
-        if act.is_some() {
-            ui.animating = true;
-        }
+        ui.animating = true;
     }
 
     fn scroll_bar(&mut self, ui: &mut Ui) {
@@ -1225,7 +1307,7 @@ impl View for Select {
 }
 
 /// Captures a window. A background from the settings goes behind the window.
-pub fn capture_window(w: WindowInfo, scr: Rect, fallback: Option<Image>, action: Option<String>) {
+pub fn capture_window(w: WindowInfo, scr: Rect, fallback: Option<Image>, action: Option<String>, held: Held) {
     let _keep = app::KeepAlive::new();
     let scale = window::monitor_at(scr.center()).scale;
     let img = match capture::window(w.hwnd) {
@@ -1238,8 +1320,9 @@ pub fn capture_window(w: WindowInfo, scr: Rect, fallback: Option<Image>, action:
             }
         }
     };
-    let img = crate::annotate::window_background(&img, scale);
-    shot::deliver(Shot { img, app: w.app, title: w.title, scale, rect: None }, action.as_deref());
+    let bg = crate::annotate::window_look(&img, scale, held.plain);
+    let img = crate::annotate::round_window(&img, scale);
+    shot::deliver(Shot { img, app: w.app, title: w.title, scale, rect: None, bg, held }, action.as_deref());
 }
 
 /// Captures a complete monitor at once.
@@ -1251,7 +1334,8 @@ pub fn capture_fullscreen(at: Pt, frozen: Option<Frozen>, action: Option<String>
     };
     match img {
         Some(img) => {
-            let s = Shot { img, app: "Screen".into(), title: "Fullscreen".into(), scale: m.scale, rect: Some(m.rect) };
+            let (app, title) = ("Screen".into(), "Fullscreen".into());
+            let s = Shot { img, app, title, scale: m.scale, rect: Some(m.rect), bg: Default::default(), held: Default::default() };
             shot::deliver(s, action.as_deref())
         }
         None => no_access(),

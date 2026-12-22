@@ -355,7 +355,10 @@ fn pick(bg: &mut Background, f: Fill, fallback: &Background) {
     bg.fill = f;
 }
 
-/// A slider with its name above and the value at the right while the user changes it.
+thread_local!(static NUMBER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) });
+
+/// A slider with its name above and the value at the right. A click on the value lets the user
+/// type a number.
 fn slider(ui: &mut Ui, label: &str, r: Rect, v: &mut f32, max: f32) {
     let th = ui.th;
     let a = if ui.enabled { 1.0 } else { 0.45 };
@@ -366,10 +369,31 @@ fn slider(ui: &mut Ui, label: &str, r: Rect, v: &mut f32, max: f32) {
         *v = n / max;
     }
     let held = ui.m.active == Some(sid);
-    let t = ui.anim(sid ^ 0x99, if held { 1.0 } else { 0.0 }, 16.0);
-    if t > 0.01 {
-        let b = rect(r.r - 34.0, r.t, 34.0, 18.0);
-        ui.c.fill_round(b, 5.0, th.ctl.alpha(t));
-        ui.c.text(&format!("{n:.0}"), b, &ts(12.0, th.text.alpha(t)).center());
+    let fid = sid ^ 0x71;
+    let b = rect(r.r - 38.0, r.t - 1.0, 38.0, 20.0);
+    if ui.m.focus == Some(fid) {
+        let mut s = NUMBER.take();
+        let (changed, done, _) = ui.text_field(fid, b, &mut s, "", Some(ts(12.0, th.text).center()));
+        if let (true, Ok(k)) = (changed, s.trim().parse::<f32>()) {
+            *v = k.clamp(0.0, max) / max;
+        }
+        if done {
+            ui.m.focus = None;
+        }
+        return NUMBER.set(s);
+    }
+    let o = ui.interact(fid, b);
+    let t = ui.anim(sid ^ 0x99, if held { 1.0 } else { 0.0 }, 16.0).max(o.h);
+    ui.c.fill_round(b, 5.0, th.ctl.alpha(t * a));
+    let st = ts(12.0, th.text3.mix(th.text, t).alpha(a));
+    ui.c.text(&format!("{n:.0}"), Rect { r: b.r - 7.0, ..b }, &st.right());
+    if o.hover && ui.enabled {
+        ui.cursor = Cursor::IBeam;
+    }
+    if o.clicked && ui.enabled {
+        let s = format!("{n:.0}");
+        crate::ui::edit::select_all(ui, fid, &s);
+        NUMBER.set(s);
+        ui.m.focus = Some(fid);
     }
 }

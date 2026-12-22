@@ -49,9 +49,21 @@ pub struct Events {
     pub path: Vec<(f32, f32, f32, i16)>,
     pub clicks: Vec<Click>,
     pub keys: Vec<Key>,
+    /// Changes of the camera picture between its small form (0) and the complete area (1).
+    pub cam_full: Vec<(f32, f32)>,
 }
 
 impl Events {
+    /// How far the camera picture covers the video at a time.
+    pub fn camera_full(&self, t: f32) -> f32 {
+        let i = self.cam_full.partition_point(|p| p.0 <= t);
+        let a = if i == 0 { (0.0, 0.0) } else { self.cam_full[i - 1] };
+        match self.cam_full.get(i) {
+            Some(b) if b.0 - a.0 < 0.1 => a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0).max(1e-4),
+            _ => a.1,
+        }
+    }
+
     pub fn load(dir: &Path) -> Option<Events> {
         serde_json::from_slice(&std::fs::read(dir.join("events.json")).ok()?).ok()
     }

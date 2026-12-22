@@ -208,7 +208,7 @@ pub fn close_all() {
 pub fn save_all() {
     for h in order() {
         with(h, |c| {
-            if c.save() {
+            if c.save(false) {
                 c.leave = Some(Leave::Slide);
             }
         });
@@ -237,6 +237,14 @@ pub fn hide_temporarily() {
     let h = (PEEK_H * m.scale).round();
     let o = Opts { round: true, exclude: true, ..Opts::popup(rect(r.l, m.work.b - h, r.w(), h)) };
     let _ = window::open(o, Box::new(Peek { blur }));
+}
+/// Hides all cards or shows them again.
+pub fn toggle_hidden() {
+    if HIDDEN.get() {
+        restore();
+    } else {
+        hide_temporarily();
+    }
 }
 pub fn restore() {
     if !HIDDEN.replace(false) {
@@ -270,6 +278,10 @@ impl View for Peek {
 
 // --- One card ---
 
+/// Positions in the context menu.
+const LOOK: usize = 12;
+const DELETE: usize = 19;
+
 impl Card {
     fn path(&self) -> PathBuf {
         self.e.path()
@@ -289,8 +301,9 @@ impl Card {
             clipboard::copy_files(&[self.path()])
         }
     }
-    fn save(&mut self) -> bool {
-        match shot::save_copy(&mut self.e) {
+    fn save(&mut self, other: bool) -> bool {
+        // `other` uses the opposite of the save behavior in the settings.
+        match shot::save_copy_to(&mut self.e, settings::get().qa_ask_dest != other) {
             Ok(_) => {
                 self.saved = true;
                 true
@@ -347,15 +360,19 @@ impl Card {
                 .key("Ctrl+E"),
             i("Pin to the Screen").icon("pin").key("Ctrl+P").enable(img),
             i("Rotate Left").icon("rotate-ccw").enable(img),
+            i("Flip Horizontally").icon("flip-horizontal").enable(img),
+            i("Scale to 1x").icon("scaling").enable(img && self.e.scale > 1.01),
             MenuItem::sep(),
             i("Copy").icon("copy").key("Ctrl+C"),
             i("Copy File Path").icon("link"),
             i("Save").icon("download").key("Ctrl+S"),
             i("Save As...").icon("save"),
+            i("Save All").icon("arrow-down-to-line").enable(order().len() > 1),
             MenuItem::sep(),
             i("Quick Look").icon("eye").key("Space"),
             i("Show in File Explorer").icon("folder-open"),
             i("Open With...").icon("external-link"),
+            i("Print...").icon("printer").enable(img),
             i("Share...").icon("share-2"),
             MenuItem::sep(),
             i("Temporarily Hide").icon("eye-off"),
@@ -372,15 +389,24 @@ impl Card {
             1 => self.pin(ui),
             2 => {
                 let e = self.e.clone();
-                ui.defer(move || annotate::rotate_entry(e, 3));
+                ui.defer(move || annotate::change_entry(e, |s| s.turn(3)));
             }
-            4 => self.act_copy(ui, true),
-            5 => {
+            3 => {
+                let e = self.e.clone();
+                ui.defer(move || annotate::change_entry(e, |s| s.flip(true)));
+            }
+            4 => {
+                let mut e = self.e.clone();
+                let k = std::mem::replace(&mut e.scale, 1.0);
+                ui.defer(move || annotate::change_entry(e, |s| s.resize((s.doc.area.w() / k).round())));
+            }
+            6 => self.act_copy(ui, true),
+            7 => {
                 clipboard::copy_text(&p.to_string_lossy());
                 self.done("check", "Path copied", ui.now, true);
             }
-            6 => self.act_save(ui, false),
-            7 => {
+            8 => self.act_save(ui, false),
+            9 => {
                 let mut e = self.e.clone();
                 ui.defer(move || {
                     let Some(d) = shot::save_as(&e, win, &settings::get().export_path()) else { return };
@@ -394,15 +420,17 @@ impl Card {
                     }
                 });
             }
-            9 => ui.defer(move || crate::look::open(&p)),
-            10 => {
+            10 => ui.defer(save_all),
+            LOOK => ui.defer(move || crate::look::open(&p)),
+            13 => {
                 let p = self.e.saved.clone().filter(|p| p.exists()).unwrap_or(p);
                 ui.defer(move || util::reveal(&p));
             }
-            11 => ui.defer(move || util::open_with(&p)),
-            12 => ui.defer(move || share::files(win, &[p])),
-            14 => ui.defer(hide_temporarily),
-            15 => {
+            14 => ui.defer(move || util::open_with(&p)),
+            15 => ui.defer(move || util::print(&p)),
+            16 => ui.defer(move || share::files(win, &[p])),
+            18 => ui.defer(hide_temporarily),
+            DELETE => {
                 self.leave = Some(Leave::Slide);
                 let e = self.e.clone();
                 ui.defer(move || {
@@ -410,8 +438,8 @@ impl Card {
                     relayout();
                 });
             }
-            16 => self.close(ui),
-            17 => ui.defer(close_all),
+            20 => self.close(ui),
+            21 => ui.defer(close_all),
             _ => {}
         }
     }
@@ -428,9 +456,9 @@ impl Card {
         }
         ui.animating = true;
     }
-    fn act_save(&mut self, ui: &mut Ui, keep: bool) {
-        if self.save() {
-            self.done("check", "Saved", ui.now, keep);
+    fn act_save(&mut self, ui: &mut Ui, other: bool) {
+        if self.save(other) {
+            self.done("check", "Saved", ui.now, false);
         }
         ui.animating = true;
     }
@@ -572,9 +600,10 @@ impl View for Card {
             ui.m.active = None;
             ui.defer(move || {
                 let dropped = clipboard::drag_files(win, &[p], &clipboard::drag_preview(&thumb));
+                let keep = util::alt_down();
                 with(win, |c| {
                     c.dragging = false;
-                    if dropped && settings::get().qa_close_after_drag {
+                    if dropped && !keep && settings::get().qa_close_after_drag {
                         c.leave = Some(Leave::Fade);
                     }
                 });
@@ -610,7 +639,7 @@ impl View for Card {
             let left = self.idle_since + s.qa_auto_secs as f64 - ui.now;
             if left <= 0.0 {
                 if s.qa_auto_action == "save" && !self.saved {
-                    self.save();
+                    self.save(false);
                 }
                 self.close(ui);
             } else {
@@ -639,10 +668,10 @@ impl Card {
             self.close(ui);
         }
         if ui.key(VK_DELETE, "") {
-            self.run_menu(15, ui);
+            self.run_menu(DELETE, ui);
         }
         if ui.key(VK_SPACE, "") {
-            self.run_menu(9, ui);
+            self.run_menu(LOOK, ui);
         }
     }
 
@@ -657,12 +686,24 @@ impl Card {
         if round_button(ui, id("close"), corner(l, t), "x", "Close\tCtrl+W", h).clicked {
             self.close(ui);
         }
+        // Automatic saving makes a file that the user does not always want.
+        let s = settings::get();
+        let auto = if img { s.after_shot.save } else { s.after_rec.save };
+        if auto && self.e.saved.is_some() {
+            let tip = "Delete the capture and the saved file";
+            if round_button(ui, id("trash"), corner(l + q + 7.0, t), "trash-2", tip, h).clicked {
+                if let Some(p) = self.e.saved.clone() {
+                    ui.defer(move || util::recycle(&p));
+                }
+                self.run_menu(DELETE, ui);
+            }
+        }
         if img {
             if round_button(ui, id("pin"), corner(rr, t), "f-pin", "Pin to the screen\tCtrl+P", h).clicked {
                 self.pin(ui);
             }
         } else if round_button(ui, id("look"), corner(rr, t), "eye", "Quick look\tSpace", h).clicked {
-            self.run_menu(9, ui);
+            self.run_menu(LOOK, ui);
         }
         let (icon, tip) = if img { ("f-pencil", "Annotate\tCtrl+E") } else { ("scissors", "Edit\tCtrl+E") };
         if round_button(ui, id("edit"), corner(l, b), icon, tip, h).clicked {

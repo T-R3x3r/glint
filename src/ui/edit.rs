@@ -75,10 +75,7 @@ pub fn selection_rects(l: &IDWriteTextLayout, a: usize, b: usize) -> Vec<Rect> {
 
 pub fn select_all(ui: &mut Ui, id: Id, s: &str) {
     let now = ui.now;
-    let e = ui.m.edits.entry(id).or_default();
-    e.anchor = 0;
-    e.caret = len16(s);
-    e.blink_at = now;
+    ui.m.edits.insert(id, EditState { caret: len16(s), blink_at: now, ..Default::default() });
 }
 
 /// Applies the keyboard input of this frame to `s`. Returns true if the text changed.
@@ -91,11 +88,27 @@ pub fn handle_keys(ui: &mut Ui, id: Id, s: &mut String, layout: Option<&IDWriteT
     let mut changed = false;
 
     fn replace(s: &mut String, e: &mut EditState, with: &str) {
+        let one = with.chars().count() == 1 && !with.contains(char::is_whitespace) && e.caret == e.anchor;
+        if !(one && e.typed == Some(e.caret)) {
+            if e.undo.len() >= 100 {
+                e.undo.remove(0);
+            }
+            e.undo.push((s.clone(), e.caret, e.anchor));
+        }
+        e.redo.clear();
         let (a, b) = (e.caret.min(e.anchor), e.caret.max(e.anchor));
         let (ba, bb) = (byte_at(s, a), byte_at(s, b));
         s.replace_range(ba..bb, with);
         e.caret = a + with.encode_utf16().count();
         e.anchor = e.caret;
+        e.typed = one.then_some(e.caret);
+    }
+    fn step(s: &mut String, e: &mut EditState, back: bool) -> bool {
+        let (from, to) = if back { (&mut e.undo, &mut e.redo) } else { (&mut e.redo, &mut e.undo) };
+        let Some((t, caret, anchor)) = from.pop() else { return false };
+        to.push((std::mem::replace(s, t), e.caret, e.anchor));
+        (e.caret, e.anchor, e.typed) = (caret, anchor, None);
+        true
     }
 
     for k in &ui.i.keys {
@@ -161,6 +174,8 @@ pub fn handle_keys(ui: &mut Ui, id: Id, s: &mut String, layout: Option<&IDWriteT
                 replace(s, &mut e, "\n");
                 changed = true;
             }
+            VK_Z if k.ctrl => changed |= step(s, &mut e, !k.shift),
+            VK_Y if k.ctrl => changed |= step(s, &mut e, false),
             VK_A if k.ctrl => {
                 e.anchor = 0;
                 e.caret = len16(s);

@@ -693,6 +693,9 @@ impl Studio {
         v.y += 84.0;
         v.check("Mirror the picture", &mut self.p.cam_flip);
         v.check("Smaller during a zoom", &mut self.p.cam_shrink);
+        if !self.src.ev.cam_full.is_empty() {
+            v.check("Full screen as recorded", &mut self.p.cam_full);
+        }
         v.ui.enabled = true;
     }
 
@@ -851,7 +854,7 @@ impl Studio {
         }
         if self.p.camera && self.src.camera.is_some() {
             let cam = scene::camera_rect(&self.p, out, self.motion.view(t).zoom);
-            let o = ui.interact(id("camera-drag"), cam);
+            let o = ui.interact_below(id("camera-drag"), cam);
             if o.h > 0.01 {
                 c.stroke_round(cam.inset(-3.0), 8.0, 1.5, th.accent.alpha(o.h));
             }
@@ -864,11 +867,11 @@ impl Studio {
                 self.p.cam_pos = (f(ui.i.mouse.x, out.l, out.r), f(ui.i.mouse.y, out.t, out.b));
             }
         }
-        let o = ui.interact(id("preview"), out);
+        let o = ui.interact_below(id("preview"), out);
         if o.clicked && ui.drag_total().len() < 4.0 {
             self.toggle_play();
         }
-        if ui.interact(id("preview-back"), r).pressed {
+        if ui.interact_below(id("preview-back"), r).pressed {
             self.sel = Sel::None;
         }
     }

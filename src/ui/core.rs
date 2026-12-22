@@ -92,6 +92,11 @@ pub struct EditState {
     pub caret: usize,
     pub anchor: usize,
     pub blink_at: f64,
+    /// Earlier and later texts with their selections.
+    pub undo: Vec<(String, usize, usize)>,
+    pub redo: Vec<(String, usize, usize)>,
+    /// The position after the last typed letter. Letters in a row are one undo step.
+    pub typed: Option<usize>,
 }
 
 #[derive(Default)]
@@ -100,6 +105,10 @@ pub struct Mem {
     pub active: Option<Id>,
     pub press_at: Pt,
     last_mouse: Pt,
+    /// The topmost widget below the pointer in the last frame and in the frame in progress.
+    /// Only this widget receives a press.
+    hot: Option<Id>,
+    hot_next: Option<Id>,
     pub focus: Option<Id>,
     /// Popovers of the last frame and the frame in progress: (layer, rectangle).
     overlays: Vec<(u32, Rect)>,
@@ -176,6 +185,7 @@ impl<'a> Ui<'a> {
         m.seen.clear();
         m.max_button = None;
         m.overlays = std::mem::take(&mut m.overlays_next);
+        m.hot = m.hot_next.take();
         if i.pressed {
             m.press_at = i.mouse;
             m.last_mouse = i.mouse;
@@ -251,16 +261,28 @@ impl<'a> Ui<'a> {
         self.i.inside && self.enabled && r.contains(self.i.mouse) && self.clip.contains(self.i.mouse) && self.reachable(self.i.mouse)
     }
 
+    /// Input for a widget. A widget lies on top of all widgets that asked before it.
     pub fn interact(&mut self, id: Id, r: Rect) -> Resp {
+        self.interact_z(id, r, false)
+    }
+    /// Input for a background: it lies below all widgets that asked before it.
+    pub fn interact_below(&mut self, id: Id, r: Rect) -> Resp {
+        self.interact_z(id, r, true)
+    }
+    fn interact_z(&mut self, id: Id, r: Rect, below: bool) -> Resp {
         #[cfg(debug_assertions)]
         if !self.m.seen.insert(id) {
             crate::log!("two widgets have the id {id:x} at {r:?}");
         }
         self.m.hit_rects.push(r.intersect(&self.clip));
         let over = self.hovering(r);
+        if over && !(below && self.m.hot_next.is_some()) {
+            self.m.hot_next = Some(id);
+        }
+        let top = self.m.hot.is_none_or(|h| h == id);
         let free = self.m.active.is_none() || self.m.active == Some(id);
         let mut o = Resp { id, hover: over && free, ..Default::default() };
-        if over && self.i.pressed && self.m.active.is_none() {
+        if over && top && self.i.pressed && self.m.active.is_none() {
             self.m.active = Some(id);
             o.pressed = true;
             o.double = self.i.double;

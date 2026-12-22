@@ -137,7 +137,7 @@ pub fn start(r: Rect, action: Option<String>) {
             // The windows must be closed before the result appears.
             RUN.with(|r| r.borrow_mut().take());
             if let Some(img) = img {
-                shot::deliver(Shot { img, app: name, title, scale: k, rect: None }, action.as_deref());
+                shot::deliver(Shot { img, app: name, title, scale: k, rect: None, bg: Default::default(), held: Default::default() }, action.as_deref());
             }
         });
     });

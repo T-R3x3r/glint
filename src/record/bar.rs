@@ -43,7 +43,7 @@ impl Windows {
             let r = camera_place(cfg.area, k, s.cam_size, &cfg.cam_shape);
             *sh.cam_rect.lock().unwrap() = Some(r);
             let p = (CAM_PAD * k).round();
-            let v = Cam { sh: sh.clone(), shape: cfg.cam_shape.clone(), flip: cfg.cam_flip, area: cfg.area, grab: None, size: s.cam_size };
+            let v = Cam { sh: sh.clone(), shape: cfg.cam_shape.clone(), flip: cfg.cam_flip, area: cfg.area, grab: None, size: s.cam_size, full: false, small: r };
             add(popup("Glint Camera", r.inset(-p)), Box::new(v));
         }
         if let Some((style, all)) = cfg.keys {
@@ -274,6 +274,10 @@ struct Cam {
     area: Rect,
     grab: Option<(Pt, Rect)>,
     size: f32,
+    /// The picture covers the complete area.
+    full: bool,
+    /// The place of the small picture.
+    small: Rect,
 }
 
 impl Cam {
@@ -298,7 +302,7 @@ impl View for Cam {
         let o = ui.interact(id("cam"), r);
         let frame = self.sh.cam_frame.lock().unwrap().clone();
         match &frame {
-            Some(f) => paint::camera(ui.c, f, r, &self.shape, self.flip, 1.0),
+            Some(f) => paint::camera(ui.c, f, r, (&self.shape, f32::from_bits(self.sh.cam_full.load(Ordering::Relaxed))), self.flip, 1.0),
             None => {
                 let rad = paint::camera_radius(&self.shape, r);
                 ui.c.shadow(r, rad, 26.0, 8.0, rgba(0, 0.34));
@@ -307,8 +311,22 @@ impl View for Cam {
             }
         }
         let Some(cur) = *self.sh.cam_rect.lock().unwrap() else { return };
-        if o.pressed {
+        let full = ui.anim(id("full"), if self.full { 1.0 } else { 0.0 }, 14.0);
+        self.sh.cam_full.store(full.to_bits(), Ordering::Relaxed);
+        if full > 0.0 {
+            let n = self.small.lerp(self.area, full).round();
+            if n != cur {
+                self.place(ui, n);
+            }
+        } else {
+            self.small = cur;
+        }
+        if o.pressed && full == 0.0 {
             self.grab = Some((window::cursor_pos(), cur));
+        }
+        if o.clicked && ui.drag_total().len() < 4.0 {
+            self.full = !self.full;
+            ui.animating = true;
         }
         if !o.held {
             self.grab = None;
@@ -321,7 +339,7 @@ impl View for Cam {
             }
         }
         // The wheel changes the size.
-        if o.hover && ui.i.wheel.y != 0.0 {
+        if o.hover && ui.i.wheel.y != 0.0 && full == 0.0 {
             self.size = (self.size + ui.i.wheel.y * 0.06).clamp(0.0, 1.0);
             let n = camera_place(self.area, k, self.size, &self.shape);
             let n = Rect::centered(cur.center(), n.w(), n.h()).clamp_into(&self.area).round();
@@ -331,11 +349,13 @@ impl View for Cam {
             });
             self.place(ui, n);
         }
-        // A double click selects the next shape.
-        if o.double {
-            let all = ["rounded", "circle", "rect", "square"];
-            let i = all.iter().position(|s| *s == self.shape).unwrap_or(0);
-            self.shape = all[(i + 1) % all.len()].into();
+        const SHAPES: [(&str, &str); 4] = [("rounded", "Rounded"), ("circle", "Circle"), ("rect", "Rectangle"), ("square", "Square")];
+        if o.rclicked && full == 0.0 {
+            let items = SHAPES.iter().map(|s| MenuItem::new(s.1).check(s.0 == self.shape)).collect();
+            ui.open_menu(id("shape"), Rect::centered(ui.i.mouse, 1.0, 1.0), items, 130.0);
+        }
+        if let Some(n) = ui.menu_pick(id("shape")) {
+            self.shape = SHAPES[n].0.into();
             *self.sh.cam_shape.lock().unwrap() = self.shape.clone();
             let h = cur.h();
             let n = Rect::centered(cur.center(), h * paint::camera_ratio(&self.shape), h).clamp_into(&self.area).round();
@@ -345,7 +365,7 @@ impl View for Cam {
             });
             self.place(ui, n);
         }
-        ui.tooltip(&o, r, "Drag to move. Scroll to change the size. Double-click for another shape.");
+        ui.tooltip(&o, r, if self.full { "Click to make the picture small" } else { "Click for full screen. Drag to move. Scroll to change the size. Right-click for the shape." });
         ui.wake_in(0.03);
     }
 }

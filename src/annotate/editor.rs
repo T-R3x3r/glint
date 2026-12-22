@@ -110,7 +110,7 @@ pub struct Editor {
     pub drop_at: Option<Pt>,
     pub dropper: Option<bool>,
     confirm: bool,
-    anchors: [Rect; 3],
+    anchors: [Rect; 4],
     pub paste_shift: f32,
     /// The image itself is not stored yet.
     fresh: bool,
@@ -118,7 +118,8 @@ pub struct Editor {
 
 thread_local! {
     /// Objects that the user copied, with their pictures.
-    static COPIED: RefCell<Vec<(Obj, Option<Image>)>> = const { RefCell::new(vec![]) };
+    /// Copied objects, and the state of the clipboard at that moment.
+    static COPIED: RefCell<(u32, Vec<(Obj, Option<Image>)>)> = const { RefCell::new((0, vec![])) };
 }
 
 pub fn open_state(st: State, entry: Entry, origin: Option<PathBuf>, dirty: bool) {
@@ -160,7 +161,7 @@ pub fn open_state(st: State, entry: Entry, origin: Option<PathBuf>, dirty: bool)
         drop_at: None,
         dropper: None,
         confirm: false,
-        anchors: [Rect::EMPTY; 3],
+        anchors: [Rect::EMPTY; 4],
         paste_shift: 0.0,
         fresh: dirty,
     };
@@ -420,8 +421,9 @@ impl Editor {
         self.insert(v, 14.0 * self.st.doc.scale);
     }
     fn paste(&mut self) {
-        let own = COPIED.with(|c| c.borrow().clone());
-        if !own.is_empty() {
+        // A newer clipboard content from any app has priority over copied objects.
+        let (at, own) = COPIED.with(|c| c.borrow().clone());
+        if !own.is_empty() && at == clipboard::sequence() {
             self.paste_shift += 14.0 * self.st.doc.scale;
             return self.insert(own, self.paste_shift);
         }
@@ -744,8 +746,8 @@ impl Editor {
             }
             Pop::Style => self.style_popover(ui) && !esc,
             Pop::Size(w, h) => {
-                let a = rect(110.0, ui.size.h() - FOOT, 90.0, FOOT);
-                let r = rect(a.l - 60.0, a.t - 196.0, 236.0, 190.0).clamp_into(&ui.size.inset(8.0));
+                let a = self.anchors[3];
+                let r = rect(a.center().x - 118.0, a.t - 200.0, 236.0, 190.0).clamp_into(&ui.size.inset(8.0));
                 let mut apply = None;
                 let area = self.st.doc.area;
                 ui.popover(r, |ui| {
@@ -784,7 +786,7 @@ impl Editor {
                     self.st.resize(v);
                     self.fit = true;
                 }
-                apply.is_none() && !esc && !ui.pressed_outside(r)
+                apply.is_none() && !esc && !(ui.pressed_outside(r) && !a.contains(ui.i.mouse))
             }
             Pop::Emoji => {
                 let Some(area) = self.edit.and_then(|i| self.st.obj(i)).and_then(|o| o.frame()) else { return };
@@ -980,12 +982,16 @@ impl Editor {
         let (lw, _) = ui.c.measure(&label, &ts(12.5, th.text2), 0.0);
         let r = rect(z.r + 8.0, cy - 14.0, lw + 20.0, 28.0);
         let o = ui.interact(id("dims"), r);
+        self.anchors[3] = r;
         ui.c.fill_round(r, 14.0, th.ctl_hover.alpha(o.h));
         ui.c.text(&label, r, &ts(12.5, th.text2.mix(th.text, o.h)).center());
         ui.tooltip(&o, r, "Resize Image");
         if o.pressed {
             self.end_edit();
-            self.pop = Pop::Size(format!("{w:.0}"), format!("{h:.0}"));
+            self.pop = match self.pop {
+                Pop::Size(..) => Pop::None,
+                _ => Pop::Size(format!("{w:.0}"), format!("{h:.0}")),
+            };
         }
         let mut x = r.r + 6.0;
         for (name, icon, tip, back) in [("undo", "undo-2", "Undo\tCtrl+Z", true), ("redo", "redo-2", "Redo\tCtrl+Shift+Z", false)] {
@@ -1067,7 +1073,7 @@ impl Editor {
                 }
             }),
             1 => {
-                COPIED.with(|c| c.borrow_mut().clear());
+                COPIED.with(|c| c.borrow_mut().1.clear());
                 self.paste();
             }
             _ => ui.defer(move || {
@@ -1139,11 +1145,14 @@ impl Editor {
     fn finish(&mut self, ui: &mut Ui, copy: bool) {
         self.output(ui, move |w, e, img| {
             let s = settings::get();
-            if copy && s.after_shot.copy {
-                clipboard::copy_image(&img, None, None);
-            }
+            let copy = copy && s.after_shot.copy;
             let show = s.after_shot.overlay;
+            let pic = img.clone();
             e.store(&img, move |e| {
+                if copy {
+                    let png = if e.file.ends_with(".png") { std::fs::read(e.path()).ok() } else { None };
+                    clipboard::copy_image(&pic, png, Some(&e.path()));
+                }
                 if show && !quick::shows(&e.id) {
                     quick::show_entry(e);
                 }
@@ -1220,13 +1229,8 @@ impl Editor {
                     let dir = origin.as_ref().and_then(|p| p.parent().map(Path::to_path_buf));
                     let dir = dir.or((!s.last_save_dir.is_empty()).then(|| PathBuf::from(&s.last_save_dir)));
                     let dir = dir.unwrap_or(s.export_path());
-                    let types = [
-                        ("PNG image", "*.png"),
-                        ("JPEG image", "*.jpg"),
-                        ("WebP image", "*.webp"),
-                        ("HEIC image", "*.heic"),
-                        ("Glint project (editable)", "*.glint"),
-                    ];
+                    let mut types = files::save_types();
+                    types.push(("Glint project (editable)", "*.glint"));
                     util::pick_save(h, &entry.file, Some(&dir), &types)
                 };
                 let Some(dst) = dst else { return };
@@ -1251,6 +1255,9 @@ impl Editor {
     // --- Keyboard ---
 
     fn keyboard(&mut self, ui: &mut Ui) {
+        if self.edit.is_none() && ui.m.focus == Some(super::stage::EDIT) {
+            ui.m.focus = None;
+        }
         if ui.m.focus.is_some() || self.edit.is_some() {
             if self.edit.is_some() && ui.key_ch('S', "c") {
                 self.finish(ui, true);
@@ -1318,7 +1325,7 @@ impl Editor {
                 self.copy(ui, true);
             } else {
                 let v = self.selected();
-                COPIED.with(|c| *c.borrow_mut() = v);
+                COPIED.with(|c| *c.borrow_mut() = (clipboard::sequence(), v));
                 self.paste_shift = 0.0;
                 if ui.key_ch('X', "c") {
                     self.delete_selection();
@@ -1413,7 +1420,7 @@ impl Editor {
         match ui.menu_pick(id("ctx-obj")) {
             Some(0) => {
                 let v = self.selected();
-                COPIED.with(|c| *c.borrow_mut() = v);
+                COPIED.with(|c| *c.borrow_mut() = (clipboard::sequence(), v));
                 self.paste_shift = 0.0;
             }
             Some(1) => self.duplicate(),

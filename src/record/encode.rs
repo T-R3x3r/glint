@@ -149,6 +149,10 @@ pub struct Mp4 {
 impl Mp4 {
     pub fn create(g: &Gfx, path: &Path, spec: Spec) -> Result<Mp4> {
         startup();
+        // Graphics cards do not encode very small pictures.
+        if spec.w.min(spec.h) < 160 {
+            return Self::open(g, path, spec, false);
+        }
         match Self::open(g, path, spec, true) {
             Ok(m) => Ok(m),
             Err(e) => {

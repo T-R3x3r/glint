@@ -77,6 +77,9 @@ pub fn set_autostart(on: bool) {
 pub fn take_print_screen() {
     set_num(r"Control Panel\Keyboard", "PrintScreenKeyForSnippingEnabled", 0);
 }
+fn return_print_screen() {
+    set_num(r"Control Panel\Keyboard", "PrintScreenKeyForSnippingEnabled", 1);
+}
 pub fn print_screen_free() -> bool {
     let (mut v, mut n) = (0u32, 4u32);
     unsafe {
@@ -191,6 +194,9 @@ pub fn uninstall(quiet: bool) {
     }
     stop_running();
     set_autostart(false);
+    if print_screen_free() {
+        return_print_screen();
+    }
     remove_tree(&format!(r"{CLASSES}\glint"));
     remove_tree(&format!(r"{CLASSES}\.glint"));
     remove_tree(&format!(r"{CLASSES}\Glint.Project"));

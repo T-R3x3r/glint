@@ -136,11 +136,113 @@ pub fn open_with(p: &Path) {
         let _ = SHOpenWithDialog(None, &info);
     }
 }
-/// Opens the print dialog of Windows for an image.
+/// The state of the Alt key at this moment, also while another app has the focus.
+pub fn alt_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
+}
+
+/// Opens the print dialog of Windows for an image. A long picture, for example from a
+/// scrolling capture, can be divided into pages.
 pub fn print(p: &Path) {
-    unsafe {
+    let one = || unsafe {
         ShellExecuteW(None, w!("print"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL);
+    };
+    let Ok(img) = crate::files::load(p) else { return one() };
+    // The page has the ratio of A4 and an overlap of some lines, so that no text is lost.
+    let page = (img.w as f32 * std::f32::consts::SQRT_2) as u32;
+    let text = "This picture is longer than a page.\n\nDivide it into more than one page?";
+    if img.h as f32 <= page as f32 * 1.4 || !confirm(0, "Print", text) {
+        return one();
     }
+    let dir = crate::app::data_dir().join("Temp").join("Print");
+    let _ = std::fs::remove_dir_all(&dir);
+    let step = page - page / 40;
+    let mut files = vec![];
+    let mut y = 0;
+    while y < img.h && files.len() < 200 {
+        let part = img.crop(crate::gfx::rect(0.0, y as f32, img.w as f32, page.min(img.h - y) as f32));
+        let f = dir.join(format!("Page {:03}.png", files.len() + 1));
+        if crate::files::save(&part, &f).is_err() {
+            return one();
+        }
+        files.push(f);
+        if y + page >= img.h {
+            break;
+        }
+        y += step;
+    }
+    if let Err(e) = shell_verb(&files, windows::core::s!("print")) {
+        crate::log!("print: {e}");
+        one();
+    }
+}
+
+/// Runs a command of the Explorer context menu for a group of files in one folder.
+fn shell_verb(files: &[PathBuf], verb: windows::core::PCSTR) -> windows::core::Result<()> {
+    unsafe {
+        let pidls: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f.as_os_str()))).filter(|p| !p.is_null()).collect();
+        let refs: Vec<*const Common::ITEMIDLIST> = pidls.iter().map(|p| *p as *const _).collect();
+        let r = (|| {
+            let list = SHCreateShellItemArrayFromIDLists(&refs)?;
+            let menu: IContextMenu = list.BindToHandler(None, &BHID_SFUIObject)?;
+            let m = CreatePopupMenu()?;
+            let r = menu.QueryContextMenu(m, 0, 1, 0x7fff, CMF_NORMAL).ok().and_then(|_| {
+                let i = CMINVOKECOMMANDINFO {
+                    cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+                    lpVerb: verb,
+                    nShow: SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+                menu.InvokeCommand(&i)
+            });
+            let _ = DestroyMenu(m);
+            r
+        })();
+        for p in pidls {
+            ILFree(Some(p));
+        }
+        r
+    }
+}
+
+/// Moves a file into the recycle bin.
+pub fn recycle(p: &Path) {
+    unsafe {
+        let run = || -> windows::core::Result<()> {
+            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI)?;
+            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None)?;
+            op.DeleteItem(&item, None)?;
+            op.PerformOperations()
+        };
+        if let Err(e) = run() {
+            crate::log!("recycle bin: {e}");
+        }
+    }
+}
+
+/// Changes an error text of Windows into a text for the user: without codes, and with plain
+/// words for frequent cases.
+pub fn plain_error(m: &str) -> String {
+    let code = |c: &str| m.contains(c);
+    if code("0x88982F50") || code("0x88982F07") || code("0x88982F04") || code("0x88982F61") || code("0x88982F60") {
+        return "The format is not supported or the file is damaged.".into();
+    }
+    if code("0x80070070") || code("(os error 112)") {
+        return "The disk is full.".into();
+    }
+    if code("0x80070005") || code("(os error 5)") {
+        return "Windows does not permit access to this file or folder.".into();
+    }
+    if code("0x80070020") || code("(os error 32)") {
+        return "Another app uses this file.".into();
+    }
+    if code("0x80070002") || code("0x80070003") || code("(os error 2)") || code("(os error 3)") {
+        return "The file or folder does not exist.".into();
+    }
+    let cut = [" (0x", " (os error"].iter().filter_map(|k| m.rfind(k)).min().unwrap_or(m.len());
+    m[..cut].trim().to_string()
 }
 pub fn reveal(p: &Path) {
     unsafe {
@@ -197,7 +299,7 @@ pub fn play(s: Sound) {
         return;
     }
     std::thread::spawn(move || {
-        let wav = synth(s);
+        let wav = synth(s, &crate::settings::get().shutter);
         unsafe {
             use windows::Win32::Media::Audio::*;
             let _ = PlaySoundW(PCWSTR(wav.as_ptr() as _), None, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
@@ -205,7 +307,7 @@ pub fn play(s: Sound) {
     });
 }
 
-fn synth(s: Sound) -> Vec<u8> {
+fn synth(s: Sound, kind: &str) -> Vec<u8> {
     const SR: f32 = 44100.0;
     let len = (match s {
         Sound::Shutter => 0.16,
@@ -231,6 +333,10 @@ fn synth(s: Sound) -> Vec<u8> {
                 }
             };
             let v = match s {
+                // The other shutter sounds: a soft pop, a short click and a clear glass tone.
+                Sound::Shutter if kind == "pop" => tone(320.0 + 900.0 * (-t * 60.0).exp(), 0.0, 42.0) * 0.34,
+                Sound::Shutter if kind == "click" => noise * (-t * 900.0).exp() * 0.5 + tone(2400.0, 0.0, 300.0) * 0.2,
+                Sound::Shutter if kind == "glass" => (tone(1568.0, 0.0, 26.0) + 0.6 * tone(2637.0, 0.0, 34.0)) * 0.13,
                 Sound::Shutter => {
                     // Two short filtered clicks, like the two curtains of a camera shutter.
                     lp += (noise - lp) * 0.42;

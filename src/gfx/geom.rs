@@ -81,6 +81,10 @@ impl Rect {
     pub fn from_pts(a: Pt, b: Pt) -> Rect {
         Rect { l: a.x.min(b.x), t: a.y.min(b.y), r: a.x.max(b.x), b: a.y.max(b.y) }
     }
+    /// A rectangle between this one (0) and `o` (1).
+    pub fn lerp(self, o: Rect, t: f32) -> Rect {
+        Rect::from_pts(self.tl().lerp(o.tl(), t), self.br().lerp(o.br(), t))
+    }
     pub fn centered(c: Pt, w: f32, h: f32) -> Rect {
         rect(c.x - w / 2.0, c.y - h / 2.0, w, h)
     }

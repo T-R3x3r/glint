@@ -105,10 +105,11 @@ pub fn camera_ratio(shape: &str) -> f32 {
     }
 }
 
-/// Draws the frame of the camera picture. `draw` fills the given area.
-pub fn camera_with(c: &Canvas, r: Rect, shape: &str, flip: bool, k: f32, draw: impl FnOnce(Rect)) {
-    let rad = camera_radius(shape, r);
-    c.shadow(r, rad, 26.0 * k, 8.0 * k, rgba(0, 0.34));
+/// Draws the frame of the camera picture. `draw` fills the given area. `full` is 1 when the
+/// picture covers the complete video.
+pub fn camera_with(c: &Canvas, r: Rect, (shape, full): (&str, f32), flip: bool, k: f32, draw: impl FnOnce(Rect)) {
+    let rad = camera_radius(shape, r) * (1.0 - full);
+    c.shadow(r, rad, 26.0 * k, 8.0 * k, rgba(0, 0.34 * (1.0 - full)));
     c.clip_round(r, rad, || {
         if flip {
             let m = windows_numerics::Matrix3x2 { M11: -1.0, M22: 1.0, M31: r.l + r.r, ..Default::default() };
@@ -117,9 +118,9 @@ pub fn camera_with(c: &Canvas, r: Rect, shape: &str, flip: bool, k: f32, draw: i
             draw(r);
         }
     });
-    c.hairline_round(r, rad, rgba(0xffffff, 0.18));
+    c.hairline_round(r, rad, rgba(0xffffff, 0.18 * (1.0 - full)));
 }
 
-pub fn camera(c: &Canvas, img: &Image, r: Rect, shape: &str, flip: bool, k: f32) {
+pub fn camera(c: &Canvas, img: &Image, r: Rect, shape: (&str, f32), flip: bool, k: f32) {
     camera_with(c, r, shape, flip, k, |r| c.image(img, r.cover(img.w as f32, img.h as f32), 1.0));
 }

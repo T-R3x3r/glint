@@ -182,6 +182,26 @@ pub enum Pasted {
 }
 
 /// Reads an image or a list of files from the clipboard.
+/// A number that changes with each new clipboard content.
+pub fn sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+/// Reads the colors of a 32-bit DIB and ignores its alpha channel.
+fn opaque_dib(d: &[u8], start: usize, w: u32, h: u32) -> Option<Image> {
+    let up = i32::from_le_bytes(d.get(8..12)?.try_into().ok()?) > 0;
+    let row = w as usize * 4;
+    let src = d.get(start..start + row * h as usize)?;
+    let mut px = Vec::with_capacity(src.len());
+    for y in 0..h as usize {
+        let y = if up { h as usize - 1 - y } else { y };
+        for p in src[y * row..(y + 1) * row].chunks_exact(4) {
+            px.extend_from_slice(&[p[0], p[1], p[2], 255]);
+        }
+    }
+    Some(Image::new(w, h, px))
+}
+
 pub fn read_media() -> Option<Pasted> {
     let _o = Open::new()?;
     unsafe {
@@ -208,11 +228,13 @@ pub fn read_media() -> Option<Pasted> {
         bmp.extend_from_slice(&(14 + hs + palette + masks).to_le_bytes());
         bmp.extend_from_slice(&d);
         let img = crate::files::decode(&bmp).ok()?;
-        // Many applications leave the alpha channel at zero in 32-bit DIBs.
-        if img.px.chunks_exact(4).all(|p| p[3] == 0) {
-            return None;
+        // Many applications leave the alpha channel at zero in 32-bit DIBs. The decoder
+        // multiplies the colors with alpha, thus the pixels must be read without it.
+        if bits == 32 && img.px.chunks_exact(4).all(|p| p[3] == 0) {
+            opaque_dib(&d, (hs + palette + masks) as usize, img.w, img.h).map(Pasted::Image)
+        } else {
+            Some(Pasted::Image(img))
         }
-        Some(Pasted::Image(img))
     }
 }
 

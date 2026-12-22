@@ -138,9 +138,8 @@ impl Studio {
 
         // --- Playhead ---
         let head = rect(r.l, r.t, r.w(), RULER + 16.0);
-        let o = ui.interact(id("ruler"), head);
-        // The background is the last widget, thus all others get a press first.
-        let bg = ui.interact(id("tl"), r);
+        let o = ui.interact_below(id("ruler"), head);
+        let bg = ui.interact_below(id("tl"), r);
         if o.pressed || bg.pressed {
             self.drag = Drag::Seek { playing: self.player.playing() };
             self.player.pause();
@@ -191,7 +190,7 @@ impl Studio {
         for n in 0..self.p.zooms.len() {
             self.zoom_block(ui, view, track, n, ax);
         }
-        let o = ui.interact(id("zoom-track"), track);
+        let o = ui.interact_below(id("zoom-track"), track);
         let span = |p: &Project, z: &Zoom| (ax.x(p.timeline(z.a)) - 2.0)..(ax.x(p.timeline(z.b)) + 2.0);
         let over = self.p.zooms.iter().any(|z| span(&self.p, z).contains(&mouse.x));
         if self.p.zooms.is_empty() && !o.hover {
@@ -263,7 +262,7 @@ impl Studio {
         let edge = (r.w() * 0.25).min(9.0);
         let oa = ui.interact(idn("zoom-a", n), Rect { r: r.l + edge, ..r });
         let ob = ui.interact(idn("zoom-b", n), Rect { l: r.r - edge, ..r });
-        let o = ui.interact(idn("zoom", n), r);
+        let o = ui.interact_below(idn("zoom", n), r);
         let h = o.h.max(oa.h).max(ob.h);
         let c = ui.c;
         c.fill_round(r, 7.0, th.accent.mix(th.accent_hover, h * 0.7));
@@ -334,7 +333,7 @@ impl Studio {
         let edge = (r.w() * 0.25).min(9.0);
         let oa = ui.interact(idn("clip-a", i), Rect { r: r.l + edge, ..r });
         let ob = ui.interact(idn("clip-b", i), Rect { l: r.r - edge, ..r });
-        let o = ui.interact(idn("clip", i), r);
+        let o = ui.interact_below(idn("clip", i), r);
         let c = ui.c;
         let th = ui.th;
         let vis = r.intersect(&view.inset(-20.0));

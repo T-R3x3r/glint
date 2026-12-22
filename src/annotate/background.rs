@@ -64,9 +64,24 @@ pub struct Placement {
     pub shadow: f32,
 }
 
+/// The padding and the corner radius at 100 %, relative to `Background::unit`.
+const PAD: f32 = 0.36;
+const CORNER: f32 = 0.12;
+
 impl Background {
     pub fn active(&self) -> bool {
         self.fill != Fill::None
+    }
+
+    /// The length that padding, shadow and corners relate to.
+    fn unit(w: f32, h: f32) -> f32 {
+        w.min(h).max(w.max(h) * 0.35)
+    }
+
+    /// A background with lengths in pixels for a picture of the given size.
+    pub fn in_pixels(fill: Fill, w: f32, h: f32, pad: f32, shadow: f32, corners: f32) -> Background {
+        let u = Self::unit(w, h).max(1.0);
+        Background { fill, padding: pad / (u * PAD), shadow: shadow / u, corners: corners / (u * CORNER), ..Default::default() }
     }
 
     pub fn place(&self, w: f32, h: f32) -> Placement {
@@ -74,10 +89,10 @@ impl Background {
             let r = rect(0.0, 0.0, w, h);
             return Placement { w, h, card: r, content: r, radii: [0.0; 4], shadow: 0.0 };
         }
-        let short = w.min(h).max(w.max(h) * 0.35);
+        let short = Self::unit(w, h);
         let inset = (self.inset * short * 0.2).round();
         let (cw, ch) = (w + inset * 2.0, h + inset * 2.0);
-        let pad = (self.padding * short * 0.36).round();
+        let pad = (self.padding * short * PAD).round();
         let (mut tw, mut th) = (cw + pad * 2.0, ch + pad * 2.0);
         if let Some((rw, rh)) = self.ratio {
             let k = rw / rh;
@@ -93,7 +108,7 @@ impl Background {
             _ => ((total - size) / 2.0).round(),
         };
         let card = rect(pos(self.align.0, tw, cw), pos(self.align.1, th, ch), cw, ch);
-        let rad = (self.corners * short * 0.12).round();
+        let rad = (self.corners * short * CORNER).round();
         // Corners that touch the edge of the output stay square.
         let (l, t, r, b) = (card.l <= 0.0, card.t <= 0.0, card.r >= tw, card.b >= th);
         let q = |x: bool, y: bool| if x || y { 0.0 } else { rad };
@@ -378,12 +393,13 @@ pub const PLAIN_COLORS: [u32; 16] = [
     0x3a3a3d, 0xe8e8ec, 0xf9b8b4, 0xffbf66, 0xffdf85, 0x9be8ae, 0xa3d0ff, 0xd5a8ff,
 ];
 
-pub const RATIOS: [(&str, Option<(f32, f32)>); 9] = [
+pub const RATIOS: [(&str, Option<(f32, f32)>); 10] = [
     ("Auto", None),
     ("4:3", Some((4.0, 3.0))),
     ("3:2", Some((3.0, 2.0))),
     ("16:9", Some((16.0, 9.0))),
     ("1:1", Some((1.0, 1.0))),
+    ("5:4", Some((5.0, 4.0))),
     ("4:5", Some((4.0, 5.0))),
     ("3:4", Some((3.0, 4.0))),
     ("9:16", Some((9.0, 16.0))),

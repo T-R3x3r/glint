@@ -185,8 +185,9 @@ impl Scene<'_> {
         let p = self.p;
         let unit = out.w().min(out.h() * 1.6) / 1250.0;
         if let (true, Some(b)) = (p.camera, pics.camera) {
-            let r = camera_rect(p, out, v.zoom);
-            paint::camera_with(c, r, &p.cam_shape, p.cam_flip, unit, |r| unsafe {
+            let full = if p.cam_full { self.src.ev.camera_full(t as f32) } else { 0.0 };
+            let r = camera_rect(p, out, v.zoom).lerp(out, full);
+            paint::camera_with(c, r, (&p.cam_shape, full), p.cam_flip, unit, |r| unsafe {
                 let s = b.GetSize();
                 let d = r.cover(s.width, s.height);
                 c.dc.DrawBitmap(b, Some(&d.d2d()), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
