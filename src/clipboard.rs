@@ -72,7 +72,7 @@ fn dib(img: &Image) -> Vec<u8> {
     let mut v = Vec::with_capacity(40 + img.px.len());
     v.extend_from_slice(unsafe { std::slice::from_raw_parts(&h as *const _ as *const u8, 40) });
     for y in (0..img.h).rev() {
-        for p in img.row(y).chunks_exact(4) {
+        for p in img.row(y).as_chunks::<4>().0 {
             let k = 255 - p[3];
             v.extend_from_slice(&[p[0].saturating_add(k), p[1].saturating_add(k), p[2].saturating_add(k), 255]);
         }
@@ -172,7 +172,7 @@ fn read(format: u32) -> Option<Vec<u8>> {
 pub fn read_text() -> Option<String> {
     let _o = Open::new()?;
     let b = read(CF_UNICODETEXT.0 as u32)?;
-    let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    let u: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
     Some(String::from_utf16_lossy(&u))
 }
 
@@ -195,7 +195,7 @@ fn opaque_dib(d: &[u8], start: usize, w: u32, h: u32) -> Option<Image> {
     let mut px = Vec::with_capacity(src.len());
     for y in 0..h as usize {
         let y = if up { h as usize - 1 - y } else { y };
-        for p in src[y * row..(y + 1) * row].chunks_exact(4) {
+        for p in src[y * row..(y + 1) * row].as_chunks::<4>().0 {
             px.extend_from_slice(&[p[0], p[1], p[2], 255]);
         }
     }
@@ -230,7 +230,7 @@ pub fn read_media() -> Option<Pasted> {
         let img = crate::files::decode(&bmp).ok()?;
         // Many applications leave the alpha channel at zero in 32-bit DIBs. The decoder
         // multiplies the colors with alpha, thus the pixels must be read without it.
-        if bits == 32 && img.px.chunks_exact(4).all(|p| p[3] == 0) {
+        if bits == 32 && img.px.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
             opaque_dib(&d, (hs + palette + masks) as usize, img.w, img.h).map(Pasted::Image)
         } else {
             Some(Pasted::Image(img))

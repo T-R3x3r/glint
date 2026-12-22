@@ -121,7 +121,7 @@ impl Ring {
         self.end = self.end.max(at + n);
     }
     fn get(&self, from: i64, out: &mut [f32]) {
-        for (i, o) in out.chunks_exact_mut(2).enumerate() {
+        for (i, o) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let f = from + i as i64;
             if f < self.end && f >= self.end - KEEP as i64 {
                 let p = f.rem_euclid(KEEP as i64) as usize * 2;

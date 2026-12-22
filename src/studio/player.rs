@@ -32,7 +32,7 @@ pub fn mix(p: &Project, tr: &Tracks, from: i64, out: &mut [f32]) {
             }
             // A short fade prevents a click sound at each cut.
             const F: i64 = RATE as i64 / 250;
-            for (i, s) in part.chunks_exact_mut(2).enumerate() {
+            for (i, s) in part.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let i = x - start + i as i64;
                 let e = i.min(len - 1 - i);
                 if e < F {

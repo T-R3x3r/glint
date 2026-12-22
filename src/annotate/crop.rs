@@ -421,11 +421,10 @@ impl Editor {
         }
         if ui.m.focus.is_none() {
             apply |= ui.key(VK_RETURN, "");
-            if ui.key(VK_ESCAPE, "") {
-                if c.pop.take().is_none() {
+            if ui.key(VK_ESCAPE, "")
+                && c.pop.take().is_none() {
                     cancel = true;
                 }
-            }
             for (vk, d) in [(VK_LEFT, pt(-1.0, 0.0)), (VK_RIGHT, pt(1.0, 0.0)), (VK_UP, pt(0.0, -1.0)), (VK_DOWN, pt(0.0, 1.0))] {
                 let n = if ui.key(vk, "") { 1.0 } else if ui.key(vk, "s") { 10.0 } else { continue };
                 c.r = c.r.offset(d.x * n, d.y * n);

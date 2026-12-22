@@ -204,12 +204,11 @@ fn work(sh: &Shared, area: Rect, side: usize, max: (usize, usize)) -> windows::c
                         sh.moved.store(true, Relaxed);
                     }
                 }
-                Step::Full => {
-                    if !sh.full.swap(true, Relaxed) {
+                Step::Full
+                    if !sh.full.swap(true, Relaxed) => {
                         sh.auto.store(AUTO_OFF, Relaxed);
                         app::post(|| toast::show("info", "The picture has the maximum size", "Click Done to use it."));
                     }
-                }
                 _ => {}
             }
             let lost = step == Step::Lost;

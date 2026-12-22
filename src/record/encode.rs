@@ -335,7 +335,7 @@ fn to_nv12(img: &Image, out: &mut [u8]) {
     let (ys, uvs) = out.split_at_mut(w * h);
     for y in 0..h {
         let row = &img.px[y * w * 4..(y + 1) * w * 4];
-        for (p, o) in row.chunks_exact(4).zip(&mut ys[y * w..(y + 1) * w]) {
+        for (p, o) in row.as_chunks::<4>().0.iter().zip(&mut ys[y * w..(y + 1) * w]) {
             let (b, g, r) = (p[0] as i32, p[1] as i32, p[2] as i32);
             *o = (16 + ((47 * r + 157 * g + 16 * b + 128) >> 8)) as u8;
         }

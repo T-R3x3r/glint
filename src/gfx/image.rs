@@ -72,7 +72,7 @@ impl Image {
         Image::new(rr - l, b - t, px)
     }
     pub fn has_alpha(&self) -> bool {
-        self.px.chunks_exact(4).any(|p| p[3] != 255)
+        self.px.as_chunks::<4>().0.iter().any(|p| p[3] != 255)
     }
     /// Straight-alpha RGBA bytes, for file encoders.
     /// Same as `has_alpha`, but the result is stored for the next call.
@@ -81,7 +81,7 @@ impl Image {
     }
     pub fn to_rgba(&self) -> Vec<u8> {
         let mut out = vec![0u8; self.px.len()];
-        for (d, s) in out.chunks_exact_mut(4).zip(self.px.chunks_exact(4)) {
+        for (d, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.px.as_chunks::<4>().0) {
             match s[3] {
                 255 => d.copy_from_slice(&[s[2], s[1], s[0], 255]),
                 0 => {}
@@ -121,7 +121,7 @@ impl Image {
         let mut out = Vec::with_capacity(self.px.len());
         if horizontal {
             for row in self.px.chunks_exact(s) {
-                for p in row.chunks_exact(4).rev() {
+                for p in row.as_chunks::<4>().0.iter().rev() {
                     out.extend_from_slice(p);
                 }
             }

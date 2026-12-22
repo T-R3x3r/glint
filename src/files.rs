@@ -33,7 +33,7 @@ pub fn encode_png(img: &Image) -> Res<Vec<u8>> {
 
 fn rgb_bytes(img: &Image) -> Vec<u8> {
     let mut v = vec![0u8; (img.w * img.h * 3) as usize];
-    for (d, s) in v.chunks_exact_mut(3).zip(img.px.chunks_exact(4)) {
+    for (d, s) in v.as_chunks_mut::<3>().0.iter_mut().zip(img.px.as_chunks::<4>().0) {
         d[0] = s[2];
         d[1] = s[1];
         d[2] = s[0];
@@ -78,7 +78,7 @@ fn encode_wic(img: &Image, container: &GUID, quality: f32) -> Res<Vec<u8>> {
             let n = if four { 4 } else { 3 };
             // These formats have no alpha channel here. Transparent pixels are placed on white.
             let mut px = Vec::with_capacity((img.w * img.h * n) as usize);
-            for p in img.px.chunks_exact(4) {
+            for p in img.px.as_chunks::<4>().0 {
                 let k = 255 - p[3];
                 px.extend_from_slice(&[p[0].saturating_add(k), p[1].saturating_add(k), p[2].saturating_add(k)]);
                 if four {

@@ -97,7 +97,7 @@ pub fn screen(r: Rect, with_cursor: bool) -> Result<Image> {
         }
     }
     let mut px = d.bytes().to_vec();
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         p[3] = 255;
     }
     Ok(Image::new(w as u32, h as u32, px))
@@ -131,7 +131,7 @@ pub fn cursor_image(c: HCURSOR) -> Option<(Image, Pt)> {
         // Drawing on black and on white gives the alpha value, also for old mask cursors.
         let render = |bg: u32| -> Option<Vec<u8>> {
             let mut d = Dib::new(w, h).ok()?;
-            for p in d.bytes().chunks_exact_mut(4) {
+            for p in d.bytes().as_chunks_mut::<4>().0 {
                 p.copy_from_slice(&bg.to_le_bytes());
             }
             DrawIconEx(d.dc, 0, 0, c.into(), w, h, 0, None, DI_NORMAL).ok()?;
@@ -139,7 +139,7 @@ pub fn cursor_image(c: HCURSOR) -> Option<(Image, Pt)> {
         };
         let (black, white) = (render(0)?, render(0x00ffffff)?);
         let mut px = Vec::with_capacity(black.len());
-        for (b, w) in black.chunks_exact(4).zip(white.chunks_exact(4)) {
+        for (b, w) in black.as_chunks::<4>().0.iter().zip(white.as_chunks::<4>().0) {
             // Inverted pixels are brighter on black than on white. They become solid black.
             if b[1] > w[1] {
                 px.extend_from_slice(&[0, 0, 0, 255]);

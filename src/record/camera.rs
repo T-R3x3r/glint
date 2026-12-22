@@ -183,7 +183,7 @@ fn read(id: &str, latest: &Mutex<Option<Image>>, stop: &AtomicBool) -> Result<()
                     let y = if stride < 0 { h as usize - 1 - y } else { y };
                     px.extend_from_slice(std::slice::from_raw_parts(p.add(y * row), row));
                 }
-                px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
                 *latest.lock().unwrap() = Some(Image::new(w, h, px));
             }
             b.Unlock()?;

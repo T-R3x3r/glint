@@ -377,10 +377,10 @@ impl Canvas {
     }
     pub fn image_mode(&self, img: &Image, dst: Rect, opacity: f32, mode: Option<D2D1_INTERPOLATION_MODE>) {
         let mut cache = self.images.borrow_mut();
-        if !cache.contains_key(&img.id) {
+        if let std::collections::hash_map::Entry::Vacant(e) = cache.entry(img.id) {
             match self.upload(img) {
                 Ok(tiles) => {
-                    cache.insert(img.id, GpuImage { owner: std::sync::Arc::downgrade(&img.0), tiles });
+                    e.insert(GpuImage { owner: std::sync::Arc::downgrade(&img.0), tiles });
                 }
                 Err(e) => return crate::log!("image upload failed: {e}"),
             }
@@ -450,7 +450,7 @@ impl Canvas {
                     }
                     let d = Rect { l: x0, t: y0, r: x1, b: y1 }.d2d();
                     let s = Rect { l: sx0, t: sy0, r: sx1, b: sy1 }.d2d();
-                    let _ = self.dc.FillOpacityMask(&tiles, self.solid(color), Some(&d), Some(&s));
+                    self.dc.FillOpacityMask(&tiles, self.solid(color), Some(&d), Some(&s));
                 }
             }
             self.dc.SetAntialiasMode(old);
@@ -458,9 +458,9 @@ impl Canvas {
     }
     fn upload_cached(&self, img: &Image) -> Option<ID2D1Bitmap1> {
         let mut cache = self.images.borrow_mut();
-        if !cache.contains_key(&img.id) {
+        if let std::collections::hash_map::Entry::Vacant(e) = cache.entry(img.id) {
             let tiles = self.upload(img).ok()?;
-            cache.insert(img.id, GpuImage { owner: std::sync::Arc::downgrade(&img.0), tiles });
+            e.insert(GpuImage { owner: std::sync::Arc::downgrade(&img.0), tiles });
         }
         cache[&img.id].tiles.first().map(|t| t.0.clone())
     }

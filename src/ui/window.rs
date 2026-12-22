@@ -723,7 +723,7 @@ pub fn image_cursor(img: &Image, x: u32, y: u32) -> Option<HCURSOR> {
         let mut d = crate::capture::Dib::new(img.w as i32, img.h as i32).ok()?;
         // Pointers use straight alpha.
         let rgba = img.to_rgba();
-        for (o, s) in d.bytes().chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+        for (o, s) in d.bytes().as_chunks_mut::<4>().0.iter_mut().zip(rgba.as_chunks::<4>().0) {
             o.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
         }
         let mask = CreateBitmap(img.w as i32, img.h as i32, 1, 1, None);

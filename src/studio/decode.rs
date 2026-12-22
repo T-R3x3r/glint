@@ -330,7 +330,7 @@ impl Pcm {
     /// Adds samples to `out`, starting at the given frame number.
     pub fn add(&self, from: i64, out: &mut [f32], gain: f32) {
         let d = self.data();
-        for (i, o) in out.chunks_exact_mut(2).enumerate() {
+        for (i, o) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let f = from + i as i64;
             if f >= 0 && (f as usize) < self.frames {
                 let p = f as usize * 2;
