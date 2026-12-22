@@ -1,0 +1,304 @@
+//! The video editor: cuts, zooms, pointer effects, backgrounds, sound and export.
+
+mod cursor;
+pub mod decode;
+mod editor;
+mod export;
+mod motion;
+mod player;
+mod project;
+mod scene;
+mod thumbs;
+mod timeline;
+
+use crate::annotate::background;
+use crate::capture::stream::read_texture;
+use crate::gfx::*;
+use crate::history::{self, Entry, Media};
+use crate::record::encode::{Mp4, Spec, SEC};
+use crate::record::events::Events;
+use crate::{app, clipboard, quick, settings, shot, toast, util};
+use decode::Reader;
+use export::{Format, Job};
+use project::{Clip, Project};
+use scene::{Source, Tracks};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Opens a recording from the history.
+pub fn open_entry(e: Entry) {
+    if let Some(w) = editor::find_open(&e.id) {
+        return w.show();
+    }
+    let dir = e.studio_dir();
+    let raw = dir.join("screen.mp4");
+    let src = if raw.exists() {
+        raw
+    } else {
+        // An edited recording keeps the path of its original.
+        match std::fs::read_to_string(dir.join("source.txt")).map(PathBuf::from) {
+            Ok(p) if p.exists() => p,
+            _ => e.path(),
+        }
+    };
+    load(e, src);
+}
+
+/// Opens a video or GIF file. The file itself does not change.
+pub fn open_file(p: &Path) {
+    if let Some(e) = history::of_file(p) {
+        return open_entry(e);
+    }
+    let gif = is_gif(p);
+    let mut e = history::create(if gif { Media::Gif } else { Media::Video });
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    e.file = format!("{stem}.{}", if gif { "gif" } else { "mp4" });
+    e.title = stem;
+    load(e, p.to_path_buf());
+}
+
+fn is_gif(p: &Path) -> bool {
+    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("gif"))
+}
+
+struct Loaded {
+    src: Source,
+    gif: bool,
+}
+
+/// Reads the file on a thread and then opens the window.
+fn load(e: Entry, path: PathBuf) {
+    let keep = shot::SendBox(app::KeepAlive::new());
+    let e2 = e.clone();
+    std::thread::spawn(move || {
+        let r = read(&e2, &path);
+        app::post(move || {
+            let _keep = keep.take();
+            match r {
+                Ok(l) => editor::open(e, l),
+                Err(m) => {
+                    if !e.path().exists() {
+                        e.delete();
+                    }
+                    toast::error("The video could not be opened", &m);
+                }
+            }
+        });
+    });
+}
+
+fn read(e: &Entry, path: &Path) -> Result<Loaded, String> {
+    let err = |e: windows::core::Error| e.message().to_string();
+    util::com_thread();
+    let dir = e.studio_dir();
+    let gif = is_gif(path);
+    let mut file = path.to_path_buf();
+    if gif {
+        file = dir.join("frames.mp4");
+        if !file.exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            gif_to_video(path, &file)?;
+        }
+    }
+    let g = Gfx::new().map_err(err)?;
+    let mut r = Reader::open(&g, &file).map_err(err)?;
+    let f = r.at(0.0).map_err(err)?.ok_or("The file contains no pictures.")?;
+    let first = read_texture(&g, &f.tex, f.w, f.h).map_err(err)?.fit_within(1600, 1600);
+    let raw = path == dir.join("screen.mp4");
+    let mut ev = Events::load(&dir).unwrap_or_default();
+    if ev.w <= 0.0 {
+        ev = Events { w: r.w as f32, h: r.h as f32, scale: (r.h as f32 / 900.0).max(1.0), ..Default::default() };
+    }
+    let cam = dir.join("camera.mp4");
+    let edge = background::edge_color(&first);
+    let src = Source {
+        screen: file,
+        camera: (raw && cam.exists()).then_some(cam),
+        raw,
+        ev,
+        w: r.w as f32,
+        h: r.h as f32,
+        secs: r.secs.max(1.0 / r.fps),
+        fps: r.fps,
+        cursors: vec![],
+        first,
+        edge,
+    };
+    Ok(Loaded { src, gif })
+}
+
+/// Converts a GIF to a video, because the editor needs fast access to any time.
+fn gif_to_video(p: &Path, to: &Path) -> Result<(), String> {
+    use crate::capture::stream::texture;
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Direct3D11::*;
+    let err = |e: windows::core::Error| e.message().to_string();
+    let mut o = gif::DecodeOptions::new();
+    o.set_color_output(gif::ColorOutput::RGBA);
+    let file = std::fs::File::open(p).map_err(|e| e.to_string())?;
+    let mut d = o.read_info(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+    let (w, h) = (d.width() as usize, d.height() as usize);
+    let (ow, oh) = crate::record::encode::fit_size(w as f32, h as f32, 0);
+    let g = Gfx::new().map_err(err)?;
+    let c = Canvas::new(&g).map_err(err)?;
+    let tex = texture(&g, ow, oh, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).map_err(err)?;
+    let bmp = c.surface_bitmap(&tex.cast().map_err(err)?, true).map_err(err)?;
+    const FPS: u32 = 50;
+    let mut m = Mp4::create(&g, to, Spec { w: ow, h: oh, fps: FPS, channels: 0, quality: 90, live: false }).map_err(err)?;
+    let mut px = vec![0u8; w * h * 4];
+    let (mut n, mut end) = (0i64, 0i64);
+    while let Some(f) = d.read_next_frame().map_err(|e| e.to_string())? {
+        let before = (f.dispose == gif::DisposalMethod::Previous).then(|| px.clone());
+        let (fw, fh, l, t) = (f.width as usize, f.height as usize, f.left as usize, f.top as usize);
+        for y in 0..fh.min(h.saturating_sub(t)) {
+            for x in 0..fw.min(w.saturating_sub(l)) {
+                let s = &f.buffer[(y * fw + x) * 4..][..4];
+                if s[3] > 0 {
+                    px[((y + t) * w + x + l) * 4..][..4].copy_from_slice(&[s[2], s[1], s[0], 255]);
+                }
+            }
+        }
+        let img = Image::new(w as u32, h as u32, px.clone());
+        c.begin(&bmp, 1.0);
+        c.clear(Color::WHITE);
+        c.image(&img, rect(0.0, 0.0, ow as f32, oh as f32), 1.0);
+        c.end().map_err(err)?;
+        // Viewers use a tenth of a second for very short delays.
+        end += if f.delay < 2 { 10 } else { f.delay as i64 };
+        while n * 100 < end * FPS as i64 {
+            m.video(&tex, n * SEC / FPS as i64, SEC / FPS as i64).map_err(err)?;
+            n += 1;
+        }
+        match f.dispose {
+            gif::DisposalMethod::Background => {
+                for y in t..(t + fh).min(h) {
+                    px[(y * w + l) * 4..(y * w + (l + fw).min(w)) * 4].fill(0);
+                }
+            }
+            gif::DisposalMethod::Previous => px = before.unwrap_or(px),
+            _ => {}
+        }
+    }
+    m.finish().map_err(err)
+}
+
+/// The settings for a video that was not edited before.
+fn fresh_project(src: &Source) -> Project {
+    let s = settings::get();
+    Project {
+        clips: vec![Clip { a: 0.0, b: src.secs }],
+        keys_all: s.keys_all,
+        keys_size: s.keys_size,
+        keys_light: s.keys_light,
+        keys_pos: s.keys_pos,
+        ripple: s.rec_clicks,
+        ripple_color: s.click_color,
+        ripple_size: s.click_size,
+        cam_size: s.cam_size,
+        cam_shape: s.cam_shape.clone(),
+        cam_flip: s.cam_flip,
+        ..Default::default()
+    }
+}
+
+/// What happens with a finished export.
+#[derive(Clone, PartialEq)]
+enum Then {
+    /// The recording in the history gets the new content and appears as a card.
+    Card,
+    /// The same as `Card`, and the file goes to the clipboard.
+    Copy,
+    /// The file goes to a path that the user selected.
+    File(PathBuf),
+}
+
+/// One export with its destination.
+struct Order {
+    src: Arc<Source>,
+    p: Project,
+    tracks: Tracks,
+    format: Format,
+    entry: Entry,
+    then: Then,
+}
+
+/// Renders the video on a thread. `done` receives the final path or an error text. An empty
+/// text means that the user cancelled.
+fn render(o: Order, job: Arc<Job>, done: impl FnOnce(Result<PathBuf, String>) + 'static) {
+    let keep = shot::SendBox((app::KeepAlive::new(), done));
+    let ext = if o.format.gif { "gif" } else { "mp4" };
+    let part = o.entry.dir().join(format!("render-{:x}.{ext}", util::random()));
+    let _ = std::fs::create_dir_all(o.entry.dir());
+    std::thread::spawn(move || {
+        util::com_thread();
+        let run = || export::run(&o.src, &o.p, &o.tracks, o.format, part.clone(), &job);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+        let r = r.unwrap_or_else(|_| Err("The export stopped because of an internal error.".into()));
+        app::post(move || {
+            let (_keep, done) = keep.take();
+            let r = match r {
+                Ok(Some(out)) => finish(o, &part, out),
+                Ok(None) => Err(String::new()),
+                Err(m) => {
+                    crate::log!("export: {m}");
+                    Err(m)
+                }
+            };
+            if r.is_err() {
+                let _ = std::fs::remove_file(&part);
+            }
+            done(r);
+        });
+    });
+}
+
+/// Moves a rendered file to its final place.
+fn finish(o: Order, part: &Path, out: export::Out) -> Result<PathBuf, String> {
+    let text = |e: std::io::Error| e.to_string();
+    if let Then::File(p) = o.then {
+        if std::fs::rename(part, &p).is_err() {
+            std::fs::copy(part, &p).map_err(text)?;
+            let _ = std::fs::remove_file(part);
+        }
+        return Ok(p);
+    }
+    let mut e = history::load(&o.entry.id).unwrap_or(o.entry);
+    let ext = if o.format.gif { "gif" } else { "mp4" };
+    let stem = Path::new(&e.file).file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let mut to = e.dir().join(format!("{stem}.{ext}"));
+    if !o.src.raw {
+        // Later changes start again from the original file.
+        let _ = std::fs::create_dir_all(e.studio_dir());
+        let note = e.studio_dir().join("source.txt");
+        if !note.exists() && !o.src.screen.starts_with(e.studio_dir()) {
+            std::fs::write(note, o.src.screen.to_string_lossy().as_bytes()).map_err(text)?;
+        }
+        if o.src.screen == to {
+            to = e.dir().join(format!("{stem} (edited).{ext}"));
+        }
+    }
+    let old = e.path();
+    if std::fs::rename(part, &to).is_err() {
+        // Another app reads the old file.
+        to = util::unique_path(&to);
+        std::fs::rename(part, &to).map_err(text)?;
+    }
+    if old != to && old != o.src.screen && old.exists() {
+        let _ = std::fs::remove_file(old);
+    }
+    e.file = to.file_name().unwrap_or_default().to_string_lossy().to_string();
+    e.media = if o.format.gif { Media::Gif } else { Media::Video };
+    (e.w, e.h, e.secs) = (out.w, out.h, out.secs);
+    e.save_meta();
+    e.save_thumb(&out.thumb);
+    if quick::shows(&e.id) {
+        quick::update(&e, &out.thumb);
+    } else {
+        quick::add(&e, &out.thumb, true);
+    }
+    let explicit = o.then == Then::Copy;
+    if (explicit || settings::get().after_rec.copy) && clipboard::copy_files(&[e.path()]) && explicit {
+        toast::show("check", "Copied to clipboard", "");
+    }
+    Ok(to)
+}

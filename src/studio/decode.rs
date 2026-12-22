@@ -1,0 +1,359 @@
+//! Reads pictures and sound from video files.
+
+use crate::capture::stream::texture;
+use crate::gfx::*;
+use crate::record::audio::Wav;
+use crate::record::encode::{attributes, device_manager, pack, pcm_type, startup, Converter, RATE, SEC};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use windows::core::{Interface, Result, GUID, HSTRING, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1Multithread;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Memory::*;
+
+const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+
+/// A decoded picture on the GPU.
+#[derive(Clone)]
+pub struct Frame {
+    pub tex: Arc<ID3D11Texture2D>,
+    /// The start time in seconds.
+    pub time: f64,
+    pub w: u32,
+    pub h: u32,
+}
+unsafe impl Send for Frame {}
+
+fn open_reader(path: &Path, a: &IMFAttributes) -> Result<IMFSourceReader> {
+    startup();
+    unsafe { MFCreateSourceReaderFromURL(&HSTRING::from(path), a) }
+}
+fn seek(r: &IMFSourceReader, t: f64) -> Result<()> {
+    let v = PROPVARIANT::from((t.max(0.0) * SEC as f64) as i64);
+    unsafe { r.SetCurrentPosition(&GUID::zeroed(), &v) }
+}
+/// The length of a file in seconds.
+fn duration(r: &IMFSourceReader) -> f64 {
+    let v = unsafe { r.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) };
+    v.ok().and_then(|v| u64::try_from(&v).ok()).map_or(0.0, |d| d as f64 / SEC as f64)
+}
+
+/// Decodes one video stream. Any time can be requested; reading forward is fast.
+pub struct Reader {
+    g: Gfx,
+    lock: ID2D1Multithread,
+    r: IMFSourceReader,
+    conv: Converter,
+    pub w: u32,
+    pub h: u32,
+    pub secs: f64,
+    pub fps: f64,
+    /// The picture for the last request.
+    cur: Option<(f64, IMFSample)>,
+    out: Option<Frame>,
+    /// The picture after it, which is already decoded.
+    next: Option<(f64, IMFSample)>,
+    end: bool,
+    pool: Vec<Arc<ID3D11Texture2D>>,
+}
+unsafe impl Send for Reader {}
+
+impl Reader {
+    pub fn open(g: &Gfx, path: &Path) -> Result<Reader> {
+        let mgr = device_manager(g)?;
+        let make = |process: bool| -> Result<IMFSourceReader> {
+            unsafe {
+                let a = attributes(4)?;
+                a.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &mgr)?;
+                a.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+                if process {
+                    a.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
+                }
+                let r = open_reader(path, &a)?;
+                r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
+                r.SetStreamSelection(VIDEO, true)?;
+                let t = MFCreateMediaType()?;
+                t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+                t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
+                r.SetCurrentMediaType(VIDEO, None, &t)?;
+                Ok(r)
+            }
+        };
+        // Files with other pixel formats need an additional conversion step.
+        let r = make(false).or_else(|_| make(true))?;
+        unsafe {
+            let t = r.GetCurrentMediaType(VIDEO)?;
+            let size = t.GetUINT64(&MF_MT_FRAME_SIZE)?;
+            let (bw, bh) = ((size >> 32) as u32, size as u32);
+            // Codecs store complete blocks. The visible part can be smaller.
+            let (mut w, mut h) = (bw, bh);
+            let mut area = MFVideoArea::default();
+            let bytes = std::slice::from_raw_parts_mut(&mut area as *mut _ as *mut u8, size_of::<MFVideoArea>());
+            if t.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, bytes, None).is_ok() && area.Area.cx > 0 && area.Area.cy > 0 {
+                (w, h) = ((area.Area.cx as u32).min(bw), (area.Area.cy as u32).min(bh));
+            }
+            let rate = t.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(pack(30, 1));
+            let fps = (rate >> 32) as f64 / ((rate & 0xffff_ffff) as f64).max(1.0);
+            let conv = Converter::new(g, (bw, bh), (w, h), false)?;
+            conv.source_rect(w, h);
+            let secs = duration(&r);
+            Ok(Reader {
+                g: g.clone(),
+                lock: g.factory.cast()?,
+                r,
+                conv,
+                w,
+                h,
+                secs,
+                fps: fps.clamp(1.0, 240.0),
+                cur: None,
+                out: None,
+                next: None,
+                end: false,
+                pool: vec![],
+            })
+        }
+    }
+
+    fn read(&mut self) -> Result<Option<(f64, IMFSample)>> {
+        unsafe {
+            for _ in 0..200 {
+                let (mut flags, mut time, mut s) = (0u32, 0i64, None);
+                self.r.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut s))?;
+                if let Some(s) = s {
+                    return Ok(Some((time as f64 / SEC as f64, s)));
+                }
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    self.end = true;
+                    return Ok(None);
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    /// The picture that is visible at the time `t`.
+    pub fn at(&mut self, t: f64) -> Result<Option<Frame>> {
+        // A jump behind the last picture is an error for the source reader.
+        let last = if self.secs > 0.0 { (self.secs - 0.5 / self.fps).max(0.0) } else { f64::MAX };
+        let t = t.clamp(0.0, last) + 1e-4;
+        let restart = match &self.cur {
+            Some((c, _)) => t < *c || (t > *c + 1.6 && !self.end),
+            None => true,
+        };
+        if restart {
+            self.cur = None;
+            self.next = None;
+            self.out = None;
+            self.end = false;
+            seek(&self.r, t)?;
+        }
+        let mut moved = restart;
+        loop {
+            if self.next.is_none() && !self.end {
+                self.next = self.read()?;
+            }
+            match &self.next {
+                // The first picture of a file can start later than zero.
+                Some((n, _)) if *n <= t || self.cur.is_none() => {
+                    self.cur = self.next.take();
+                    moved = true;
+                }
+                _ => break,
+            }
+        }
+        if moved || self.out.is_none() {
+            let Some((time, s)) = self.cur.clone() else { return Ok(self.out.clone()) };
+            self.out = Some(self.convert(time, &s)?);
+        }
+        Ok(self.out.clone())
+    }
+
+    fn convert(&mut self, time: f64, s: &IMFSample) -> Result<Frame> {
+        unsafe {
+            let tex = match self.pool.iter().find(|t| Arc::strong_count(t) == 1) {
+                Some(t) => t.clone(),
+                None => {
+                    let t = Arc::new(texture(&self.g, self.w, self.h, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)?);
+                    self.pool.push(t.clone());
+                    t
+                }
+            };
+            let buf = s.GetBufferByIndex(0)?;
+            // Direct2D uses the same device on the UI thread.
+            self.lock.Enter();
+            let r = match buf.cast::<IMFDXGIBuffer>() {
+                Ok(b) => (|| {
+                    let mut p = std::ptr::null_mut();
+                    b.GetResource(&ID3D11Texture2D::IID, &mut p)?;
+                    let src = ID3D11Texture2D::from_raw(p);
+                    self.conv.run(&src, b.GetSubresourceIndex()?, &tex, 0)
+                })(),
+                Err(_) => self.upload(s, &tex),
+            };
+            self.lock.Leave();
+            r?;
+            Ok(Frame { tex, time, w: self.w, h: self.h })
+        }
+    }
+
+    /// Copies a picture of a software decoder to the GPU.
+    fn upload(&self, s: &IMFSample, dst: &ID3D11Texture2D) -> Result<()> {
+        unsafe {
+            let t = self.r.GetCurrentMediaType(VIDEO)?;
+            let size = t.GetUINT64(&MF_MT_FRAME_SIZE)?;
+            let (w, h) = ((size >> 32) as u32, size as u32);
+            let stride = t.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(w);
+            let b = s.ConvertToContiguousBuffer()?;
+            let mut p = std::ptr::null_mut();
+            b.Lock(&mut p, None, None)?;
+            let d = D3D11_TEXTURE2D_DESC {
+                Width: w,
+                Height: h,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_NV12,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                ..Default::default()
+            };
+            let init = D3D11_SUBRESOURCE_DATA { pSysMem: p as _, SysMemPitch: stride, SysMemSlicePitch: 0 };
+            let mut tex = None;
+            let r = self.g.d3d.CreateTexture2D(&d, Some(&init), Some(&mut tex));
+            b.Unlock()?;
+            r?;
+            self.conv.run(tex.as_ref().unwrap(), 0, dst, 0)
+        }
+    }
+}
+
+/// 16-bit stereo sound that is read from a mapped file. The system loads only the parts
+/// that are in use.
+pub struct Pcm {
+    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    map: HANDLE,
+    file: HANDLE,
+    frames: usize,
+    /// The file is a temporary one and must be removed.
+    remove: Option<PathBuf>,
+}
+unsafe impl Send for Pcm {}
+unsafe impl Sync for Pcm {}
+
+const HEADER: usize = 44;
+
+impl Pcm {
+    /// Opens a WAV file that this app wrote.
+    pub fn open(p: &Path) -> Result<Pcm> {
+        unsafe {
+            let file = CreateFileW(
+                &HSTRING::from(p),
+                GENERIC_READ.0,
+                FILE_SHARE_READ | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )?;
+            let mut size = 0i64;
+            let _ = GetFileSizeEx(file, &mut size);
+            let map = match CreateFileMappingW(file, None, PAGE_READONLY, 0, 0, PCWSTR::null()) {
+                Ok(m) => m,
+                Err(e) => {
+                    let _ = CloseHandle(file);
+                    return Err(e);
+                }
+            };
+            let view = MapViewOfFile(map, FILE_MAP_READ, 0, 0, 0);
+            if view.Value.is_null() {
+                let e = windows::core::Error::from_thread();
+                let _ = CloseHandle(map);
+                let _ = CloseHandle(file);
+                return Err(e);
+            }
+            Ok(Pcm { view, map, file, frames: (size as usize).saturating_sub(HEADER) / 4, remove: None })
+        }
+    }
+
+    /// Decodes the sound of a video. Returns `None` when the file has no sound.
+    pub fn decode(path: &Path) -> Result<Option<Pcm>> {
+        unsafe {
+            let r = open_reader(path, &attributes(1)?)?;
+            r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
+            if r.SetStreamSelection(AUDIO, true).is_err() {
+                return Ok(None);
+            }
+            r.SetCurrentMediaType(AUDIO, None, &pcm_type(2)?)?;
+            let tmp = std::env::temp_dir().join(format!("glint-{:x}.wav", crate::util::random()));
+            let io = |e: std::io::Error| windows::core::Error::new(E_FAIL, e.to_string());
+            let mut w = Wav::create(&tmp).map_err(io)?;
+            let mut at = 0i64;
+            loop {
+                let (mut flags, mut time, mut s) = (0u32, 0i64, None);
+                r.ReadSample(AUDIO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut s))?;
+                if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
+                    break;
+                }
+                let Some(s) = s else { continue };
+                // Sound that starts late or has a gap must keep its time.
+                let gap = time * RATE as i64 / SEC - at;
+                if gap > RATE as i64 / 20 {
+                    w.write_i16(&vec![0; gap as usize * 2]).map_err(io)?;
+                    at += gap;
+                }
+                let b = s.ConvertToContiguousBuffer()?;
+                let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
+                b.Lock(&mut p, None, Some(&mut n))?;
+                let pcm = std::slice::from_raw_parts(p as *const i16, n as usize / 2);
+                let r = w.write_i16(pcm).map_err(io);
+                b.Unlock()?;
+                r?;
+                at += n as i64 / 4;
+            }
+            w.finish().map_err(io)?;
+            let mut p = Pcm::open(&tmp)?;
+            p.remove = Some(tmp);
+            Ok(Some(p))
+        }
+    }
+
+    fn data(&self) -> &[i16] {
+        unsafe { std::slice::from_raw_parts((self.view.Value as *const u8).add(HEADER) as *const i16, self.frames * 2) }
+    }
+    /// Adds samples to `out`, starting at the given frame number.
+    pub fn add(&self, from: i64, out: &mut [f32], gain: f32) {
+        let d = self.data();
+        for (i, o) in out.chunks_exact_mut(2).enumerate() {
+            let f = from + i as i64;
+            if f >= 0 && (f as usize) < self.frames {
+                let p = f as usize * 2;
+                o[0] += d[p] as f32 / 32768.0 * gain;
+                o[1] += d[p + 1] as f32 / 32768.0 * gain;
+            }
+        }
+    }
+    /// The loudest value of each step, for the picture of the sound wave.
+    pub fn peaks(&self, per_sec: u32) -> Vec<f32> {
+        let step = (RATE / per_sec) as usize * 2;
+        self.data().chunks(step).map(|c| c.iter().step_by(4).fold(0, |a: i32, b| a.max((*b as i32).abs())) as f32 / 32768.0).collect()
+    }
+}
+impl Drop for Pcm {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnmapViewOfFile(self.view);
+            let _ = CloseHandle(self.map);
+            let _ = CloseHandle(self.file);
+        }
+        if let Some(p) = &self.remove {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
