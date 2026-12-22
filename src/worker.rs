@@ -33,7 +33,7 @@ pub fn main(first: &str) {
     testing::start_clock(&cmd);
     testing::mark("process runs");
     // The screen content is read first. Menus and tooltips are then still visible.
-    if needs_screen(&cmd.name) && !settings::get().hide_icons {
+    if needs_screen(&cmd.name) && cmd.area().is_none() && !settings::get().hide_icons {
         EARLY.with(|e| *e.borrow_mut() = Some(select::freeze()));
     }
     std::thread::spawn(|| {

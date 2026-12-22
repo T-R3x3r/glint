@@ -29,12 +29,15 @@ pub struct Windows {
 impl Windows {
     pub fn open(cfg: &Config, sh: &Arc<Shared>, m: &Monitor) -> Windows {
         let s = settings::get();
+        let k = m.scale;
+        // The dark window comes first, so that all other windows are above it.
+        let full = window::monitors().iter().any(|m| cfg.area.inset(-1.0).intersect(&m.rect) == m.rect);
+        let dim = (!testing::headless() && !full).then(|| Dim::new(cfg.area, s.rec_dim, k));
         let mut list = vec![];
         let mut add = |o: Opts, v: Box<dyn View>| match window::open(o, v) {
             Ok(w) => list.push(w.hwnd.0 as isize),
             Err(e) => crate::log!("recording window: {e}"),
         };
-        let k = m.scale;
         let popup = |t: &str, r: Rect| Opts { title: t.into(), exclude: true, ..Opts::popup(r) };
         if !cfg.camera.is_empty() {
             let r = camera_place(cfg.area, k, s.cam_size, &cfg.cam_shape);
@@ -79,8 +82,6 @@ impl Windows {
             let v = Bar { sh: sh.clone(), mic: !cfg.mic.is_empty(), grab: None };
             add(popup("Glint Recording", r), Box::new(v));
         }
-        let full = window::monitors().iter().any(|m| cfg.area.inset(-1.0).intersect(&m.rect) == m.rect);
-        let dim = (!testing::headless() && !full).then(|| Dim::new(cfg.area, s.rec_dim, k));
         Windows { list, _dim: dim }
     }
 }

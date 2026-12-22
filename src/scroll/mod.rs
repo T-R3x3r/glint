@@ -69,6 +69,9 @@ pub fn start(r: Rect, action: Option<String>) {
         return toast::error("The area is too small", "Select a larger part of the window.");
     }
     let k = m.scale;
+    // The dark window comes first, so that all other windows are above it.
+    let full = r == m.rect;
+    let dim = (!testing::headless() && !full).then(|| Dim::new(r, true, k));
     let sh = Arc::new(Shared::default());
     let mut windows = vec![];
     let mut add = |title: &str, r: Rect, through: bool, part: Part| {
@@ -138,8 +141,6 @@ pub fn start(r: Rect, action: Option<String>) {
             }
         });
     });
-    let full = r == m.rect;
-    let dim = (!testing::headless() && !full).then(|| Dim::new(r, true, k));
     RUN.with(|r| *r.borrow_mut() = Some(Session { sh, windows, _dim: dim, _keep: app::KeepAlive::new() }));
 }
 
