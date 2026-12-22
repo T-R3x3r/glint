@@ -441,27 +441,26 @@ fn cells(st: &State, z: usize, r: Rect, cell: f32, noise: f32, seed: u32) -> Ima
         rng as f32 / u32::MAX as f32 - 0.5
     };
     let n = (cell.ceil() as usize).clamp(1, 12);
+    // The last cell of a row can be narrower. Its samples stay inside the area.
+    let at = |from: f32, to: f32, cell_no: usize, i: usize| {
+        let a = from + cell_no as f32 * cell;
+        let len = (to - a).min(cell);
+        ((a + (i as f32 + 0.5) / n as f32 * len).floor() as i32).min(to.ceil() as i32 - 1)
+    };
     for y in 0..h {
         for x in 0..w {
-            let (mut s, mut k) = ([0f32; 3], 0.0);
+            let mut s = [0f32; 3];
             for j in 0..n {
                 for i in 0..n {
-                    let p = pt(
-                        r.l + (x as f32 + (i as f32 + 0.5) / n as f32) * cell,
-                        r.t + (y as f32 + (j as f32 + 0.5) / n as f32) * cell,
-                    );
-                    if p.x < r.r + 0.01 && p.y < r.b + 0.01 {
-                        let c = pixel(st, z, p.x.floor() as i32, p.y.floor() as i32);
-                        s[0] += c.b;
-                        s[1] += c.g;
-                        s[2] += c.r;
-                        k += 1.0;
-                    }
+                    let c = pixel(st, z, at(r.l, r.r, x, i), at(r.t, r.b, y, j));
+                    s[0] += c.b;
+                    s[1] += c.g;
+                    s[2] += c.r;
                 }
             }
             let d = next() * noise;
             for v in s {
-                px.push(((v / f32::max(k, 1.0) + d + next() * noise * 0.3).clamp(0.0, 1.0) * 255.0).round() as u8);
+                px.push(((v / (n * n) as f32 + d + next() * noise * 0.3).clamp(0.0, 1.0) * 255.0).round() as u8);
             }
             px.push(255);
         }
@@ -782,5 +781,17 @@ mod tests {
         let c = cells(&st, 0, rect(0.0, 0.0, 64.0, 64.0), 16.0, 0.05, 7);
         assert_eq!((c.w, c.h), (4, 4));
         assert!(c.px.chunks(4).all(|p| p[0] > 60 && p[0] < 200));
+    }
+
+    #[test]
+    fn redaction_has_no_empty_cells() {
+        let img = Image::solid(240, 30, rgb(0xf0f0f0));
+        let st = State { doc: Doc { area: img.rect(), ..Default::default() }, base: img, pics: vec![] };
+        for w in 20..200 {
+            for cell in [6.75, 7.1, 12.0, 16.5, 25.0] {
+                let c = cells(&st, 0, rect(3.0, 2.0, w as f32, 21.0), cell, 0.0, 1);
+                assert!(c.px.chunks(4).all(|p| p[..3] == [0xf0; 3]), "width {w}, cell {cell}");
+            }
+        }
     }
 }

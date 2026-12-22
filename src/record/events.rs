@@ -31,7 +31,8 @@ pub struct Click {
 #[serde(default)]
 pub struct Key {
     pub t: f32,
-    /// The modifiers and the key, or one typed character.
+    /// The modifiers and the key, or one typed character. The list is empty when only the time
+    /// of a typed character is known.
     pub keys: Vec<String>,
     /// A key with modifiers or a function key. Other keys are typed text.
     pub shortcut: bool,
@@ -53,6 +54,8 @@ pub struct Events {
     pub cam_full: Vec<(f32, f32)>,
     /// The user did not want the computer sound, but it was recorded for later use.
     pub computer_off: bool,
+    /// The user did not want the keystroke display. The shortcuts are here for later use.
+    pub keys_off: bool,
 }
 
 impl Events {
@@ -117,6 +120,13 @@ pub fn click_view(c: &Click, t: f32, animate: bool) -> Option<ClickView> {
     Some(ClickView { size: 0.45 + 0.55 * ease + 0.35 * (1.0 - (1.0 - out).powi(2)), alpha: ease * (1.0 - out) })
 }
 
+impl Key {
+    /// The key is text with a known character.
+    pub fn text(&self) -> bool {
+        !self.shortcut && !self.keys.is_empty()
+    }
+}
+
 pub struct KeysView {
     pub parts: Vec<String>,
     pub alpha: f32,
@@ -130,7 +140,7 @@ const FADE: f32 = 0.25;
 /// The key label at a time. `all` adds typed text to the shortcuts.
 pub fn keys_view(keys: &[Key], t: f32, all: bool) -> Option<KeysView> {
     let n = keys.partition_point(|k| k.t <= t);
-    let last = keys[..n].iter().rposition(|k| all || k.shortcut)?;
+    let last = keys[..n].iter().rposition(|k| k.shortcut || all && k.text())?;
     let k = &keys[last];
     let age = t - k.t;
     if age > SHOW + FADE {
@@ -147,7 +157,7 @@ pub fn keys_view(keys: &[Key], t: f32, all: bool) -> Option<KeysView> {
         let mut text: Vec<&str> = vec![];
         let mut at = k.t;
         for p in keys[..=last].iter().rev() {
-            if p.shortcut || at - p.t > 1.2 || text.len() >= 18 {
+            if !p.text() || at - p.t > 1.2 || text.len() >= 18 {
                 break;
             }
             text.push(p.keys.last().map_or("", |s| s.as_str()));
@@ -179,6 +189,8 @@ mod tests {
         assert_eq!(keys_view(&k, 3.1, false).unwrap().parts, ["Ctrl", "S"]);
         assert_eq!(keys_view(&k, 3.4, false).unwrap().parts, ["Ctrl", "S", "×2"]);
         assert!(keys_view(&k, 6.0, true).is_none());
+        // Without the characters, there is nothing to show.
+        assert!(keys_view(&[Key { t: 1.0, ..Default::default() }], 1.5, true).is_none());
     }
 
     #[test]

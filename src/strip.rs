@@ -127,7 +127,7 @@ impl Strip {
         app::defer(move || {
             let Some(w) = window::get(h) else { return };
             for m in miss {
-                let img = history::load(&m).and_then(|e| e.thumb().or_else(|| crate::files::load(&e.path()).ok().map(|i| i.fit_within(560, 400))));
+                let img = history::load(&m).and_then(|e| e.thumb().or_else(|| crate::files::load(&e.path()).ok().map(|i| history::small(&i))));
                 w.with::<Strip, _>(|s| s.thumbs.insert(m, img));
             }
             w.invalidate();

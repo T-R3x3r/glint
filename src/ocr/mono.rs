@@ -26,32 +26,62 @@ type Cell = [f32; N];
 
 /// Reads the monospaced parts again. A block of code becomes one line with line breaks.
 pub fn improve(img: &Image, lines: Vec<Line>) -> Vec<Line> {
-    let mut rest = lines;
+    let mut panels = Panels::new(img);
+    let mut rest: Vec<Text> = lines.into_iter().map(|l| Text::new(img, l, &mut panels)).collect();
     let mut done = vec![];
     let mut fonts = None;
-    for _ in 0..6 {
-        let Some(b) = Block::find(img, &rest) else { break };
+    let mut known: Vec<Known> = vec![];
+    // Lines that are too short to find a font can have the font of another block.
+    let mut short = false;
+    for _ in 0..28 {
+        let Some(b) = Block::find(&rest, &panels, &known, short) else {
+            if short || known.is_empty() {
+                break;
+            }
+            short = true;
+            continue;
+        };
         let fonts = fonts.get_or_insert_with(|| installed().unwrap_or_default());
-        let read = b.read(img, &rest, fonts);
+        let read = b.read(img, &rest, fonts, &panels, &mut known, short);
         // The lines that belong to the block are not examined again.
         let (mine, other): (Vec<_>, Vec<_>) = rest.into_iter().enumerate().partition(|(i, _)| b.lines.contains(i));
         rest = other.into_iter().map(|x| x.1).collect();
         match read {
             Some(l) => {
                 let inside = |o: &Line| l.rect.contains(o.rect.center());
-                done.extend(mine.into_iter().map(|x| x.1));
-                rest.retain(|o| !inside(o));
+                done.extend(mine.into_iter().map(|x| x.1.line));
+                rest.retain(|o| !inside(&o.line));
                 done.retain(|o| !inside(o));
                 done.push(l);
             }
-            None => done.extend(mine.into_iter().map(|x| x.1)),
+            None => done.extend(mine.into_iter().map(|x| x.1.line)),
         }
     }
-    done.extend(rest);
+    done.extend(rest.into_iter().map(|t| t.line));
     done
 }
 
+/// A line of the engine and what the picture shows at its position.
+struct Text {
+    line: Line,
+    panel: usize,
+    /// The row of the base line.
+    base: f32,
+    ink: Profile,
+}
+
+impl Text {
+    fn new(img: &Image, line: Line, panels: &mut Panels) -> Text {
+        let back = back_color(img, line.rect);
+        Text { panel: panels.find(img, line.rect, back), base: base_line(img, line.rect, back), ink: Profile::new(img, &line, back), line }
+    }
+    fn rect(&self) -> Rect {
+        self.line.rect
+    }
+}
+
 /// Lines with the same grid.
+#[derive(Clone)]
 struct Block {
     lines: Vec<usize>,
     /// The width of a character in pixels.
@@ -59,7 +89,89 @@ struct Block {
     /// The left side of a column.
     x: f32,
     area: Rect,
+    /// The panels that contain the lines.
+    panels: Vec<usize>,
+}
+
+/// A font that a block has.
+struct Known {
+    pitch: f32,
+    font: usize,
+    score: f32,
+}
+
+/// An area with one background color, for example a page, a box or a marked row.
+struct Panel {
     back: [u8; 3],
+    area: Rect,
+    /// The first and the last column in each row of the picture. Empty rows have a first
+    /// column after the last one.
+    spans: Vec<(u32, u32)>,
+}
+
+/// All panels that have monospaced text.
+struct Panels {
+    /// The panel of each pixel. 0 is no panel.
+    of: Vec<u16>,
+    v: Vec<Panel>,
+}
+
+impl Panels {
+    fn new(img: &Image) -> Panels {
+        Panels { of: vec![0; (img.w * img.h) as usize], v: vec![] }
+    }
+
+    /// The panel behind the text in `r`.
+    fn find(&mut self, img: &Image, r: Rect, back: [u8; 3]) -> usize {
+        let (w, h) = (img.w as usize, img.h as usize);
+        let (x0, x1) = (r.l.max(0.0) as usize, (r.r.ceil() as usize).min(w));
+        let (y0, y1) = (r.t.max(0.0) as usize, (r.b.ceil() as usize).min(h));
+        let plain = |i: usize| ink(img, i % w, i / w, back) <= 3.0;
+        let mut todo: Vec<usize> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * w + x)).filter(|i| plain(*i)).collect();
+        // Another line can have the same panel.
+        let mut n = vec![0; self.v.len()];
+        todo.iter().filter(|i| self.of[**i] > 0).for_each(|i| n[self.of[*i] as usize - 1] += 1);
+        if let Some(p) = (0..n.len()).max_by_key(|p| n[*p]).filter(|p| n[*p] * 2 > todo.len()) {
+            return p;
+        }
+        let id = self.v.len() as u16 + 1;
+        let mut spans = vec![(u32::MAX, 0); h];
+        todo.retain(|i| self.of[*i] == 0);
+        todo.iter().for_each(|i| self.of[*i] = id);
+        while let Some(i) = todo.pop() {
+            let (x, y) = (i % w, i / w);
+            spans[y] = (spans[y].0.min(x as u32), spans[y].1.max(x as u32));
+            let near = [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)];
+            for k in near.into_iter().flatten() {
+                if self.of[k] == 0 && plain(k) {
+                    self.of[k] = id;
+                    todo.push(k);
+                }
+            }
+        }
+        // A picture or a gradient has no clear limits.
+        let clear = (y0..y1).all(|y| spans[y].0 as usize <= x0 + 1 && spans[y].1 as usize + 2 >= x1);
+        if !clear {
+            spans.fill((0, w as u32 - 1));
+        }
+        let used = || spans.iter().enumerate().filter(|s| s.1 .0 <= s.1 .1);
+        let area = Rect {
+            l: used().map(|s| s.1 .0).min().unwrap_or(0) as f32,
+            t: used().next().map_or(0, |s| s.0) as f32,
+            r: used().map(|s| s.1 .1).max().unwrap_or(0) as f32 + 1.0,
+            b: used().next_back().map_or(0, |s| s.0) as f32 + 1.0,
+        };
+        self.v.push(Panel { back, area, spans });
+        self.v.len() - 1
+    }
+}
+
+/// The row where the ink of a line decreases the most.
+pub fn base_line(img: &Image, r: Rect, back: [u8; 3]) -> f32 {
+    let (x0, x1) = (r.l.max(0.0) as usize, (r.r.ceil() as usize).min(img.w as usize));
+    let sum = |y: i32| if y < 0 || y >= img.h as i32 { 0.0 } else { (x0..x1).map(|x| ink(img, x, y as usize, back)).sum::<f32>() };
+    let (t, e) = (r.center().y as i32, r.b as i32 + 2);
+    (t..=e.max(t)).max_by(|x, y| (sum(x - 1) - sum(x + 1)).total_cmp(&(sum(y - 1) - sum(y + 1)))).unwrap_or(t) as f32
 }
 
 /// The sum of the ink in each pixel column of a line.
@@ -103,13 +215,13 @@ fn strongest(from: f32, to: f32, steps: usize, f: impl Fn(f32) -> f32) -> (f32, 
     (0..=steps).map(|i| from + (to - from) * i as f32 / steps as f32).map(|p| (p, f(p))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
 }
 
-fn ink(img: &Image, x: usize, y: usize, back: [u8; 3]) -> f32 {
+pub fn ink(img: &Image, x: usize, y: usize, back: [u8; 3]) -> f32 {
     let o = (y * img.w as usize + x) * 4;
     (0..3).map(|c| img.px[o + c].abs_diff(back[c])).max().unwrap_or(0) as f32
 }
 
 /// The most frequent color in the area.
-fn back_color(img: &Image, r: Rect) -> [u8; 3] {
+pub fn back_color(img: &Image, r: Rect) -> [u8; 3] {
     let mut n = std::collections::HashMap::new();
     for y in (r.t.max(0.0) as usize)..(r.b as usize).min(img.h as usize) {
         for x in (r.l.max(0.0) as usize)..(r.r as usize).min(img.w as usize) {
@@ -121,82 +233,226 @@ fn back_color(img: &Image, r: Rect) -> [u8; 3] {
 }
 
 impl Block {
-    fn find(img: &Image, lines: &[Line]) -> Option<Block> {
-        let longest = |v: &mut Vec<(usize, Profile)>| v.sort_by(|a, b| b.1.chars.total_cmp(&a.1.chars));
-        let mut v: Vec<(usize, Profile)> =
-            lines.iter().enumerate().filter(|(_, l)| !l.code && l.text.chars().count() >= 6).map(|(i, l)| (i, Profile::new(img, l, back_color(img, l.rect)))).collect();
-        longest(&mut v);
+    /// With `short`, the block must have one of the known fonts.
+    fn find(lines: &[Text], panels: &Panels, known: &[Known], short: bool) -> Option<Block> {
+        let count = if short { 3.0..48.0 } else { 6.0..f32::MAX };
+        let mut v: Vec<(usize, &Profile)> = lines.iter().map(|t| &t.ink).enumerate().filter(|f| count.contains(&f.1.chars)).collect();
+        v.sort_by(|a, b| b.1.chars.total_cmp(&a.1.chars));
+        let old = |f: &Profile| known.iter().map(|k| (k.pitch, f.power(k.pitch))).max_by(|a, b| a.1.total_cmp(&b.1));
         // The first line with a clear period leads. In prose the power decreases with the
         // number of characters.
-        let (lead, p) = v.iter().find_map(|(i, f)| Some(f.best()).filter(|b| b.1 * f.chars.sqrt() > 0.9 && b.0 >= 4.0).map(|b| (*i, b.0)))?;
+        let lead = |f: &Profile| {
+            let clear = |b: (f32, f32), min: f32| (b.1 * f.chars.sqrt() > min && b.0 >= 4.0).then_some(b);
+            if short {
+                return old(f).and_then(|o| clear(o, 0.36));
+            }
+            let b = clear(f.best(), 0.9)?;
+            // Blocks usually have the same font.
+            Some(old(f).filter(|o| o.1 > b.1 * 0.85).unwrap_or(b))
+        };
+        let first = v.iter().find_map(|(i, f)| lead(f).map(|b| (*i, b.0)));
+        let (lead, p) = first.or_else(|| if short { None } else { Block::common(lines, &v) })?;
         let at = |f: &Profile, p: f32| strongest(p * 0.994, p * 1.006, 12, |p| f.power(p)).1;
         v.retain(|(i, f)| *i == lead || at(f, p) > (f.best().1 * 0.7).max(0.08));
-        let (p, _) = strongest(p * 0.99, p * 1.01, 100, |p| v.iter().map(|x| x.1.power(p) * x.1.chars).sum());
+        let range = if known.iter().any(|k| k.pitch == p) { 0.001 } else { 0.01 };
+        let (p, _) = strongest(p * (1.0 - range), p * (1.0 + range), 100, |p| v.iter().map(|x| x.1.power(p) * x.1.chars).sum());
         let phase = |f: &Profile| {
             let (a, b) = f.wave(p);
             b.atan2(a) / TAU
         };
-        let first = phase(&v.iter().find(|x| x.0 == lead)?.1);
+        let first = phase(v.iter().find(|x| x.0 == lead)?.1);
         let near = |f: &Profile| {
             let d = phase(f) - first;
             (d - d.round()).abs() < 0.17
         };
-        v.retain(|x| near(&x.1));
+        v.retain(|x| near(x.1));
+        // Lines that are not in the grid separate blocks.
+        let other = |f: &Profile| f.power(p) * f.chars.sqrt() < 0.6 || !near(f);
+        let own: Vec<usize> = v.iter().map(|x| x.0).collect();
+        let (used, panels) = Block::together(lines, &own, lead, p, panels, other);
+        v.retain(|x| used.contains(&x.0));
         let sum = v.iter().map(|x| x.1.wave(p)).fold((0.0, 0.0), |s, w| (s.0 + w.0, s.1 + w.1));
         let x = (sum.1.atan2(sum.0) / TAU - 0.5) * p;
-        let area = v.iter().map(|x| lines[x.0].rect).reduce(|a, b| a.union(&b))?;
-        Some(Block { lines: v.iter().map(|x| x.0).collect(), pitch: p, x, area, back: back_color(img, area) })
+        let area = v.iter().map(|x| lines[x.0].rect()).reduce(|a, b| a.union(&b))?;
+        Some(Block { lines: v.iter().map(|x| x.0).collect(), pitch: p, x, area, panels })
     }
 
-    fn read(&self, img: &Image, lines: &[Line], fonts: &[Font]) -> Option<Line> {
-        let g = Grid::new(img, self);
-        // Cells from the longest lines are enough to find the font.
+    /// Lines that have no clear period can have the same weak period at the same position.
+    /// This gives one of them and the period.
+    fn common(lines: &[Text], v: &[(usize, &Profile)]) -> Option<(usize, f32)> {
+        let mut panels: Vec<usize> = v.iter().map(|x| lines[x.0].panel).collect();
+        panels.sort();
+        panels.dedup();
+        panels.into_iter().find_map(|p| {
+            let own: Vec<_> = v.iter().filter(|x| lines[x.0].panel == p).take(8).collect();
+            let chars: f32 = own.iter().map(|x| x.1.chars).sum();
+            let mid = own.iter().map(|x| x.1.v.len() as f32).sum::<f32>() / chars;
+            let power = |p: f32| {
+                let sum = own.iter().map(|x| (x.1.wave(p), x.1.chars)).fold((0.0, 0.0), |s, (w, n)| (s.0 + w.0 * n, s.1 + w.1 * n));
+                sum.0.hypot(sum.1) / chars.sqrt()
+            };
+            let (period, best) = strongest(mid * 0.85, mid * 1.2, 300, power);
+            (own.len() > 1 && best > 1.1 && period >= 4.0).then(|| (own[0].0, period))
+        })
+    }
+
+    /// A page can have many blocks with the same font. This gives the lines in `own` that
+    /// make one block with the line `lead`, and their panels.
+    fn together(lines: &[Text], own: &[usize], lead: usize, pitch: f32, panels: &Panels, other: impl Fn(&Profile) -> bool) -> (Vec<usize>, Vec<usize>) {
+        let mut v = own.to_vec();
+        v.sort_by(|a, b| lines[*a].base.total_cmp(&lines[*b].base));
+        let home = lines[lead].panel;
+        // The smallest distance in the same panel is usually the distance of the rows.
+        let gaps = |p: Option<usize>| {
+            let rows: Vec<f32> = v.iter().map(|i| &lines[*i]).filter(|t| p.is_none_or(|p| p == t.panel)).map(|t| t.base).collect();
+            let near: Vec<f32> = rows.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > pitch * 1.5).collect();
+            let mut d = near.iter().copied().reduce(f32::min)?;
+            // The rows are at full pixels. The mean gives the exact distance.
+            for _ in 0..2 {
+                let short: Vec<f32> = near.iter().copied().filter(|g| *g < d * 3.5).collect();
+                d = short.iter().sum::<f32>() / short.iter().map(|g| (g / d).round()).sum::<f32>();
+            }
+            Some(d)
+        };
+        let Some(d) = gaps(Some(home)).or_else(|| gaps(None)) else {
+            return (v.into_iter().filter(|i| lines[*i].panel == home).collect(), vec![home]);
+        };
+        // With a larger distance, there are rows between the lines.
+        let d = if d > pitch * 3.4 { d / (d / pitch / 3.0).ceil() } else { d };
+        let fits = |a: f32, b: f32| {
+            let n = ((a - b).abs() / d).round();
+            ((a - b).abs() - n * d).abs() < (d * 0.12).max(1.5) + 0.4 * n.min(5.0) && n < 12.0
+        };
+        // The edges of marked rows are between two rows of text. A box also has a margin.
+        let tight = |p: usize| {
+            let rows = || lines.iter().filter(|t| t.panel == p).map(|t| t.base);
+            let (first, last) = (rows().fold(f32::MAX, f32::min), rows().fold(0.0, f32::max));
+            let a = panels.v[p].area;
+            let n = (a.h() / d).round();
+            let full = n > 0.0 && (a.h() - n * d).abs() < (d * 0.1).max(2.5) && (0.6..0.98).contains(&((first - a.t) / d).rem_euclid(1.0));
+            full || a.t >= first - d * 0.98 && a.b <= last + d * 0.42
+        };
+        let joined = |a: usize, b: usize| {
+            let (p, q) = (&panels.v[a], &panels.v[b]);
+            let (x, y) = (p.area, q.area);
+            let gap = x.t.max(y.t) - x.b.min(y.b);
+            let same = p.back == q.back && (x.l - y.l).abs() < 4.0 && (x.r - y.r).abs() < 4.0;
+            a == b || (tight(a) || tight(b)) && gap < 4.0 || same && gap < d * 1.3
+        };
+        // Other text between two lines separates them.
+        let other = |t: &Text| t.ink.chars >= 12.0 && (other(&t.ink) || !fits(t.base, lines[lead].base));
+        let others: Vec<usize> = (0..lines.len()).filter(|i| !own.contains(i) && other(&lines[*i])).collect();
+        let mut found = vec![lead];
+        let linked = |a: usize, b: usize, found: &[usize]| {
+            let (a, b) = (&lines[a], &lines[b]);
+            let (t, e, r) = (a.base.min(b.base) + d * 0.5, a.base.max(b.base) - d * 0.5, a.rect().union(&b.rect()));
+            let between = |i: &usize| {
+                let c = &lines[*i];
+                c.base > t && c.base < e && c.rect().l < r.r && c.rect().r > r.l && !found.contains(i)
+            };
+            fits(a.base, b.base) && joined(a.panel, b.panel) && !others.iter().any(between) && !v.iter().any(between)
+        };
+        while let Some(i) = v.iter().find(|b| !found.contains(b) && found.iter().any(|a| linked(*a, **b, &found))) {
+            found.push(*i);
+        }
+        // A marked row can have only text that the engine reads badly.
+        let area = found.iter().map(|i| lines[*i].rect()).reduce(|a, b| a.union(&b)).unwrap_or_default();
+        let inside = |t: &Text| t.rect().center().y > area.t - d && t.rect().center().y < area.b + d && t.rect().l < area.r && t.rect().r > area.l;
+        let mut used: Vec<usize> = found.iter().map(|i| lines[*i].panel).collect();
+        used.extend(lines.iter().filter(|t| inside(t) && found.iter().any(|i| joined(lines[*i].panel, t.panel))).map(|t| t.panel));
+        used.sort();
+        used.dedup();
+        (found, used)
+    }
+
+    /// Cells that have ink, from the longest lines. They are enough to find the font.
+    fn test(&self, g: &Grid, lines: &[Text]) -> Vec<(i32, i32)> {
         let mut test = vec![];
         for &i in self.lines.iter().take(8) {
-            let r = lines[i].rect;
-            let base = g.baseline(r);
-            for c in g.column(r.l)..=g.column(r.r) {
-                if g.cell(c * W as i32, base - BASE).is_some() {
-                    test.push((c * W as i32, base - BASE));
-                }
+            let r = lines[i].rect();
+            let y = g.baseline(r) - BASE;
+            test.extend((g.column(r.l)..=g.column(r.r)).map(|c| (c * W as i32, y)).filter(|c| g.cell(c.0, c.1).is_some()));
+        }
+        let step = test.len().div_ceil(60).max(1);
+        test.into_iter().step_by(step).collect()
+    }
+
+    /// The font that agrees the best comes first.
+    fn fonts<'f>(g: &Grid, fonts: Vec<&'f Font>, test: &[(i32, i32)]) -> Vec<(Fit, &'f Font)> {
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(fonts.len());
+        let jobs = std::sync::Mutex::new(fonts.into_iter());
+        let work = || {
+            let mut v = vec![];
+            loop {
+                let Some(f) = jobs.lock().unwrap().next() else { return v };
+                v.push((Fit::find(g, f, test), f));
             }
-        }
-        if test.len() < 6 {
-            return None;
-        }
-        let step = test.len().div_ceil(60);
-        let test: Vec<_> = test.into_iter().step_by(step).collect();
-        let jobs = std::sync::Mutex::new(fonts.iter());
+        };
         let mut found = std::thread::scope(|s| {
-            let work = || {
-                let mut v: Vec<(Fit, &Font)> = vec![];
-                loop {
-                    let Some(f) = jobs.lock().unwrap().next() else { return v };
-                    v.push((Fit::find(&g, f, &test), f));
-                }
-            };
-            let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
             let all: Vec<_> = (0..n).map(|_| s.spawn(work)).collect();
             all.into_iter().filter_map(|t| t.join().ok()).flatten().collect::<Vec<_>>()
         });
         found.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
-        let (fit, font) = *found.first()?;
-        // Some fonts are different only in the joined signs.
-        let same: Vec<&Font> = found.iter().take(4).filter(|f| fit.score - f.0.score < 0.012).map(|f| f.1).collect();
-        // A few characters can agree by accident.
-        if fit.score < if test.len() < 16 { 0.88 } else { 0.82 } {
-            return None;
-        }
-        let fit = fit.settle(&g, font, &test).unwrap_or(fit);
-        let sets = Sets::new(font, &same, fit, g.pitch).ok()?;
-        self.rows(&g, lines, &sets)
+        found
     }
 
-    fn rows(&self, g: &Grid, lines: &[Line], sets: &Sets) -> Option<Line> {
+    fn read(&self, img: &Image, lines: &[Text], fonts: &[Font], panels: &Panels, known: &mut Vec<Known>, short: bool) -> Option<Line> {
+        let mut own = self.clone();
+        let mut g = Grid::new(img, self, panels);
+        let mut test = self.test(&g, lines);
+        if test.len() < if short { 3 } else { 6 } {
+            return None;
+        }
+        let mut old: Vec<usize> = known.iter().filter(|k| (k.pitch / self.pitch - 1.0).abs() < 0.012).map(|k| k.font).collect();
+        old.sort();
+        old.dedup();
+        let good = known.iter().map(|k| k.score).fold(1.0, f32::min) - 0.02;
+        let mut found = Block::fonts(&g, old.iter().map(|i| &fonts[*i]).collect(), &test);
+        if !short && found.first().is_none_or(|f| f.0.score < good) {
+            found = Block::fonts(&g, fonts.iter().collect(), &test);
+        }
+        // Short lines do not give an exact width. The positions of the characters show the
+        // error, also with a similar font.
+        for _ in 0..2 {
+            let (fit, font) = *found.first()?;
+            let (from, more) = fit.drift(&g, font, &test);
+            let columns = || test.iter().map(|t| t.0 / W as i32);
+            if fit.score < 0.7 || more.abs() * ((columns().max()? - columns().min()?) as f32) < 0.4 {
+                break;
+            }
+            let next = Block { x: g.x + (from + fit.dx as f32) * g.step, pitch: own.pitch * (1.0 + more / W as f32), ..own.clone() };
+            let grid = Grid::new(img, &next, panels);
+            let cells = next.test(&grid, lines);
+            let near = found.iter().take(10).filter(|f| fit.score - f.0.score < 0.06).map(|f| f.1).collect();
+            let better = Block::fonts(&grid, near, &cells);
+            if better.first().is_none_or(|f| f.0.score < fit.score - 0.012) {
+                break;
+            }
+            (own, g, test, found) = (next, grid, cells, better);
+        }
+        let top = found.first()?.0.score;
+        // A few characters can agree by accident.
+        if top < if test.len() < 16 { 0.88 } else { 0.82 } {
+            return None;
+        }
+        // Similar fonts differ only in the real size, where the font hints change the form.
+        let exact = found.iter().take(4).filter(|f| top - f.0.score < 0.03).filter_map(|(fit, font)| fit.settle(&g, font, &test).ok().map(|s| (s.0, s.1, *font)));
+        let (_, fit, font) = exact.max_by(|a, b| a.0.total_cmp(&b.0))?;
+        // Some fonts are different only in the joined signs.
+        let same: Vec<&Font> = found.iter().filter(|f| (fit.score - f.0.score).abs() < 0.012).take(4).map(|f| f.1).collect();
+        let sets = Sets::new(font, &same, fit, g.pitch).ok()?;
+        let read = own.rows(&g, lines, &sets)?;
+        if !short {
+            known.push(Known { pitch: own.pitch, font: fonts.iter().position(|f| std::ptr::eq(f, font))?, score: top });
+        }
+        Some(read)
+    }
+
+    fn rows(&self, g: &Grid, lines: &[Text], sets: &Sets) -> Option<Line> {
         let cols = (g.column(self.area.l), g.column(self.area.r));
         let mut rows: Vec<Row> = vec![];
         for &i in &self.lines {
-            let r = lines[i].rect;
+            let r = lines[i].rect();
             let own = (g.column(r.l), g.column(r.r));
             let row = Row::read(g, g.baseline(r) + sets.fit.dy, own, cols, sets, 4);
             if row.good() && !rows.iter().any(|o| (o.base - row.base).abs() < W as i32) {
@@ -206,7 +462,18 @@ impl Block {
         rows.sort_by_key(|r| r.base);
         let ends = |f: fn(&Row) -> Option<&(i32, char, f32)>| rows.iter().filter_map(f).map(|c| c.0);
         let cols = (ends(|r| r.cells.first()).min()?, ends(|r| r.cells.last()).max()?);
-        let Some(d) = distance(&rows) else { return self.text(g, &rows, 0.0) };
+        // The first pass sees only the columns that the engine found.
+        for r in &mut rows {
+            let (a, b) = (r.cells[0].0, r.cells[r.cells.len() - 1].0);
+            let filled = |c: i32| g.cell(c * W as i32 + sets.fit.dx, r.base - BASE).is_some();
+            if (cols.0..a - 2).chain(b + 3..=cols.1).any(filled) {
+                let all = Row::read(g, r.base, cols, cols, sets, 0);
+                if all.good() {
+                    *r = all;
+                }
+            }
+        }
+        let Some(d) = distance(&rows, |y| Row::read(g, y, cols, cols, sets, 2).good()) else { return self.text(g, &rows, 0.0) };
         // The rows have equal distances. Long rows give the exact position. The rows that are
         // short, or that the engine did not see, follow from it.
         let start = rows[0].base as f32;
@@ -232,7 +499,7 @@ impl Block {
         rows.sort_by_key(|r| r.base);
         // For signs that no font has, the text of the engine is better than nothing.
         let (first, last) = (rows[0].base, rows[rows.len() - 1].base);
-        for l in lines.iter().filter(|l| self.area.contains(l.rect.center())) {
+        for l in lines.iter().map(|t| &t.line).filter(|l| self.area.contains(l.rect.center())) {
             let base = g.baseline(l.rect);
             let near = |r: &Row| ((r.base - base) as f32).abs() < d * 0.5;
             if base < first || base > last || rows.iter().any(|r| !r.guess && near(r)) {
@@ -270,19 +537,22 @@ impl Block {
         }
         let px = |v: i32| v as f32 * g.step;
         let (top, end) = (rows.first()?.base - 22, rows.last()?.base + 8);
-        Some(Line { text: s, rect: Rect { l: g.x + px(left * W as i32), t: px(top), r: g.x + px((right + 1) * W as i32), b: px(end) }, code: true })
+        Some(Line { text: s, rect: Rect { l: g.x + px(left * W as i32), t: g.y + px(top), r: g.x + px((right + 1) * W as i32), b: g.y + px(end) }, code: true })
     }
 }
 
-/// The distance between two rows, if it is the same for all of them.
-fn distance(rows: &[Row]) -> Option<f32> {
+/// The distance between two rows, if it is the same for all of them. `is_row` tells if there
+/// is a row at a position. The engine does not see all rows.
+fn distance(rows: &[Row], is_row: impl Fn(i32) -> bool) -> Option<f32> {
     let gaps: Vec<f32> = rows.windows(2).map(|w| (w[1].base - w[0].base) as f32).collect();
     let mut d = gaps.iter().copied().reduce(f32::min)?;
     for _ in 0..3 {
         let n: f32 = gaps.iter().map(|x| (x / d).round()).sum();
         d = gaps.iter().sum::<f32>() / n;
     }
-    (d < W as f32 * 5.0).then_some(d)
+    let usual = |d: f32| d > W as f32 * 1.7 && d < W as f32 * 3.6;
+    let part = (2..5).map(|n| d / n as f32).find(|p| !usual(d) && usual(*p) && is_row((rows[0].base as f32 + p).round() as i32));
+    part.or((d < W as f32 * 5.0).then_some(d))
 }
 
 /// The picture with a fixed number of samples for each cell.
@@ -290,25 +560,38 @@ struct Grid {
     v: Vec<f32>,
     w: usize,
     h: usize,
+    /// The position of the first sample in the picture.
     x: f32,
+    y: f32,
     step: f32,
     pitch: f32,
     faint: f32,
 }
 
 impl Grid {
-    fn new(img: &Image, b: &Block) -> Grid {
+    fn new(img: &Image, b: &Block, panels: &Panels) -> Grid {
         let step = b.pitch / W as f32;
         // Column 0 starts left of the picture.
         let x = b.x.rem_euclid(b.pitch) - b.pitch;
-        let (w, h) = (((img.w as f32 - x) / step) as usize + W, (img.h as f32 / step) as usize);
-        let (iw, ih) = (img.w as usize, img.h as usize);
-        let src: Vec<f32> = (0..iw * ih).map(|i| ink(img, i % iw, i / iw, b.back)).collect();
-        let v = resample(&src, (iw, ih), (x, 0.0), step, (w, h));
+        // Only the panels of the block have ink. Thus the edge of a box is not a character.
+        let mut own: Vec<&Panel> = b.panels.iter().map(|p| &panels.v[*p]).collect();
+        own.sort_by(|a, b| (b.area.w() * b.area.h()).total_cmp(&(a.area.w() * a.area.h())));
+        let area = own.iter().map(|p| p.area).reduce(|a, b| a.union(&b)).unwrap_or_default();
+        let (y0, iw, ih) = (area.t as usize, img.w as usize, area.h() as usize);
+        let mut src = vec![0f32; iw * ih];
+        for p in own {
+            for (row, y) in src.chunks_exact_mut(iw).zip(y0..) {
+                let (l, r) = p.spans[y];
+                (l..=r).for_each(|x| row[x as usize] = ink(img, x as usize, y, p.back));
+            }
+        }
+        let (w, h) = (((img.w as f32 - x) / step) as usize + W, (ih as f32 / step) as usize);
+        let mut v = resample(&src, (iw, ih), (x, 0.0), step, (w, h));
         let mut top: Vec<f32> = v.iter().copied().filter(|v| *v > 20.0).collect();
         top.sort_by(f32::total_cmp);
         let strong = top.get(top.len() * 9 / 10).copied().unwrap_or(255.0);
-        Grid { v, w, h, x, step, pitch: b.pitch, faint: (strong * 0.14).max(12.0) }
+        no_bars(&mut v, w, strong * 0.5);
+        Grid { v, w, h, x, y: area.t, step, pitch: b.pitch, faint: (strong * 0.14).max(12.0) }
     }
 
     fn column(&self, x: f32) -> i32 {
@@ -319,7 +602,8 @@ impl Grid {
     fn baseline(&self, r: Rect) -> i32 {
         let (a, b) = (((r.l - self.x) / self.step).max(0.0) as usize, (((r.r - self.x) / self.step) as usize).min(self.w));
         let sum = |y: i32| if y < 0 || y >= self.h as i32 { 0.0 } else { self.v[y as usize * self.w + a..y as usize * self.w + b].iter().sum::<f32>() };
-        let (t, e) = ((r.center().y / self.step) as i32, (r.b / self.step) as i32 + 3);
+        let row = |y: f32| ((y - self.y) / self.step) as i32;
+        let (t, e) = (row(r.center().y), row(r.b) + 3);
         (t..=e.max(t)).max_by(|x, y| (sum(x - 1) - sum(x + 1)).total_cmp(&(sum(y - 1) - sum(y + 1)))).unwrap_or(t)
     }
 
@@ -351,6 +635,35 @@ impl Grid {
             normalize(&mut c);
             c
         })
+    }
+}
+
+/// Removes thick vertical lines, for example at the left side of a quotation. A line that
+/// is made of characters is thinner.
+fn no_bars(v: &mut [f32], w: usize, strong: f32) {
+    let h = v.len() / w;
+    let (long, thick) = (H * 9 / 4, W * 3 / 8);
+    let mut bar = vec![false; v.len()];
+    for x in 0..w {
+        let mut from = 0;
+        for y in 0..=h {
+            if y == h || v[y * w + x] < strong {
+                if y - from >= long {
+                    (from..y).for_each(|y| bar[y * w + x] = true);
+                }
+                from = y + 1;
+            }
+        }
+    }
+    for (row, bar) in v.chunks_exact_mut(w).zip(bar.chunks_exact(w)) {
+        let mut x = 0;
+        while x < w {
+            let n = bar[x..].iter().take_while(|b| **b).count();
+            if (thick..W * 3 / 2).contains(&n) {
+                row[x.saturating_sub(3)..(x + n + 3).min(w)].fill(0.0);
+            }
+            x += n + 1;
+        }
     }
 }
 
@@ -421,7 +734,8 @@ impl Row {
     fn read(g: &Grid, base: i32, own: (i32, i32), cols: (i32, i32), sets: &Sets, slack: i32) -> Row {
         let at = |c: i32, dx: i32, base: i32| g.cell(c * W as i32 + sets.fit.dx + dx, base - BASE);
         let few = (own.0..=own.1).filter(|c| at(*c, 0, base).is_some()).take(14).collect::<Vec<_>>();
-        let score = |b: i32| few.iter().filter_map(|c| at(*c, 0, b)).map(|c| sets.main.plain.best(&c).1).sum::<f32>();
+        let forms = [&sets.main.plain, &sets.main.real[0], &sets.main.real[1]];
+        let score = |b: i32| few.iter().filter_map(|c| at(*c, 0, b)).map(|c| forms.iter().map(|f| f.best(&c).1).fold(0.0, f32::max)).sum::<f32>();
         let base = (base - slack..=base + slack).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap_or(base);
         let filled = |c: i32| at(c, 0, base).is_some();
         let (mut a, mut b) = (own.0.min(cols.0), own.1.max(cols.1));
@@ -455,6 +769,13 @@ impl Row {
                 }
             }
             cells.extend(best.into_iter().map(|(c, (ch, s))| (c, ch, s)));
+        }
+        // Parts of the rows above and below, or of the next character, are not characters.
+        let is = |c: i32| cells.iter().any(|o| o.0 == c && o.2 > SURE);
+        let alone = |c: &(i32, char, f32)| c.2 < 0.4 && !(cells.iter().any(|o| o.0 == c.0 - 1) && is(c.0 + 1)) && !(cells.iter().any(|o| o.0 == c.0 + 1) && is(c.0 - 1));
+        let left: Vec<_> = cells.iter().copied().filter(|c| !alone(c)).collect();
+        if cells.len() - left.len() <= 1 + cells.len() / 8 && !left.is_empty() {
+            cells = left;
         }
         Row { base, cells, guess: false }
     }
@@ -511,24 +832,65 @@ impl Fit {
 }
 
 impl Fit {
+    /// The displacement of the characters at column 0, and how much it increases with each
+    /// column, in samples.
+    fn drift(&self, g: &Grid, font: &Font, test: &[(i32, i32)]) -> (f32, f32) {
+        let set = font.plain.set(self, g.pitch);
+        let mut v: Vec<(f32, f32)> = vec![];
+        for t in test {
+            let s: Vec<f32> = (-3..=3).map(|d| g.cell(t.0 + self.dx + d, t.1 + self.dy).map_or(0.0, |c| set.best(&c).1)).collect();
+            let i = (0..7).max_by(|a, b| s[*a].total_cmp(&s[*b])).unwrap();
+            if s[i] > 0.85 && i > 0 && i < 6 {
+                // The top of a parabola through three values.
+                let (a, b) = (s[i - 1] - s[i], s[i + 1] - s[i]);
+                v.push(((t.0 / W as i32) as f32, i as f32 - 3.0 + 0.5 * (a - b) / (a + b).min(-1e-4)));
+            }
+        }
+        let n = v.len() as f32;
+        if n < 8.0 {
+            return (0.0, 0.0);
+        }
+        let (x, y) = (v.iter().map(|p| p.0).sum::<f32>() / n, v.iter().map(|p| p.1).sum::<f32>() / n);
+        let (xx, xy) = v.iter().fold((0.0, 0.0), |s, p| (s.0 + (p.0 - x).powi(2), s.1 + (p.0 - x) * (p.1 - y)));
+        let more = xy / xx.max(1.0);
+        (y - more * x, more)
+    }
+
     /// Usually a character has exactly the width of the grid. A size near to it can be an
     /// error of the measurement. The characters in their real size give the decision.
-    fn settle(self, g: &Grid, font: &Font, test: &[(i32, i32)]) -> Result<Fit> {
-        if self.size == 1.0 || (self.size - 1.0).abs() > 0.055 {
-            return Ok(self);
-        }
+    /// The first value tells how well the real size agrees.
+    fn settle(self, g: &Grid, font: &Font, test: &[(i32, i32)]) -> Result<(f32, Fit)> {
         let look = Look { font, texts: ascii(), weight: 400, italic: false, margin: 0.0 };
         let best = |f: Fit| {
             let sets = [real_size(&look, &f, g.pitch, 0.0)?, real_size(&look, &f, g.pitch, 0.5)?];
             let score = |dx: i32, dy: i32| {
                 let cells = test.iter().filter_map(|t| g.cell(t.0 + f.dx + dx, t.1 + f.dy + dy));
-                cells.map(|c| sets.iter().map(|s| s.best(&c).1).fold(0.0, f32::max)).sum::<f32>()
+                cells.map(|c| sets.iter().map(|s| s.best(&c).1).fold(0.0, f32::max)).sum::<f32>() / test.len() as f32
             };
-            let all = (0..9).map(|i| (i % 3 - 1, i / 3 - 1)).map(|(x, y)| (score(x, y), Fit { dx: f.dx + x, dy: f.dy + y, ..f }));
-            Ok::<_, windows::core::Error>(all.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap())
+            let (mut x, mut y) = (0, 0);
+            let mut top = score(0, 0);
+            for _ in 0..3 {
+                let near = (0..9).filter(|i| *i != 4).map(|i| (x + i % 3 - 1, y + i / 3 - 1)).map(|(x, y)| (score(x, y), x, y));
+                match near.max_by(|a, b| a.0.total_cmp(&b.0)).filter(|n| n.0 > top) {
+                    Some(n) => (top, x, y) = n,
+                    None => break,
+                }
+            }
+            Ok::<_, windows::core::Error>((top, Fit { dx: f.dx + x, dy: f.dy + y, ..f }))
         };
-        let (own, full) = (best(self)?, best(Fit { size: 1.0, ..self })?);
-        Ok(if full.0 >= own.0 { full.1 } else { own.1 })
+        let mut sizes = vec![1.0];
+        if (g.pitch - g.pitch.round()).abs() < 0.03 {
+            // Some programs round the width of a character to full pixels.
+            let px = g.pitch / font.ratio;
+            let near = ((px * 0.9).ceil() as i32..=(px * 1.08) as i32).map(|n| n as f32).filter(|n| (n * font.ratio).round() == g.pitch.round());
+            sizes.extend(near.map(|n| n / px));
+        }
+        let mut found = sizes.iter().map(|size| best(Fit { size: *size, ..self })).collect::<Result<Vec<_>>>()?;
+        if sizes.iter().all(|s| (s - self.size).abs() > 0.004) {
+            let own = best(self)?;
+            found.push((own.0 - 0.012, own.1));
+        }
+        Ok(found.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap())
     }
 }
 
@@ -591,7 +953,14 @@ impl<'a> Sets<'a> {
     }
     /// The character of a cell. `near` gives the same cell with a small displacement.
     fn read(&self, c: &Cell, near: impl Fn(i32, i32) -> Option<Cell>) -> (char, f32) {
-        let around: Vec<Cell> = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)].iter().filter_map(|d| near(d.0, d.1)).collect();
+        let mut around: Vec<Cell> = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)].iter().filter_map(|d| near(d.0, d.1)).collect();
+        // Thin lines, for example in = or l, can be between two samples.
+        for i in 0..around.len().min(4) {
+            let mut half = *c;
+            half.iter_mut().zip(&around[i]).for_each(|(a, b)| *a += b);
+            normalize(&mut half);
+            around.push(half);
+        }
         // Similar characters such as l, I and 1 are different only in an exact position.
         let exact = |style: &Style| {
             let mut v: Vec<(usize, f32)> = style.plain.v.iter().enumerate().map(|(i, t)| (i, dot(c, &t.1))).collect();
@@ -603,6 +972,12 @@ impl<'a> Sets<'a> {
             v.iter().take(6).map(|(i, s)| (style.plain.v[*i].0, full(*i, *s))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((' ', 0.0))
         };
         let mut b = exact(&self.main);
+        // The font hints can move a sign by a full pixel.
+        if b.1 < 0.85 {
+            let forms = [&self.main.plain, &self.main.real[0], &self.main.real[1]];
+            let moved = [-2, 2].into_iter().filter_map(|y| near(0, y)).flat_map(|c| forms.map(|f| f.best(&c)));
+            b = moved.filter(|o| o.1 > b.1 + 0.05).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or(b);
+        }
         for (look, style) in &self.more {
             if b.1 > 0.93 {
                 break;
@@ -818,6 +1193,44 @@ mod tests {
             assert_eq!(read.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), [text], "{font} {size}");
             assert!(read[0].code);
         }
+    }
+
+    #[test]
+    fn blocks_with_other_text_between_them() {
+        crate::util::com_thread();
+        let color = |s: &str| Color::parse_hex(s).unwrap();
+        // The first row, the background and the text of each part. Prose has no background.
+        let parts = [
+            (10.0, "", "This page shows two blocks of code in a row"),
+            (52.0, "f3f5f7", "git clone https://a.io/tool1.git\ncd tool1"),
+            (112.0, "", "Then add these lines to the start of the file"),
+            (155.0, "0d1117", "fn sum(l: &[i32]) -> i32 {\n    let t = l[0] | 1;\n    t\n}"),
+        ];
+        let mut lines = vec![];
+        let img = gfx::render_image(520, 260, |c| {
+            lines.clear();
+            c.fill(crate::gfx::rect(0.0, 0.0, 520.0, 260.0), Color::WHITE);
+            for (top, back, text) in parts {
+                let code = !back.is_empty();
+                if code {
+                    c.fill(crate::gfx::rect(12.0, top - 10.0, 490.0, text.lines().count() as f32 * 19.0 + 20.0), color(back));
+                }
+                let (family, x) = if code { ("Consolas", 25.0) } else { ("Segoe UI", 12.0) };
+                let st = crate::gfx::TextStyle { family, top: true, ..ts(14.0, color(if back == "0d1117" { "e6edf3" } else { "1f2328" })) };
+                for (i, t) in text.lines().enumerate() {
+                    let word = t.trim_start();
+                    let (skip, y) = (c.measure(&t[..t.len() - word.len()], &st, 0.0).0, top + i as f32 * 19.0);
+                    c.text(t, crate::gfx::rect(x, y, 480.0, 19.0), &st);
+                    if word.len() > 3 {
+                        let text = if code { word.replace(['1', '|', '0'], "l") } else { word.into() };
+                        lines.push(Line { text, rect: crate::gfx::rect(x + skip, y + 2.0, c.measure(word, &st, 0.0).0, 15.0), code: false });
+                    }
+                }
+            }
+        });
+        let mut read = improve(&img.unwrap(), lines);
+        read.sort_by(|a, b| a.rect.t.total_cmp(&b.rect.t));
+        assert_eq!(read.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), parts.map(|p| p.2));
     }
 
     #[test]

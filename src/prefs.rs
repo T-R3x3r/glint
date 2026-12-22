@@ -751,8 +751,9 @@ impl Prefs {
         f.gap();
 
         f.head(ui, "Keystrokes", "");
-        let r = f.card(ui, &[ROW]);
-        toggle(ui, "rec-keys", r[0], "Show keystrokes", "", &mut self.s.rec_keys);
+        let r = f.card(ui, &[NOTE]);
+        let note = "Without it, Studio Mode stores shortcuts but no typed text.";
+        toggle(ui, "rec-keys", r[0], "Show keystrokes", note, &mut self.s.rec_keys);
         self.options(ui, "keys-opt", r[0], Sheet::Keys);
         f.gap();
 

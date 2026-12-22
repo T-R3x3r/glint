@@ -51,6 +51,8 @@ check "text recognition reads the table" 'grep "test clipboard: text" "$GLINT_DA
 
 g "ocr?path=$HERE/screen/code.png"; sleep 2.5
 check "text recognition reads code exactly" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "    for word in text.split_whitespace() {\r\n        *map.entry(word).or_insert(0) += 1;"'
+g "ocr?path=$HERE/screen/guide.png"; sleep 3
+check "text recognition keeps prose and code blocks apart" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "cd parcel\r\nThen write a function that calculates the price of a parcel:\r\nfn price(kg: f64, zone: u8) -> f64 {\r\n    if kg <= 0.0 || zone > 10 {\r\n        return 0.0;\r\n    }"'
 g "capture-area?x=99999&y=0&width=20&height=20"; sleep 0.5
 check "an area outside the screen makes no capture" '[ "$(files png | wc -l)" = 0 ]'
 
@@ -76,8 +78,10 @@ g "record?mode=video&x=300&y=200&width=1280&height=720"; sleep 3; g record-stop;
 check "a video is in the history" '[ "$(files mp4 | wc -l)" = 1 ]'
 g "record?mode=gif&x=300&y=200&width=640&height=360"; sleep 2; g record-stop; sleep 2
 check "a GIF is in the history" '[ "$(files gif | wc -l)" = 1 ]'
-g "record?mode=studio&x=300&y=200&width=1280&height=720"; sleep 2; g record-stop; sleep 3
+g "record?mode=studio&x=300&y=200&width=1280&height=720"; sleep 2
+for k in s e c r e t; do rec_key $k; done; rec_key Ctrl+S; sleep 0.3; g record-stop; sleep 3
 check "the video editor opens" 'wins | grep -q "Video Editor"'
+check "Studio Mode stores shortcuts but no typed text" 'cat "$GLINT_DATA_DIR"/History/*/studio/events.json | grep -qE "\"keys\": *\[\]" && cat "$GLINT_DATA_DIR"/History/*/studio/events.json | tr -d " \n" | grep -qF "[\"Ctrl\",\"S\"]" && ! cat "$GLINT_DATA_DIR"/History/*/studio/events.json | tr -d " \n" | grep -qE "\[\"[secrt]\"\]"'
 
 # A recording continues to exist when its process ends without a warning.
 fresh

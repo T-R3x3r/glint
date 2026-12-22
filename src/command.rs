@@ -46,6 +46,58 @@ impl Command {
     }
 }
 
+/// The commands for other programs and what they do.
+const NAMES: &[(&str, &str)] = &[
+    ("all-in-one", "Open the All-In-One bar"),
+    ("capture-area", "Select and capture an area"),
+    ("capture-window", "Select and capture a window"),
+    ("capture-fullscreen", "Capture the screen"),
+    ("capture-previous", "Capture the last area again"),
+    ("scrolling", "Capture content that is longer than the screen"),
+    ("self-timer", "Capture an area after some seconds"),
+    ("ocr", "Copy the text of an area, or of the file in path"),
+    ("record", "Record an area. mode is video, gif or studio"),
+    ("record-now", "Record the last area immediately"),
+    ("record-pause", "Pause or continue the recording"),
+    ("record-restart", "Start the recording again"),
+    ("record-stop", "End the recording"),
+    ("annotate-last", "Open the last screenshot in the editor"),
+    ("open", "Open the file in path"),
+    ("open-clipboard", "Open the picture in the clipboard"),
+    ("pin", "Pin the file in path"),
+    ("pin-clipboard", "Pin the picture in the clipboard"),
+    ("add-quick-access-overlay", "Show the file in path as a card"),
+    ("overlays-toggle", "Hide or show the cards"),
+    ("overlays-save", "Save all cards"),
+    ("overlays-close", "Close all cards"),
+    ("pins-toggle", "Hide or show the pinned pictures"),
+    ("pins-close", "Close the pinned pictures"),
+    ("history", "Open the capture history"),
+    ("restore", "Show the last closed card again"),
+    ("settings", "Open the settings"),
+    ("quit", "Stop Glint"),
+];
+
+pub fn help() -> String {
+    let mut s = format!("Glint {}\n\nglint.exe <command>[?name=value&name=value]\n\n", env!("CARGO_PKG_VERSION"));
+    for (name, text) in NAMES {
+        s += &format!("  {name:<26}{text}\n");
+    }
+    s += "\nx, y, width and height set the area of a capture in pixels.\n";
+    s + "action sets the next step: copy, save, annotate, pin or overlay.\n"
+}
+
+/// The command that the user probably means: the one that has the most special words of `name`.
+pub fn similar(name: &str) -> Option<&'static str> {
+    let same = |a: &str, b: &str| a.len() > 2 && b.len() > 2 && (a.starts_with(b) || b.starts_with(a));
+    let has = |n: &str, word: &str| n.split('-').any(|p| same(p, word));
+    let points = |n: &str| -> usize {
+        let words = name.split(['-', '_', ' ']).filter(|w| has(n, w));
+        words.map(|w| 100 / NAMES.iter().filter(|n| has(n.0, w)).count()).sum()
+    };
+    NAMES.iter().rev().map(|n| (points(n.0), n.0)).filter(|n| n.0 > 0).max_by_key(|n| n.0).map(|n| n.1)
+}
+
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -87,6 +139,14 @@ mod tests {
         assert_eq!(c.get("action"), Some("copy"));
         assert_eq!(c.area(), Ok(Some(rect(10.0, 20.0, 300.0, 200.0))));
         assert_eq!(Command::parse("record").args.len(), 0);
+    }
+    #[test]
+    fn wrong_names_have_a_suggestion() {
+        assert_eq!(similar("scrolling-capture"), Some("scrolling"));
+        assert_eq!(similar("fullscreen"), Some("capture-fullscreen"));
+        assert_eq!(similar("capture"), Some("capture-area"));
+        assert_eq!(similar("record-gif"), Some("record"));
+        assert_eq!(similar("xyz"), None);
     }
     #[test]
     fn wrong_areas_give_a_message() {

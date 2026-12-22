@@ -998,9 +998,11 @@ impl Editor {
 
         let z = rect(14.0, cy - 14.0, 76.0, 28.0);
         let o = ui.interact(id("zoom"), z);
-        ui.node(o.id, z, Role::Menu, "Zoom").text = format!("{:.0}%", self.zoom * 100.0);
+        let full = self.full_size();
+        let label = format!("{:.0}%", self.zoom / full * 100.0);
+        ui.node(o.id, z, Role::Menu, "Zoom").text = label.clone();
         ui.c.fill_round(z, 14.0, th.ctl.mix(th.ctl_hover, o.h));
-        ui.c.text(&format!("{:.0}%", self.zoom * 100.0), Rect { r: z.r - 16.0, ..z }, &ts(13.0, th.text).w(500).center());
+        ui.c.text(&label, Rect { r: z.r - 16.0, ..z }, &ts(13.0, th.text).w(500).center());
         ui.c.icon("chevron-down", rect(z.r - 22.0, z.t, 12.0, 28.0), 11.0, th.text2);
         if o.pressed {
             let mut v = vec![
@@ -1009,7 +1011,7 @@ impl Editor {
                 MenuItem::new("Zoom Out").key("Ctrl+-"),
                 MenuItem::sep(),
             ];
-            let near = |z: &f32| !self.fit && (*z - self.zoom).abs() < 0.01;
+            let near = |z: &f32| !self.fit && (*z - self.zoom / full).abs() < 0.01;
             v.extend(ZOOMS.iter().map(|z| MenuItem::new(&format!("{:.0}%", z * 100.0)).check(near(z))));
             ui.open_menu(id("zoom"), z, v, 170.0);
         }
@@ -1017,7 +1019,7 @@ impl Editor {
             Some(0) => self.fit = true,
             Some(1) => self.zoom_by(1.25),
             Some(2) => self.zoom_by(0.8),
-            Some(n) if n >= 4 => self.set_zoom(ZOOMS[n - 4]),
+            Some(n) if n >= 4 => self.set_zoom(ZOOMS[n - 4] * full),
             _ => {}
         }
 
@@ -1412,7 +1414,7 @@ impl Editor {
             self.fit = true;
         }
         if ui.key_ch('1', "c") {
-            self.set_zoom(1.0);
+            self.set_zoom(self.full_size());
         }
         if ui.key(VK_OEM_PLUS, "c") || ui.key(VK_ADD, "c") || ui.key(VK_OEM_PLUS, "cs") {
             self.zoom_by(1.25);

@@ -1,0 +1,255 @@
+//! Corrects the words of the engine with the pixels of the picture.
+//!
+//! The engine has typical errors in good text: "With" for "with", because both letters have
+//! the same form, "ifyou" for "if you", and "end-" for "end.". The position and the size of
+//! the ink show the correct text.
+
+use super::mono::{back_color, base_line, ink};
+use super::Word;
+use crate::gfx::{Image, Rect};
+
+/// Letters that have the same form in both cases.
+const SAME: &str = "cosvwxz";
+
+/// Corrects one line of words.
+pub fn line(img: &Image, words: Vec<Word>) -> Vec<Word> {
+    let Some(l) = Ink::new(img, super::area(&words)) else { return words };
+    let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.end(&w), ..w }).collect();
+    let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.case(&w), ..w }).collect();
+    l.spaces(words)
+}
+
+/// The ink of a line of text, from 0 to 1.
+struct Ink {
+    v: Vec<f32>,
+    w: usize,
+    h: usize,
+    x: usize,
+    y: usize,
+    /// The first row below the letters.
+    base: usize,
+}
+
+impl Ink {
+    fn new(img: &Image, r: Rect) -> Option<Ink> {
+        let (x, y) = ((r.l - 2.0).max(0.0) as usize, (r.t - 2.0).max(0.0) as usize);
+        let (x1, y1) = (((r.r + 3.0) as usize).min(img.w as usize), ((r.b + 3.0) as usize).min(img.h as usize));
+        if x1 <= x + 4 || y1 <= y + 4 {
+            return None;
+        }
+        let back = back_color(img, r);
+        let mut v: Vec<f32> = (y..y1).flat_map(|j| (x..x1).map(move |i| (i, j))).map(|(i, j)| ink(img, i, j, back)).collect();
+        let mut top: Vec<f32> = v.iter().copied().filter(|v| *v > 24.0).collect();
+        top.sort_by(f32::total_cmp);
+        let strong = *top.get(top.len() * 9 / 10)?;
+        v.iter_mut().for_each(|v| *v = (*v / strong).min(1.0));
+        let base = (base_line(img, r, back) as usize).checked_sub(y)?;
+        Some(Ink { v, w: x1 - x, h: y1 - y, x, y, base })
+    }
+
+    /// The columns of a word.
+    fn columns(&self, r: Rect) -> std::ops::Range<usize> {
+        let to = |x: f32| (x.max(self.x as f32) as usize - self.x).min(self.w);
+        to(r.l.round() - 1.0)..to(r.r.round() + 1.0)
+    }
+
+    /// The most ink in a column, between two rows.
+    fn column(&self, x: usize, t: usize, b: usize) -> f32 {
+        (t..b.min(self.h)).map(|y| self.v[y * self.w + x]).fold(0.0, f32::max)
+    }
+
+    /// The upper and the lower edge of the ink, in fractions of a row.
+    fn extent(&self, cols: std::ops::Range<usize>, rows: std::ops::Range<usize>) -> Option<(f32, f32)> {
+        let row = |y: usize| cols.clone().map(|x| self.v[y * self.w + x]).fold(0.0, f32::max);
+        let end = rows.end.min(self.h);
+        let t = (rows.start..end).find(|y| row(*y) > 0.45)?;
+        let b = (rows.start..end).rev().find(|y| row(*y) > 0.45)?;
+        let more = |y: Option<usize>| y.filter(|y| *y < self.h).map_or(0.0, |y| row(y).min(0.45));
+        Some((t as f32 - more(t.checked_sub(1)), b as f32 + 1.0 + more(Some(b + 1))))
+    }
+
+    /// The rows that belong to a word.
+    fn rows(&self, r: Rect) -> std::ops::Range<usize> {
+        let to = |y: f32| (y.max(self.y as f32) as usize - self.y).min(self.h);
+        to(r.t.round() - 1.0)..to(r.b.round() + 1.0)
+    }
+
+    /// The first letter compared with the other letters tells if it is a capital.
+    fn case(&self, w: &Word) -> String {
+        let start = w.text.find(|c: char| c.is_alphanumeric()).unwrap_or(0);
+        let first = w.text[start..].chars().next().unwrap_or(' ');
+        let rest: String = w.text[start..].chars().skip(1).take_while(|c| c.is_alphabetic()).collect();
+        let bracket = matches!(&w.text[..start], "(" | "[");
+        if start > 0 && !bracket || rest.is_empty() || !first.is_ascii() || !SAME.contains(first.to_ascii_lowercase()) || rest.chars().any(|c| !c.is_ascii_lowercase()) {
+            return w.text.clone();
+        }
+        let (cols, rows) = (self.columns(w.rect), self.rows(w.rect).start..self.base + 1);
+        let up = (self.base as f32 - w.rect.t + self.y as f32).max(4.0);
+        let filled = |x: &usize| self.column(*x, rows.start, rows.end) > 0.4;
+        let mut from = cols.clone().find(filled);
+        if bracket {
+            let gap = from.and_then(|f| (f..(f + (up * 0.5) as usize).min(cols.end)).find(|x| !filled(x)));
+            from = gap.and_then(|g| (g..cols.end).find(filled));
+        }
+        let Some(from) = from else { return w.text.clone() };
+        // The first letter is wider than this, also when it is small.
+        let wide = (up * 0.42).max(2.0) as usize;
+        let tall = rest.contains(|c| "bdfhkltij".contains(c));
+        let width = match first {
+            'w' | 'W' => 1.0,
+            'o' | 'O' => 0.78,
+            _ => 0.6,
+        };
+        // Without a tall letter, the word is only as high as an x or as the capital.
+        let after = from + (up * width * if tall { 1.0 } else { 1.48 }) as usize;
+        let (Some(a), Some(b)) = (self.extent(from..(from + wide).min(cols.end), rows.clone()), self.extent(after.min(cols.end)..cols.end, rows)) else { return w.text.clone() };
+        let ratio = (self.base as f32 - a.0) / (self.base as f32 - b.0).max(1.0);
+        // The usual heights are 0.5 for an x, 0.64 for a t and 0.72 for a capital or a k.
+        let limit = if rest.contains(|c| "bdfhkl".contains(c)) {
+            0.84
+        } else if tall {
+            0.9
+        } else {
+            1.19
+        };
+        let capital = match ratio / limit {
+            r if r > 1.05 => true,
+            r if r < 0.95 => false,
+            _ => return w.text.clone(),
+        };
+        let c = if capital { first.to_ascii_uppercase() } else { first.to_ascii_lowercase() };
+        format!("{}{c}{}", &w.text[..start], &w.text[start + 1..])
+    }
+
+    /// A point is on the line, a hyphen is above it.
+    fn end(&self, w: &Word) -> String {
+        let Some(t) = w.text.strip_suffix('-').filter(|t| t.ends_with(|c: char| c.is_alphanumeric() || c == ')')) else { return w.text.clone() };
+        let (cols, rows) = (self.columns(w.rect), self.rows(w.rect).start..self.base + 2);
+        let filled = |x: usize| self.column(x, rows.start, rows.end) > 0.3;
+        let Some(end) = cols.clone().rev().find(|x| filled(*x)) else { return w.text.clone() };
+        let from = (cols.start..end).rev().find(|x| !filled(*x)).map_or(cols.start, |x| x + 1);
+        let Some((top, bottom)) = self.extent(from..end + 1, rows.clone()) else { return w.text.clone() };
+        let up = (self.base as f32 - w.rect.t + self.y as f32).max(4.0);
+        if bottom > self.base as f32 - 0.6 && bottom - top < up * 0.35 && ((end + 1 - from) as f32) < up * 0.35 {
+            return format!("{t}.");
+        }
+        w.text.clone()
+    }
+
+    /// The gaps in the columns: the center and the width. Letters such as g and j can go
+    /// below the previous letter, thus only the ink above the base line counts.
+    fn gaps(&self, cols: std::ops::Range<usize>) -> Vec<(f32, f32)> {
+        let c: Vec<f32> = cols.clone().map(|x| self.column(x, 0, self.base)).collect();
+        let mut v = vec![];
+        let mut i = 0;
+        while i < c.len() {
+            if c[i] >= 0.35 {
+                i += 1;
+                continue;
+            }
+            let from = i;
+            while i < c.len() && c[i] < 0.35 {
+                i += 1;
+            }
+            if from > 0 && i < c.len() {
+                // The gray pixels at both sides are also a part of the gap.
+                let width = c[from..i].iter().map(|c| 1.0 - c).sum::<f32>() + (1.0 - c[from - 1]) + (1.0 - c[i]);
+                v.push((cols.start as f32 + (from + i) as f32 / 2.0, width));
+            }
+        }
+        v
+    }
+
+    /// Divides words that have a gap as wide as the spaces in the line.
+    fn spaces(&self, words: Vec<Word>) -> Vec<Word> {
+        let median = |v: &mut Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            v.get(v.len() / 2).copied()
+        };
+        let all = self.gaps(0..self.w);
+        let edges: Vec<f32> = words.windows(2).map(|w| (w[0].rect.r + w[1].rect.l) / 2.0 - self.x as f32).collect();
+        let is_space = |g: &(f32, f32)| edges.iter().any(|e| (e - g.0).abs() < g.1 * 0.5 + 1.0);
+        let mut spaces: Vec<f32> = all.iter().filter(|g| is_space(g)).map(|g| g.1).collect();
+        let mut inner: Vec<f32> = all.iter().filter(|g| !is_space(g)).map(|g| g.1).collect();
+        let (Some(space), Some(letter)) = (median(&mut spaces), median(&mut inner)) else { return words };
+        if spaces.len() < 2 || space < letter * 1.8 {
+            return words;
+        }
+        let limit = (letter + (space - letter) * 0.45).max(2.0);
+        let mut out = vec![];
+        for w in words {
+            let cols = self.columns(w.rect);
+            let count = w.text.chars().count();
+            let gap = self.gaps(cols).into_iter().filter(|g| g.1 >= limit).max_by(|a, b| a.1.total_cmp(&b.1));
+            match gap.filter(|_| count >= 4 && w.text.chars().filter(|c| c.is_alphabetic()).count() + 1 >= count).and_then(|g| Some((g, position(&w, g, self.x)?))) {
+                Some((g, i)) => {
+                    let x = self.x as f32 + g.0;
+                    let (a, b) = w.text.split_at(i);
+                    out.push(Word { text: a.into(), rect: Rect { r: x - g.1 / 2.0, ..w.rect } });
+                    out.push(Word { text: b.into(), rect: Rect { l: x + g.1 / 2.0, ..w.rect } });
+                }
+                None => out.push(w),
+            }
+        }
+        out
+    }
+}
+
+/// The byte position in the text of a word that is at a gap. `None` if that is not clear.
+fn position(w: &Word, gap: (f32, f32), x: usize) -> Option<usize> {
+    let width = |c: char| match c {
+        'i' | 'j' | 'l' | 'I' | '.' | ',' | '\'' | '!' | ':' | ';' => 0.25,
+        'f' | 't' | 'r' | '(' | ')' => 0.35,
+        's' | 'c' | 'z' | 'J' => 0.46,
+        'm' | 'W' | 'M' => 0.88,
+        'w' => 0.74,
+        c if c.is_uppercase() => 0.66,
+        _ => 0.54,
+    };
+    let sum: f32 = w.text.chars().map(width).sum();
+    let unit = (w.rect.w() - gap.1) / sum;
+    let at = x as f32 + gap.0 - gap.1 / 2.0 - w.rect.l;
+    let mut pos = 0.0;
+    let mut v = vec![];
+    for (i, c) in w.text.char_indices() {
+        if i > 0 {
+            v.push((i, (pos * unit - at).abs()));
+        }
+        pos += width(c);
+    }
+    v.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let clear = v.len() < 2 || v[1].1 - v[0].1 > unit * 0.08;
+    v.first().filter(|b| clear && b.1 < unit * 0.3).map(|b| b.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::{self, rect, ts, Color, TextStyle};
+
+    #[test]
+    fn the_picture_corrects_the_words() {
+        crate::util::com_thread();
+        let right = "Some fox jumps with care over When we sit. close Close";
+        // The engine can join two words, and it can use a wrong case or a hyphen.
+        let wrong = [("some", 0..4), ("foxjumps", 5..14), ("With", 15..19), ("Care", 20..24), ("over", 25..29), ("when", 30..34), ("We", 35..37), ("sit-", 38..42), ("Close", 43..48), ("close", 49..54)];
+        for (family, size) in [("Segoe UI", 14.0), ("Segoe UI", 21.0), ("Arial", 16.0), ("Georgia", 24.0)] {
+            let st = TextStyle { family, top: true, ..ts(size, Color::parse_hex("222222").unwrap()) };
+            let mut words = vec![];
+            let img = gfx::render_image(800, 50, |c| {
+                c.fill(rect(0.0, 0.0, 800.0, 50.0), Color::WHITE);
+                c.text(right, rect(10.0, 8.0, 780.0, 34.0), &st);
+                let x = |i: usize| 10.0 + c.measure(&right[..i], &st, 0.0).0;
+                let line = c.measure(right, &st, 0.0).1;
+                let word = |(text, at): &(&str, std::ops::Range<usize>)| {
+                    let low = right[at.clone()].chars().all(|c| "acemnorsuvwxz".contains(c));
+                    let r = Rect { l: x(at.start), t: 8.0 + line * if low { 0.42 } else { 0.24 }, r: x(at.end), b: 8.0 + line * 0.82 };
+                    Word { text: text.to_string(), rect: r }
+                };
+                words = wrong.iter().map(word).collect();
+            });
+            let read = line(&img.unwrap(), words);
+            assert_eq!(read.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "), right, "{family} {size}");
+        }
+    }
+}

@@ -1004,7 +1004,7 @@ impl Select {
                     if o.hover {
                         ui.cursor = Cursor::Arrow;
                     }
-                    ui.tooltip(&o, bar, &format!("{}\t{key}", AIO_TIPS[i]));
+                    ui.tooltip(&o, Rect { t: bar.t, b: bar.b, ..r }, &format!("{}\t{key}", AIO_TIPS[i]));
                     if o.clicked {
                         act = Some(i);
                     }
@@ -1107,7 +1107,7 @@ impl Select {
                 let help = ui.interact(id("studio-help"), q.inset(-7.0));
                 ui.c.circle(q.center(), 10.0, rgba(0xffffff, 0.2 + 0.2 * help.h));
                 ui.c.text("?", q, &ts(12.0, rgba(0xffffff, 0.9)).w(700).center());
-                ui.explain(&help, q, "Zooms, smooth cursor, background and cuts after the recording\tShift+Enter");
+                ui.explain(&help, q, "Zooms, smooth cursor, background, sound and cuts after the recording\tShift+Enter");
                 if o.clicked {
                     kind = Some(record::Kind::Studio);
                 }

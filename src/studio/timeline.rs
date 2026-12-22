@@ -354,7 +354,8 @@ impl Studio {
                 }
             }
             // The sound wave at the lower edge.
-            if !self.peaks.is_empty() {
+            let loud = [self.p.vol_computer, self.p.vol_mic];
+            if (0..2).any(|n| loud[n] > 0.0 && !self.peaks[n].is_empty()) {
                 let base = r.b - 1.0;
                 let shade = [(0.0, rgba(0, 0.0)), (1.0, rgba(0, 0.55))];
                 c.fill_gradient(Rect { t: r.b - 24.0, ..vis }, 0.0, true, &shade);
@@ -362,8 +363,8 @@ impl Studio {
                 let mut at = r.l + n as f32 * 2.4;
                 while at < vis.r {
                     let t = k.a + ((at - r.l) / px) as f64;
-                    let p = self.peaks.get((t * 50.0) as usize).copied().unwrap_or(0.0);
-                    let h = (p.sqrt() * 18.0).max(0.8);
+                    let p = |n: usize| self.peaks[n].get((t * 50.0) as usize).map_or(0.0, |p| p * loud[n]);
+                    let h = (p(0).max(p(1)).min(1.0).sqrt() * 18.0).max(0.8);
                     c.fill(rect(at, base - h, 1.4, h), rgba(0xffffff, 0.55));
                     at += 2.4;
                 }

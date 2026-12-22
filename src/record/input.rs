@@ -1,11 +1,12 @@
 //! Watches mouse buttons and keys during a recording with low-level hooks.
 //!
-//! Keys are read only when the user turned the keystroke display on.
+//! Typed text is read only when the user turned the keystroke display on. Studio Mode without
+//! this display stores shortcuts and the times of other keys, but not which keys they are.
 
 use super::audio::now;
 use crate::gfx::{pt, Pt};
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -20,19 +21,28 @@ pub enum Raw {
 }
 
 static LOG: Mutex<Vec<Raw>> = Mutex::new(vec![]);
-static KEYS: AtomicBool = AtomicBool::new(false);
+static KEYS: AtomicU8 = AtomicU8::new(0);
 /// The pointer position of a run without a real pointer.
 static FAKE: Mutex<Option<Pt>> = Mutex::new(None);
 
 thread_local!(static HELD: RefCell<Vec<u16>> = const { RefCell::new(vec![]) });
 
+/// What a recording stores about the keys.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Watch {
+    Nothing,
+    /// Shortcuts, and the times of all other keys without their names.
+    Times,
+    Everything,
+}
+
 /// Installs the hooks. They end with this value.
 pub struct Hooks(u32);
 
 impl Hooks {
-    pub fn install(keys: bool) -> Hooks {
+    pub fn install(watch: Watch) -> Hooks {
         LOG.lock().unwrap().clear();
-        KEYS.store(keys, Ordering::Relaxed);
+        KEYS.store(watch as u8, Ordering::Relaxed);
         if crate::testing::headless() {
             return Hooks(0);
         }
@@ -41,7 +51,7 @@ impl Hooks {
         std::thread::spawn(move || unsafe {
             let inst: HINSTANCE = GetModuleHandleW(None).map(|h| h.into()).unwrap_or_default();
             let m = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), Some(inst), 0);
-            let k = keys.then(|| SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(inst), 0));
+            let k = (watch != Watch::Nothing).then(|| SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(inst), 0));
             let mut msg = MSG::default();
             // The first call creates the message queue of this thread.
             let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
@@ -80,7 +90,10 @@ pub fn inject(r: Raw) {
     if let Raw::Down { at, .. } = &r {
         *FAKE.lock().unwrap() = Some(*at);
     }
-    LOG.lock().unwrap().push(r);
+    match r {
+        Raw::Key { t, keys, shortcut } => log_key(t, keys, shortcut),
+        r => LOG.lock().unwrap().push(r),
+    }
 }
 pub fn inject_move(p: Pt) {
     *FAKE.lock().unwrap() = Some(p);
@@ -207,8 +220,19 @@ fn label(vk: u16, scan: u32) -> Option<String> {
     crate::keys::name(vk)
 }
 
+fn log_key(t: i64, mut keys: Vec<String>, shortcut: bool) {
+    let watch = KEYS.load(Ordering::Relaxed);
+    if watch == Watch::Nothing as u8 {
+        return;
+    }
+    if watch == Watch::Times as u8 && !shortcut {
+        keys.clear();
+    }
+    LOG.lock().unwrap().push(Raw::Key { t, keys, shortcut });
+}
+
 unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code >= 0 && KEYS.load(Ordering::Relaxed) {
+    if code >= 0 {
         let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
         let vk = k.vkCode as u16;
         let press = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
@@ -223,7 +247,7 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         });
         if press && !repeat {
             if let Some((keys, shortcut)) = press_label(vk, k.scanCode) {
-                LOG.lock().unwrap().push(Raw::Key { t: now(), keys, shortcut });
+                log_key(now(), keys, shortcut);
             }
         }
     }

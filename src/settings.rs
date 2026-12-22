@@ -325,7 +325,9 @@ impl Default for Settings {
 
 impl Settings {
     pub fn export_path(&self) -> PathBuf {
-        if self.export_dir.is_empty() {
+        if self.export_dir.is_empty() && crate::testing::headless() {
+            crate::app::data_dir().join("Pictures")
+        } else if self.export_dir.is_empty() {
             let pics = crate::util::known_folder(crate::util::Folder::Pictures);
             pics.join("Glint")
         } else {

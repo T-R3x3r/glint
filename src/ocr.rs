@@ -9,6 +9,7 @@ use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
 mod mono;
+mod refine;
 
 /// One line of text with its position in the image.
 #[derive(Clone, Debug)]
@@ -93,18 +94,14 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
     // Thus three sizes vote. For a very large picture that takes too long.
     let ks = [2.0, 3.0, 1.5].map(fit);
     let large = img.w as f32 * img.h as f32 * ks[0] * ks[0] > 14e6;
-    let runs: Vec<_> = ks[..if large { 1 } else { 3 }].iter().map(|k| start(img, *k)).collect::<Result<_>>()?;
-    let runs: Vec<Vec<Vec<Word>>> = runs.into_iter().map(|r| r()).collect::<Result<_>>()?;
-    let mut found = vote(&runs);
+    let mut found = read(img, &ks[..if large { 1 } else { 3 }])?;
     if code {
         found = mono::improve(img, found);
     }
     let mut todo: Vec<(Rect, u32)> = unread(img, &found).into_iter().map(|r| (r, 0)).collect();
     while let Some((r, depth)) = todo.pop() {
         let part = cut(img, r);
-        let runs: Vec<_> = ks.iter().map(|k| start(&part, *k)).collect::<Result<_>>()?;
-        let runs: Vec<Vec<Vec<Word>>> = runs.into_iter().map(|r| r()).collect::<Result<_>>()?;
-        let read = vote(&runs);
+        let read = read(&part, &ks)?;
         // There are lines that the engine reads only in shorter parts.
         if read.is_empty() && depth < 4 && r.w() > r.h() * 3.0 {
             let x = r.l + gap(&part);
@@ -113,6 +110,16 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
         found.extend(read.into_iter().map(|l| Line { rect: l.rect.offset(r.l, r.t), ..l }));
     }
     Ok(found)
+}
+
+/// Reads the picture in more than one size.
+fn read(img: &Image, sizes: &[f32]) -> Result<Vec<Line>> {
+    let runs: Vec<_> = sizes.iter().map(|k| start(img, *k)).collect::<Result<_>>()?;
+    let mut all = vec![];
+    for run in runs {
+        all.push(run()?.into_iter().map(|l| refine::line(img, l)).collect());
+    }
+    Ok(vote(&all))
 }
 
 /// The middle of the gap between two words that is near the center of a line.
@@ -363,6 +370,15 @@ fn fix_word(w: &str, after_number: bool) -> String {
     let short = letters == 2 && matches!(c[1], 't' | 'n' | 'f' | 's') && letters == c.len();
     if c.len() > 1 && c[0] == 'l' && consonant(c[1]) && !after_number && (short || letters > 2 && !known) {
         return format!("I{}", &w[1..]);
+    }
+    for (wrong, right) in [("itls", "it's"), ("ltls", "It's"), ("yould", "you'd"), ("youlre", "you're"), ("donlt", "don't"), ("canlt", "can't")] {
+        if w.trim_end_matches([',', '.', '?', '!', ':', ';']) == wrong {
+            return w.replace(wrong, right);
+        }
+    }
+    // The gap after an f is small.
+    if let Some(i) = ["Ifyou", "ifyou", "Ofyou", "ofyou", "Offyou", "offyou"].iter().find(|p| w.starts_with(**p)).map(|p| p.len() - 3) {
+        return format!("{} {}", &w[..i], &w[i..]);
     }
     // An apostrophe can become a point in the middle.
     if let Some(i) = c.iter().position(|c| *c == '•').filter(|i| *i > 0 && c[i - 1].is_alphabetic() && c.get(i + 1).is_some_and(|c| c.is_alphabetic())) {

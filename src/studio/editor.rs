@@ -68,8 +68,8 @@ pub struct Studio {
     saved: Project,
     pub player: Player,
     tracks: Tracks,
-    /// The loudness of the sound, 50 values for each second.
-    pub peaks: Vec<f32>,
+    /// The loudness of the computer sound and of the microphone, 50 values for each second.
+    pub peaks: [Vec<f32>; 2],
     motion: Motion,
     motion_for: Project,
     side: Side,
@@ -179,7 +179,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
         redo: vec![],
         saved,
         tracks: Tracks::default(),
-        peaks: vec![],
+        peaks: Default::default(),
         side: Side::new(true),
         samples: Set::samples(),
         tab,
@@ -229,15 +229,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
             let open = |n: usize| Pcm::decode(&src.screen, n).ok().flatten().map(Arc::new);
             Tracks { computer: open(0), mic: open(1) }
         };
-        let (a, b) = (t.computer.as_ref().map(|p| p.peaks(50)), t.mic.as_ref().map(|p| p.peaks(50)));
-        let peaks = match (a, b) {
-            (Some(a), Some(b)) => {
-                let n = a.len().max(b.len());
-                let at = |v: &[f32], i: usize| v.get(i).copied().unwrap_or(0.0);
-                (0..n).map(|i| at(&a, i).max(at(&b, i))).collect()
-            }
-            (a, b) => a.or(b).unwrap_or_default(),
-        };
+        let peaks = [&t.computer, &t.mic].map(|p| p.as_ref().map_or(vec![], |p| p.peaks(50)));
         app::post(move || {
             let Some(w) = window::get(h) else { return };
             w.with::<Studio, _>(|s| {
@@ -496,7 +488,7 @@ impl Studio {
         let raw = self.src.raw;
         let all = [
             (Tab::Cursor, "mouse-pointer-2", "Cursor", raw),
-            (Tab::Keys, "keyboard", "Keystrokes", raw && !self.src.ev.keys.is_empty()),
+            (Tab::Keys, "keyboard", "Keystrokes", raw && self.src.ev.keys.iter().any(|k| !k.keys.is_empty())),
             (Tab::Audio, "volume-2", "Audio", true),
             (Tab::Camera, "video", "Camera", self.src.camera.is_some()),
             (Tab::Background, "image", "Background", true),
@@ -640,9 +632,12 @@ impl Studio {
         v.head("Keystrokes");
         v.toggle("Show keystrokes", &mut self.p.keys);
         v.ui.enabled = self.p.keys;
-        v.label("Keys");
-        if let Some(n) = v.seg("Keys", &["Shortcuts", "All keys"], self.p.keys_all as usize) {
-            self.p.keys_all = n == 1;
+        // Typed text is only there when the recording showed the keystrokes.
+        if self.src.ev.keys.iter().any(|k| k.text()) {
+            v.label("Keys");
+            if let Some(n) = v.seg("Keys", &["Shortcuts", "All keys"], self.p.keys_all as usize) {
+                self.p.keys_all = n == 1;
+            }
         }
         let s = format!("{:.0}%", self.p.keys_size * 100.0);
         v.slider("Keystroke size", s, &mut self.p.keys_size, 0.0, 1.0, 0.05, 0);
@@ -959,6 +954,10 @@ impl Studio {
             ui.c.fill_round(q, h / 2.0, rgba(0xffffff, 0.2));
             ui.c.fill_round(Rect { r: q.l + q.w() * k, ..q }, h / 2.0, rgb(0xff453a));
             ui.c.circle(pt(q.l + q.w() * k, q.center().y), 4.0 + 3.0 * o.h.max(o.p), Color::WHITE);
+            let mut at = pos as f32;
+            if ui.slider_keys(id("seek"), b, "Position", &mut at, 0.0, secs as f32) {
+                self.player.seek(at as f64);
+            }
             if o.held {
                 self.player.seek(((ui.i.mouse.x - b.l) / b.w()).clamp(0.0, 1.0) as f64 * secs);
             }

@@ -31,6 +31,11 @@ impl Editor {
         (p - o) * (1.0 / k) - off
     }
 
+    /// The zoom that shows each pixel of the finished picture as one pixel of the screen. It is
+    /// not 1 when the background has an exact size.
+    pub fn full_size(&self) -> f32 {
+        out_size(&self.st).0 / placement(&self.st).0.w.max(1.0)
+    }
     pub fn set_zoom(&mut self, z: f32) {
         self.zoom = z.clamp(0.05, 16.0);
         self.fit = false;
@@ -49,7 +54,8 @@ impl Editor {
             let z = ((r.w() - m * 2.0) * s / p.w).min((r.h() - m * 2.0) * s / p.h);
             // With a smaller border, the picture can often have its real size.
             let tight = ((r.w() - 16.0) * s / p.w).min((r.h() - 16.0) * s / p.h);
-            let snapped = if tight >= 1.0 { 1.0 } else { z };
+            let full = self.full_size();
+            let snapped = if tight >= full { full } else { z };
             self.zoom = snapped.clamp(0.02, 16.0);
             self.pan = pt(p.w / 2.0, p.h / 2.0);
         }

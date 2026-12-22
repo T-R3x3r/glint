@@ -36,8 +36,13 @@ pub struct Entry {
     pub studio: bool,
 }
 
-pub const THUMB_W: u32 = 560;
-pub const THUMB_H: u32 = 400;
+/// A small copy of a picture for the history. It covers one place of the history, and it
+/// keeps its shape. The limit prevents a large file for very long pictures.
+pub fn small(img: &Image) -> Image {
+    let (w, h) = (img.w as f32, img.h as f32);
+    let k = (560.0 / w).max(400.0 / h).min(4096.0 / w.max(h)).min(1.0);
+    img.resize((w * k).round() as u32, (h * k).round() as u32)
+}
 
 pub fn root() -> PathBuf {
     crate::app::data_dir().join("History")
@@ -80,8 +85,7 @@ impl Entry {
         }
     }
     pub fn save_thumb(&self, img: &Image) {
-        let t = img.fit_within(THUMB_W, THUMB_H);
-        if let Ok(b) = crate::files::encode_png(&t) {
+        if let Ok(b) = crate::files::encode_png(&small(img)) {
             let _ = std::fs::create_dir_all(self.dir());
             let _ = std::fs::write(self.thumb_path(), b);
         }

@@ -267,6 +267,23 @@ pub fn human_size(bytes: u64) -> String {
         format!("{:.2} GB", b / 1073741824.0)
     }
 }
+/// Writes a text to the console from which the program was started, or to its redirected output.
+pub fn tell(s: &str) {
+    use std::io::Write;
+    use windows::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
+    let ready = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_ok_and(|h| !h.is_invalid());
+    if ready {
+        let _ = std::io::stdout().write_all(s.as_bytes());
+    } else if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_ok() {
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            // The prompt of the console is already in the current line.
+            let _ = write!(f, "\n{s}");
+        }
+    } else {
+        message(0, "Glint", s);
+    }
+}
+
 pub fn clock(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     if s >= 3600 {

@@ -328,6 +328,7 @@ impl Editor {
             self.prepare_crop(&mut c);
         }
         let mut x = 14.0;
+        ui.name_next("Crop");
         ui.icon_button(id("crop"), rect(x, cy - 15.0, 38.0, 30.0), ib("crop", "").on(true).size(17.0));
         x += 50.0;
         let names: Vec<&str> = RATIOS.iter().map(|r| r.0).collect();

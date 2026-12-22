@@ -47,6 +47,8 @@ fn main() {
             ipc::to_running_worker("quit");
             ipc::to_agent("quit");
         }
+        "--help" | "-h" | "-?" | "/?" | "help" => util::tell(&command::help()),
+        "--version" | "-v" => util::tell(&format!("Glint {}\n", env!("CARGO_PKG_VERSION"))),
         "--install" => install::install(args.iter().any(|a| a == "--quiet")),
         "--uninstall" => install::uninstall(args.iter().any(|a| a == "--quiet")),
         u if u.starts_with("glint:") => {

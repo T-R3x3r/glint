@@ -230,7 +230,14 @@ pub fn run(text: &str) {
         "test" => crate::testing::run(&c),
         "quit" if record::active() => record::stop_and_quit(),
         "quit" => app::quit(),
-        other => crate::log!("unknown command: {other}"),
+        other => {
+            crate::log!("unknown command: {other}");
+            let text = match crate::command::similar(other) {
+                Some(n) => format!("A similar command is \"{n}\""),
+                None => "\"glint.exe --help\" lists all commands".into(),
+            };
+            toast::show_long("circle-help", &format!("Glint has no command \"{other}\""), &text);
+        }
     }
 }
 

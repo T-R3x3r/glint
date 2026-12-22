@@ -11,7 +11,7 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
   does not look for new versions: *Settings > About* opens the list of releases.
 - **Light in the background.** The tray process has 1.7 MB of private memory and uses no CPU time.
 - **Instant.** The overlay is on the screen 15 to 40 ms after you press the key.
-- **One file.** `glint.exe` is less than 6 MB and needs no runtime.
+- **One file.** `glint.exe` has about 6 MB and needs no runtime.
 
 ## What it does
 
@@ -30,7 +30,7 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
   appear only one time.
 - Text recognition on your computer. Tables keep their columns, so you can paste them into a
   spreadsheet. Code and terminal text keep each sign and the indentation, if the font is
-  installed. QR codes also work.
+  installed, also when they are parts of a page with other text. QR codes also work.
 - Correct colors on screens in HDR mode. Image files store the resolution of the screen, thus
   other apps show them in their original size.
 
@@ -39,7 +39,8 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
 ![The cards after a capture](docs/quick-access.webp)
 
 Each capture appears as a card with its size. Drag it into any app, copy it, save it, pin it above all
-windows, share it, or open the editor. The menu of the card turns, flips and scales the
+windows, share it, or open the editor. The Space key shows a large preview, which also plays
+videos and GIFs. The menu of the card turns, flips and scales the
 picture, prints it and copies its text. A long picture can use more than one page. The history
 keeps your last captures and restores them. Deleted captures go to the recycle bin.
 
@@ -70,7 +71,8 @@ failure, the recording is back in the history at the next start.
 ![The video editor](docs/video-editor.webp)
 
 *Record in Studio Mode* keeps the screen, the cursor, the camera and both sounds apart. After
-the recording, the editor opens with a zoom at each click, which stays while you type. You can
+the recording, the editor opens with a zoom at each click, which stays while you type. If the
+keystroke display is off, the recording contains only the times of typed keys, not the text. You can
 cut, change the zooms, change the size and the style of the cursor, smooth its motion, move
 the camera, set a background and add motion blur. Click the camera during the recording to show
 it on the full screen. Export as MP4 or GIF, or copy the file directly.
@@ -134,6 +136,7 @@ Names: `all-in-one`, `capture-area`, `capture-window`, `capture-fullscreen`,
 `record-pause`, `annotate-last`, `open?path=`, `open-clipboard`, `pin?path=`, `history`,
 `overlays-toggle`, `pins-toggle`, `settings`.
 
+`glint.exe --help` shows this list, and an unknown name gives an error with the nearest name.
 `action` can be `copy`, `save`, `annotate`, `pin` or `overlay`. Links work only when *Allow the
 glint:// URL scheme* is on in the advanced settings.
 

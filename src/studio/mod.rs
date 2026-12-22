@@ -4,6 +4,7 @@ mod cursor;
 pub mod decode;
 mod editor;
 mod export;
+pub mod film;
 mod motion;
 mod player;
 mod project;
@@ -153,50 +154,24 @@ fn gif_to_video(p: &Path, to: &Path) -> Result<(), String> {
     use windows::core::Interface;
     use windows::Win32::Graphics::Direct3D11::*;
     let err = |e: windows::core::Error| e.message().to_string();
-    let mut o = gif::DecodeOptions::new();
-    o.set_color_output(gif::ColorOutput::RGBA);
-    let file = std::fs::File::open(p).map_err(|e| e.to_string())?;
-    let mut d = o.read_info(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
-    let (w, h) = (d.width() as usize, d.height() as usize);
-    let (ow, oh) = crate::record::encode::fit_size(w as f32, h as f32, 0);
+    let mut d = film::Pages::open(p)?;
+    let (ow, oh) = crate::record::encode::fit_size(d.w as f32, d.h as f32, 0);
     let g = Gfx::new().map_err(err)?;
     let c = Canvas::new(&g).map_err(err)?;
     let tex = texture(&g, ow, oh, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).map_err(err)?;
     let bmp = c.surface_bitmap(&tex.cast().map_err(err)?, true).map_err(err)?;
     const FPS: u32 = 50;
     let mut m = Mp4::create(&g, to, Spec { w: ow, h: oh, fps: FPS, channels: 0, tracks: 1, quality: 90, live: false }).map_err(err)?;
-    let mut px = vec![0u8; w * h * 4];
     let (mut n, mut end) = (0i64, 0i64);
-    while let Some(f) = d.read_next_frame().map_err(|e| e.to_string())? {
-        let before = (f.dispose == gif::DisposalMethod::Previous).then(|| px.clone());
-        let (fw, fh, l, t) = (f.width as usize, f.height as usize, f.left as usize, f.top as usize);
-        for y in 0..fh.min(h.saturating_sub(t)) {
-            for x in 0..fw.min(w.saturating_sub(l)) {
-                let s = &f.buffer[(y * fw + x) * 4..][..4];
-                if s[3] > 0 {
-                    px[((y + t) * w + x + l) * 4..][..4].copy_from_slice(&[s[2], s[1], s[0], 255]);
-                }
-            }
-        }
-        let img = Image::new(w as u32, h as u32, px.clone());
+    while let Some((img, delay)) = d.next()? {
         c.begin(&bmp, 1.0);
         c.clear(Color::WHITE);
         c.image(&img, rect(0.0, 0.0, ow as f32, oh as f32), 1.0);
         c.end().map_err(err)?;
-        // Viewers use a tenth of a second for very short delays.
-        end += if f.delay < 2 { 10 } else { f.delay as i64 };
+        end += delay as i64;
         while n * 100 < end * FPS as i64 {
             m.video(&tex, n * SEC / FPS as i64, SEC / FPS as i64).map_err(err)?;
             n += 1;
-        }
-        match f.dispose {
-            gif::DisposalMethod::Background => {
-                for y in t..(t + fh).min(h) {
-                    px[(y * w + l) * 4..(y * w + (l + fw).min(w)) * 4].fill(0);
-                }
-            }
-            gif::DisposalMethod::Previous => px = before.unwrap_or(px),
-            _ => {}
         }
     }
     m.finish()
@@ -208,6 +183,7 @@ fn fresh_project(src: &Source) -> Project {
     let mut p = Project {
         clips: vec![Clip { a: 0.0, b: src.secs }],
         vol_computer: if src.ev.computer_off { 0.0 } else { 1.0 },
+        keys: !src.ev.keys_off,
         keys_all: s.keys_all,
         keys_size: s.keys_size,
         keys_light: s.keys_light,

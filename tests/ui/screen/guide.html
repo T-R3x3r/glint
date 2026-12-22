@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- A page with prose and three code blocks. guide.png is this page at 150 %. -->
+<style>
+body { margin: 0; padding: 28px 36px; width: 700px; font: 15px/1.6 "Segoe UI"; color: #222; background: #fff }
+pre { margin: 12px 0; padding: 14px 16px; border-radius: 6px; font: 14px/1.5 Consolas }
+</style>
+<p>Get the source code first. The folder is small and has no other parts.</p>
+<pre style="background: #f4f6f8">git clone https://example.com/lib/parcel.git
+cd parcel</pre>
+<p>Then write a function that calculates the price of a parcel:</p>
+<pre style="background: #15181e; color: #dfe5ec">fn price(kg: f64, zone: u8) -> f64 {
+    if kg <= 0.0 || zone > 10 {
+        return 0.0;
+    }
+    4.10 + kg * [1.0, 1.1, 1.01][zone as usize % 3]
+}</pre>
+<p>Run the tool and compare the result with the list below.</p>
+<pre style="border: 1px solid #ccd2d9">$ parcel --kg=11 --zone=1
+total: 16.20 (l = 1, O = 0)</pre>

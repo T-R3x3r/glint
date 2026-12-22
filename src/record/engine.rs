@@ -6,7 +6,7 @@ use super::camera::Camera;
 use super::encode::{Mp4, Spec, RATE, SEC};
 use super::events::{click_view, keys_view, Click, Events, Key, Shape};
 use super::gif::GifWriter;
-use super::input::{self, Hooks, Raw};
+use super::input::{self, Hooks, Raw, Watch};
 use super::paint::{self, ClickStyle, KeyStyle};
 use super::Kind;
 use crate::capture::stream::{read_texture, texture, Stream};
@@ -342,7 +342,11 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
             }
         }
     }
-    let _hooks = Hooks::install(cfg.keys.is_some());
+    let _hooks = Hooks::install(match cfg.keys {
+        Some(_) => Watch::Everything,
+        None if studio => Watch::Times,
+        None => Watch::Nothing,
+    });
     sh.ready.store(true, Ordering::Release);
     while sh.cmd() == WAIT {
         std::thread::sleep(Duration::from_millis(2));
@@ -360,6 +364,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         h: cfg.area.h(),
         scale: cfg.scale,
         computer_off: studio && !cfg.computer,
+        keys_off: studio && cfg.keys.is_none(),
         ..Default::default()
     };
     let mut saved = now();
