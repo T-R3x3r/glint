@@ -501,6 +501,54 @@ impl Canvas {
         })();
     }
 
+    /// Records drawing commands in device coordinates. Do not call this inside a clip or
+    /// a layer, because the render target changes for a moment.
+    pub fn record(&self, f: impl FnOnce()) -> Option<ID2D1CommandList> {
+        unsafe {
+            let list = self.dc.CreateCommandList().ok()?;
+            let old = self.dc.GetTarget().ok();
+            self.dc.SetTarget(&list);
+            f();
+            self.dc.SetTarget(old.as_ref());
+            list.Close().ok()?;
+            Some(list)
+        }
+    }
+    /// Draws recorded commands. The shadow is given as blur, vertical offset and color.
+    pub fn draw_list(&self, list: &ID2D1CommandList, shadow: Option<(f32, f32, Color)>) {
+        let m = self.current.get();
+        let k = self.scale.get() * (m.M11 * m.M11 + m.M12 * m.M12).sqrt();
+        unsafe {
+            self.dc.SetTransform(&identity());
+            if let Some((blur, dy, color)) = shadow {
+                let _ = (|| -> Result<()> {
+                    let e = self.dc.CreateEffect(&CLSID_D2D1Shadow)?;
+                    e.SetInput(0, list, true);
+                    set_f32(&e, D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32, (blur * k).min(80.0))?;
+                    let mut b = [0u8; 16];
+                    for (i, v) in [color.r, color.g, color.b, color.a].iter().enumerate() {
+                        b[i * 4..i * 4 + 4].copy_from_slice(&v.to_ne_bytes());
+                    }
+                    e.SetValue(D2D1_SHADOW_PROP_COLOR.0 as u32, D2D1_PROPERTY_TYPE_VECTOR4, &b)?;
+                    let o = Vector2 { X: 0.0, Y: dy * k };
+                    let i = e.GetOutput()?;
+                    self.dc.DrawImage(&i, Some(&o), None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+                    Ok(())
+                })();
+            }
+            self.dc.DrawImage(list, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        }
+        self.set_transform(m);
+    }
+    /// Runs `f` with a blend mode that keeps the darker color of each channel.
+    pub fn darken(&self, f: impl FnOnce()) {
+        unsafe {
+            self.dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_MIN);
+            f();
+            self.dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+        }
+    }
+
     // --- Icons and text ---
 
     /// Draws an icon centered in `r`. The icon is `size` units wide.

@@ -140,6 +140,12 @@ pub fn open_with(p: &Path) {
         let _ = SHOpenWithDialog(None, &info);
     }
 }
+/// Opens the print dialog of Windows for an image.
+pub fn print(p: &Path) {
+    unsafe {
+        ShellExecuteW(None, w!("print"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL);
+    }
+}
 pub fn reveal(p: &Path) {
     unsafe {
         let pidl = ILCreateFromPathW(&HSTRING::from(p.as_os_str()));

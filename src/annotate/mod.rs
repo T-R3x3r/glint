@@ -1,16 +1,121 @@
-//! The annotation editor.
+//! The annotation editor: open screenshots and files, and process images without a window.
 
 pub mod background;
-use crate::gfx::*;
-use crate::history::Entry;
+mod crop;
+pub mod doc;
+pub mod editor;
+pub mod picker;
+pub mod project;
+pub mod render;
+pub mod side;
+mod stage;
 
-pub fn open_entry(_e: Entry, _img: Option<Image>) {}
-pub fn open_image(_img: Image, _name: &str) {}
-pub fn open_file(_p: &std::path::Path) {}
-pub fn rotate_entry(_e: Entry, _q: u32) {}
-pub fn apply_background(img: &Image, _b: &background::Background) -> Image {
-    img.clone()
+use crate::gfx::*;
+use crate::history::{self, Entry};
+use crate::{files, quick, toast};
+use doc::State;
+use std::path::Path;
+
+/// Opens a history entry. `img` avoids reading the file again.
+pub fn open_entry(e: Entry, img: Option<Image>) {
+    if let Some(w) = editor::find_open(&e.id) {
+        return w.show();
+    }
+    match load_state(&e, img) {
+        Ok((st, _)) => editor::open_state(st, e, None, false),
+        Err(m) => toast::error("The screenshot could not be opened", &m),
+    }
 }
-pub fn window_background(img: &Image, _scale: f32) -> Image {
-    img.clone()
+
+/// The document of an entry. The flag tells if the entry was edited before.
+fn load_state(e: &Entry, img: Option<Image>) -> Result<(State, bool), String> {
+    if e.doc_path().exists() {
+        match project::load(&e.doc_path()) {
+            Ok(s) => return Ok((s, true)),
+            Err(m) => crate::log!("project file of {}: {m}", e.id),
+        }
+    }
+    let img = match img {
+        Some(i) => i,
+        None => files::load(&e.path())?,
+    };
+    let mut st = State::new(img, e.scale.max(1.0));
+    st.doc.bg = editor::remembered_background();
+    Ok((st, false))
 }
+
+/// Opens an image that is not a file, for example from the clipboard.
+pub fn open_image(img: Image, _name: &str) {
+    let e = editor::new_entry(&editor::suggest_name("Clipboard"), &img);
+    if let Err(m) = files::save(&img, &e.path()) {
+        return toast::error("The image could not be opened", &m);
+    }
+    e.save_thumb(&img);
+    e.save_meta();
+    let scale = guess_scale(&img);
+    editor::open_state(State::new(img, scale), e, None, false);
+}
+
+/// Opens an image file or a `.glint` project.
+pub fn open_file(p: &Path) {
+    if let Some(e) = history::of_file(p) {
+        return open_entry(e, None);
+    }
+    let name = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let r = (|| -> Result<(), String> {
+        let is_project = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("glint"));
+        let st = if is_project {
+            project::load(p)?
+        } else {
+            let img = files::load(p)?;
+            let k = guess_scale(&img);
+            State::new(img, k)
+        };
+        let shown = render::flatten(&st)?;
+        let e = editor::new_entry(&name, &shown);
+        files::save(&shown, &e.path())?;
+        if is_project {
+            project::save(&st, &e.doc_path())?;
+        }
+        e.save_thumb(&shown);
+        e.save_meta();
+        editor::open_state(st, e, Some(p.to_path_buf()), false);
+        Ok(())
+    })();
+    if let Err(m) = r {
+        toast::error(&format!("{name} could not be opened"), &m);
+    }
+}
+
+/// Tool sizes follow the image size when the scale of the source is not known.
+fn guess_scale(img: &Image) -> f32 {
+    let m = crate::ui::window::monitor_at(crate::ui::window::cursor_pos());
+    m.scale.max((img.w.max(img.h) as f32 / 2200.0).min(4.0)).max(1.0)
+}
+
+/// Rotates a capture of the history clockwise without a window.
+pub fn rotate_entry(mut e: Entry, turns: u32) {
+    let r = (|| -> Result<Image, String> {
+        let (mut st, edited) = load_state(&e, None)?;
+        st.turn(turns);
+        let img = render::flatten(&st)?;
+        files::save(&img, &e.path())?;
+        if edited {
+            project::save(&st, &e.doc_path())?;
+        }
+        (e.w, e.h) = (img.w, img.h);
+        e.save_thumb(&img);
+        e.save_meta();
+        Ok(img)
+    })();
+    match r {
+        Ok(img) => quick::update(&e, &img),
+        Err(m) => toast::error("The screenshot could not be rotated", &m),
+    }
+}
+
+pub fn apply_background(img: &Image, b: &background::Background) -> Image {
+    render::with_background(img, b, 1.0)
+}
+
+pub use render::window_background;

@@ -116,6 +116,9 @@ pub struct Mem {
     pub max_button: Option<Rect>,
     start: Option<Instant>,
     last: f64,
+    /// The ids of the frame in progress. Two widgets with one id animate without an end.
+    #[cfg(debug_assertions)]
+    seen: std::collections::HashSet<Id>,
 }
 
 pub struct MenuRequest {
@@ -171,6 +174,8 @@ impl<'a> Ui<'a> {
         m.last = now;
         m.hit_rects.clear();
         m.caption_rects.clear();
+        #[cfg(debug_assertions)]
+        m.seen.clear();
         m.max_button = None;
         m.overlays = std::mem::take(&mut m.overlays_next);
         if i.pressed {
@@ -249,6 +254,10 @@ impl<'a> Ui<'a> {
     }
 
     pub fn interact(&mut self, id: Id, r: Rect) -> Resp {
+        #[cfg(debug_assertions)]
+        if !self.m.seen.insert(id) {
+            crate::log!("two widgets have the id {id:x} at {r:?}");
+        }
         self.m.hit_rects.push(r.intersect(&self.clip));
         let over = self.hovering(r);
         let free = self.m.active.is_none() || self.m.active == Some(id);
@@ -270,6 +279,11 @@ impl<'a> Ui<'a> {
         o.h = self.anim(id ^ 0x11, if o.hover { 1.0 } else { 0.0 }, 22.0);
         o.p = self.anim(id ^ 0x22, if o.held && over { 1.0 } else { 0.0 }, 30.0);
         o
+    }
+
+    /// Marks an area without its own action. A press there does not move the window.
+    pub fn block(&mut self, r: Rect) {
+        self.m.hit_rects.push(r.intersect(&self.clip));
     }
 
     /// Total mouse movement since the button was pressed.
@@ -313,10 +327,14 @@ impl<'a> Ui<'a> {
         if !r.hover || r.held || text.is_empty() {
             if self.m.tip_hover.is_some_and(|t| t.0 == r.id) && !r.hover {
                 self.m.tip_hover = None;
+            } else if r.held && r.hover {
+                // A press hides the tooltip until the pointer enters the widget again.
+                self.m.tip_hover = Some((r.id, f64::INFINITY));
             }
             return;
         }
         match self.m.tip_hover {
+            Some((id, since)) if id == r.id && since == f64::INFINITY => {}
             Some((id, since)) if id == r.id => {
                 if self.now - since > 0.55 {
                     self.tip = Some((text.to_string(), at));

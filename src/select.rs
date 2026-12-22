@@ -133,6 +133,12 @@ pub fn open(mode: Mode, req: Request, f: Option<Frozen>) {
     }
 }
 
+/// Lets the user select an area and gives the image to `f`.
+pub fn pick_image(f: impl FnOnce(Image) + 'static) {
+    shot::on_pick(f);
+    open(Mode::Area, Request { action: Some("pick".into()), ..Default::default() }, freeze());
+}
+
 pub fn is_open() -> bool {
     window::find::<Select>().is_some()
 }

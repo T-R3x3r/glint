@@ -19,6 +19,7 @@ pub enum Fill {
     Desktop,
     /// An enlarged and blurred copy of the content.
     Blurred,
+    BlurredDesktop,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -178,18 +179,24 @@ pub fn draw_fill(c: &Canvas, f: &Fill, r: Rect, content: Option<&Image>) {
             None => c.fill(r, crate::capture::desktop_color()),
         },
         Fill::Blurred => match content {
-            Some(i) => {
-                let small = blurred_source(i);
-                let cover = r.cover(small.w as f32, small.h as f32);
-                let cover = Rect::centered(cover.center(), cover.w() * 1.12, cover.h() * 1.12);
-                c.clip(r, || {
-                    c.image(&small, cover, 1.0);
-                    c.fill(r, rgba(0, 0.08));
-                });
-            }
+            Some(i) => draw_blurred(c, i, r),
             None => draw_gradient(c, 0, r),
         },
+        Fill::BlurredDesktop => match desktop() {
+            Some(i) => draw_blurred(c, &i, r),
+            None => c.fill(r, crate::capture::desktop_color()),
+        },
     }
+}
+
+fn draw_blurred(c: &Canvas, img: &Image, r: Rect) {
+    let small = blurred_source(img);
+    let cover = r.cover(small.w as f32, small.h as f32);
+    let cover = Rect::centered(cover.center(), cover.w() * 1.12, cover.h() * 1.12);
+    c.clip(r, || {
+        c.image(&small, cover, 1.0);
+        c.fill(r, rgba(0, 0.08));
+    });
 }
 
 thread_local! {
@@ -365,9 +372,10 @@ pub fn draw_gradient(c: &Canvas, index: u32, r: Rect) {
     }
 }
 
-pub const PLAIN_COLORS: [u32; 18] = [
-    0xffffff, 0xe5e5ea, 0x8e8e93, 0x48484a, 0x1c1c1e, 0x000000, 0xff3b30, 0xff9500, 0xffcc00, 0x34c759, 0x00c7be, 0x30b0c7, 0x32ade6,
-    0x007aff, 0x5856d6, 0xaf52de, 0xff2d55, 0xa2845e,
+/// Two rows of eight colors. The second row has light tones.
+pub const PLAIN_COLORS: [u32; 16] = [
+    0x121214, 0xffffff, 0xe5383b, 0xff7d24, 0xf5a524, 0x178a4c, 0x1583e9, 0x8a35f0, //
+    0x3a3a3d, 0xe8e8ec, 0xf9b8b4, 0xffbf66, 0xffdf85, 0x9be8ae, 0xa3d0ff, 0xd5a8ff,
 ];
 
 pub const RATIOS: [(&str, Option<(f32, f32)>); 9] = [

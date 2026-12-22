@@ -196,6 +196,18 @@ pub fn handle_keys(ui: &mut Ui, id: Id, s: &mut String, layout: Option<&IDWriteT
     changed
 }
 
+/// Replaces the selection with `with`, as if the user typed it.
+pub fn insert(ui: &mut Ui, id: Id, s: &mut String, with: &str) {
+    let mut e = ui.m.edits.get(&id).cloned().unwrap_or_default();
+    let n = len16(s);
+    let (a, b) = (e.caret.min(e.anchor).min(n), e.caret.max(e.anchor).min(n));
+    s.replace_range(byte_at(s, a)..byte_at(s, b), with);
+    e.caret = a + len16(with);
+    e.anchor = e.caret;
+    e.blink_at = ui.now;
+    ui.m.edits.insert(id, e);
+}
+
 /// Applies mouse input. `p` is the mouse position relative to the layout.
 pub fn handle_mouse(ui: &mut Ui, id: Id, r: &Resp, s: &str, l: &IDWriteTextLayout, p: Pt) {
     if !(r.pressed || r.held) {

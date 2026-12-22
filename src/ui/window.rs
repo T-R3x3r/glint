@@ -155,6 +155,7 @@ thread_local! {
 
 const CLASS: PCWSTR = w!("GlintWindow");
 const TIMER_WAKE: usize = 1;
+const TIMER_HEADLESS: usize = 2;
 
 pub fn count() -> usize {
     WINDOWS.with(|m| m.borrow().len())
@@ -303,6 +304,13 @@ pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
             opts: opts.clone(),
         });
         WINDOWS.with(|m| m.borrow_mut().insert(hwnd.0 as isize, win.clone()));
+        if opts.kind == Kind::App {
+            // The caption area belongs to the client area. `opts.rect` is the visible area, but
+            // the system keeps an invisible resize border at the left, the right and the bottom.
+            let b = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+            let (x, y, w, h) = (r.l as i32 - b, r.t as i32, r.w() as i32 + 2 * b, r.h() as i32 + b);
+            let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         super::drop::register(hwnd);
         win.sync_mouse();
         win.frame();
@@ -356,14 +364,9 @@ impl WinCore {
     }
     pub fn invalidate(&self) {
         if testing::headless() {
-            let h = self.hwnd.0 as isize;
+            // Hidden windows get no paint messages.
             if !self.queued.replace(true) {
-                app::defer(move || {
-                    if let Some(w) = get(h) {
-                        w.queued.set(false);
-                        w.frame();
-                    }
-                });
+                unsafe { SetTimer(Some(self.hwnd), TIMER_HEADLESS, 10, None) };
             }
             return;
         }
@@ -768,6 +771,12 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         WM_ERASEBKGND => Some(LRESULT(1)),
         WM_TIMER if wp.0 == TIMER_WAKE => {
             let _ = KillTimer(Some(h), TIMER_WAKE);
+            win.frame();
+            zero
+        }
+        WM_TIMER if wp.0 == TIMER_HEADLESS => {
+            let _ = KillTimer(Some(h), TIMER_HEADLESS);
+            win.queued.set(false);
             win.frame();
             zero
         }

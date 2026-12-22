@@ -204,6 +204,12 @@ pub fn run(c: &Command) {
             };
             w.inject(|i| i.keys.push(k));
         }
+        "close" => {
+            if !w.event(crate::ui::window::Event::Close) {
+                w.close();
+            }
+            w.invalidate();
+        }
         "text" => {
             let t = c.get("text").unwrap_or("").to_string();
             w.inject(|i| i.text = t);

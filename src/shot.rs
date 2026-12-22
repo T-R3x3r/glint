@@ -29,7 +29,21 @@ pub fn steps(action: Option<&str>, video: bool) -> AfterCapture {
     }
 }
 
+thread_local! {
+    static PICK: std::cell::RefCell<Option<Box<dyn FnOnce(Image)>>> = const { std::cell::RefCell::new(None) };
+}
+/// Sets the receiver for the next capture with the action "pick".
+pub fn on_pick(f: impl FnOnce(Image) + 'static) {
+    PICK.with(|p| *p.borrow_mut() = Some(Box::new(f)));
+}
+
 pub fn deliver(shot: Shot, action: Option<&str>) {
+    if action == Some("pick") {
+        if let Some(f) = PICK.with(|p| p.borrow_mut().take()) {
+            f(shot.img);
+        }
+        return;
+    }
     util::play(util::Sound::Shutter);
     let s = settings::get();
     let mut img = shot.img;

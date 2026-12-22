@@ -9,6 +9,7 @@ pub struct ImageData {
     pub h: u32,
     pub px: Vec<u8>,
     pub id: u64,
+    alpha: std::sync::OnceLock<bool>,
 }
 
 #[derive(Clone)]
@@ -26,7 +27,7 @@ impl std::ops::Deref for Image {
 impl Image {
     pub fn new(w: u32, h: u32, px: Vec<u8>) -> Image {
         debug_assert_eq!(px.len(), (w * h * 4) as usize);
-        Image(Arc::new(ImageData { w, h, px, id: NEXT_ID.fetch_add(1, Ordering::Relaxed) }))
+        Image(Arc::new(ImageData { w, h, px, id: NEXT_ID.fetch_add(1, Ordering::Relaxed), alpha: Default::default() }))
     }
     pub fn solid(w: u32, h: u32, c: Color) -> Image {
         let q = |v: f32| (v * c.a * 255.0).round() as u8;
@@ -74,6 +75,10 @@ impl Image {
         self.px.chunks_exact(4).any(|p| p[3] != 255)
     }
     /// Straight-alpha RGBA bytes, for file encoders.
+    /// Same as `has_alpha`, but the result is stored for the next call.
+    pub fn maybe_alpha(&self) -> bool {
+        *self.alpha.get_or_init(|| self.has_alpha())
+    }
     pub fn to_rgba(&self) -> Vec<u8> {
         let mut out = vec![0u8; self.px.len()];
         for (d, s) in out.chunks_exact_mut(4).zip(self.px.chunks_exact(4)) {

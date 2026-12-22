@@ -1,0 +1,1558 @@
+//! The annotation window: tool bar, side bar, bottom bar and all commands.
+
+use super::crop::Crop;
+use super::doc::*;
+use super::picker::{panel, ColorPop, Pick};
+use super::render::{self, *};
+use super::side::{self, Side};
+use super::{background, project};
+use crate::gfx::*;
+use crate::history::{self, Entry, Media};
+use crate::shot::SendBox;
+use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
+use crate::ui::*;
+use crate::{app, clipboard, files, ocr, pin, quick, settings, share, shot, toast, util};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+pub const BAR: f32 = 52.0;
+pub const FOOT: f32 = 50.0;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tool {
+    Select,
+    Rect,
+    RectFill,
+    Ellipse,
+    Line,
+    Arrow,
+    Text,
+    Redact,
+    Spotlight,
+    Counter,
+    Pencil,
+    Highlight,
+}
+pub struct ToolInfo {
+    pub tool: Tool,
+    pub name: &'static str,
+    pub icon: &'static str,
+    tip: &'static str,
+    key: char,
+}
+const fn ti(tool: Tool, name: &'static str, icon: &'static str, tip: &'static str, key: char) -> ToolInfo {
+    ToolInfo { tool, name, icon, tip, key }
+}
+pub const TOOLS: [ToolInfo; 12] = [
+    ti(Tool::Select, "select", "f-cursor", "Select\tV", 'V'),
+    ti(Tool::Rect, "rect", "square", "Rectangle\tR", 'R'),
+    ti(Tool::RectFill, "rect-fill", "f-square", "Filled Rectangle\tF", 'F'),
+    ti(Tool::Ellipse, "ellipse", "circle", "Ellipse\tE", 'E'),
+    ti(Tool::Line, "line", "slash", "Line\tL", 'L'),
+    ti(Tool::Arrow, "arrow", "arrow-down-left", "Arrow\tA", 'A'),
+    ti(Tool::Text, "text", "f-text", "Text\tT", 'T'),
+    ti(Tool::Redact, "redact", "f-pixelate", "Pixelate / Blur\tX", 'X'),
+    ti(Tool::Spotlight, "spotlight", "f-spotlight", "Spotlight\tS", 'S'),
+    ti(Tool::Counter, "counter", "f-counter", "Counter\tN", 'N'),
+    ti(Tool::Pencil, "pencil", "pencil", "Pencil\tP", 'P'),
+    ti(Tool::Highlight, "highlight", "f-highlighter", "Highlighter\tH", 'H'),
+];
+
+/// Stroke widths in units of the original screen.
+pub const WIDTHS: [f32; 6] = [2.0, 3.0, 4.0, 6.0, 9.0, 14.0];
+const TEXT_SIZES: [f32; 12] = [12.0, 14.0, 16.0, 20.0, 24.0, 28.0, 36.0, 48.0, 64.0, 80.0, 96.0, 128.0];
+const ZOOMS: [f32; 7] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0];
+
+pub enum Gesture {
+    None,
+    Draw { id: Option<u32>, from: Pt },
+    Move { from: Pt, objs: Vec<Obj>, moved: bool, dup: bool },
+    Handle { h: Handle, obj: Obj },
+    Marquee { from: Pt, keep: Vec<u32> },
+    Pan { pan: Pt },
+    /// Highlights text from the start position to the pointer.
+    Smart { id: u32, from: Pt },
+}
+
+pub enum Pop {
+    None,
+    Color(ColorPop),
+    Width,
+    Style,
+    Size(String, String),
+    Emoji,
+}
+
+pub struct Editor {
+    pub st: State,
+    last: State,
+    undo: Vec<State>,
+    redo: Vec<State>,
+    saved: State,
+    pub entry: Entry,
+    /// The file that the user opened from outside the history.
+    origin: Option<PathBuf>,
+    pub tool: Tool,
+    pub sel: Vec<u32>,
+    pub edit: Option<u32>,
+    /// Screen pixels for each image pixel.
+    pub zoom: f32,
+    pub fit: bool,
+    /// The output position in the center of the view.
+    pub pan: Pt,
+    pub gesture: Gesture,
+    pub crop: Option<Crop>,
+    pub side: Option<Side>,
+    pub pop: Pop,
+    pub lines: Option<Vec<ocr::Line>>,
+    lines_for: u64,
+    pub drop_at: Option<Pt>,
+    pub dropper: Option<bool>,
+    confirm: bool,
+    anchors: [Rect; 3],
+    pub paste_shift: f32,
+    /// The image itself is not stored yet.
+    fresh: bool,
+}
+
+thread_local! {
+    /// Objects that the user copied, with their pictures.
+    static COPIED: RefCell<Vec<(Obj, Option<Image>)>> = const { RefCell::new(vec![]) };
+}
+
+pub fn open_state(st: State, entry: Entry, origin: Option<PathBuf>, dirty: bool) {
+    let m = window::monitor_at(window::cursor_pos());
+    let s = m.scale;
+    let cfg = settings::get();
+    let side_w = if cfg.bg_open { side::WIDTH } else { 0.0 };
+    let (ow, oh) = st.output_size();
+    let (cw, ch) = (ow as f32 / s + 84.0 + side_w, oh as f32 / s + BAR + FOOT + 84.0);
+    let (mw, mh) = (m.work.w() / s, m.work.h() / s);
+    let min_w = 1130.0f32.min(mw - 20.0);
+    let w = cw.clamp(min_w, (mw * 0.9).max(min_w)) * s;
+    let h = ch.clamp(560.0f32.min(mh - 20.0), mh * 0.9) * s;
+    let r = Rect::centered(m.work.center(), w, h);
+    let cascade = window::all().iter().filter(|w| w.is::<Editor>()).count() as f32 * 28.0 * s;
+    let r = r.offset(cascade, cascade).clamp_into(&m.work).round();
+    let side = cfg.bg_open.then(|| Side::new(false));
+    let tool = TOOLS.iter().find(|t| t.name == cfg.tool).map_or(Tool::Arrow, |t| t.tool);
+    let ed = Editor {
+        last: st.clone(),
+        saved: st.clone(),
+        st,
+        undo: vec![],
+        redo: vec![],
+        entry,
+        origin,
+        tool,
+        sel: vec![],
+        edit: None,
+        zoom: 1.0,
+        fit: true,
+        pan: Pt::default(),
+        gesture: Gesture::None,
+        crop: None,
+        side,
+        pop: Pop::None,
+        lines: None,
+        lines_for: 0,
+        drop_at: None,
+        dropper: None,
+        confirm: false,
+        anchors: [Rect::EMPTY; 3],
+        paste_shift: 0.0,
+        fresh: dirty,
+    };
+    let o = Opts { min: (1000, 460), topmost: cfg.annotate_top, ..Opts::app("Annotate - Glint", r) };
+    if let Err(e) = window::open(o, Box::new(ed)) {
+        crate::log!("annotation window: {e}");
+    }
+}
+
+/// Finds the open editor for a history entry.
+pub fn find_open(id: &str) -> Option<Win> {
+    window::all().into_iter().find(|w| w.is::<Editor>() && w.with::<Editor, _>(|e| e.entry.id == id).unwrap_or(false))
+}
+
+impl Editor {
+    /// The tool whose options are visible: that of the selected object, or the active one.
+    pub fn kind(&self) -> Tool {
+        let Some(o) = self.sel.first().and_then(|i| self.st.obj(*i)) else { return self.tool };
+        match o.shape {
+            Shape::Rect { filled: false, .. } => Tool::Rect,
+            Shape::Rect { filled: true, .. } => Tool::RectFill,
+            Shape::Ellipse { .. } => Tool::Ellipse,
+            Shape::Line { .. } => Tool::Line,
+            Shape::Arrow { .. } => Tool::Arrow,
+            Shape::Text { .. } => Tool::Text,
+            Shape::Redact { .. } => Tool::Redact,
+            Shape::Spotlight { .. } => Tool::Spotlight,
+            Shape::Counter { .. } => Tool::Counter,
+            Shape::Pencil { .. } => Tool::Pencil,
+            Shape::Highlight { .. } => Tool::Highlight,
+            Shape::Picture { .. } => Tool::Select,
+        }
+    }
+    pub fn color(&self) -> Color {
+        let kind = self.kind();
+        if let Some(o) = self.sel.first().and_then(|i| self.st.obj(*i)) {
+            return o.color;
+        }
+        let s = settings::get();
+        match kind {
+            Tool::Highlight => s.hl_color,
+            Tool::Redact => s.redact_color,
+            _ => s.color,
+        }
+    }
+    /// The stroke width for new objects in image pixels.
+    pub fn stroke(&self) -> f32 {
+        settings::get().stroke * self.st.doc.scale
+    }
+
+    pub fn set_tool(&mut self, t: Tool) {
+        self.end_edit();
+        self.tool = t;
+        self.sel.clear();
+        self.pop = Pop::None;
+        self.dropper = None;
+        let name = TOOLS.iter().find(|x| x.tool == t).map_or("arrow", |x| x.name);
+        settings::update(|s| s.tool = name.into());
+        if t == Tool::Highlight {
+            self.read_lines();
+        }
+    }
+
+    /// Finds the text lines for the highlighter in the background.
+    fn read_lines(&mut self) {
+        if self.lines_for == self.st.base.id || !settings::get().smart_highlight {
+            return;
+        }
+        self.lines_for = self.st.base.id;
+        self.lines = None;
+        let (img, scale, id) = (self.st.base.clone(), self.st.doc.scale, self.entry.id.clone());
+        std::thread::spawn(move || {
+            util::com_thread();
+            let v = ocr::lines(&img, scale);
+            let base = img.id;
+            app::post(move || {
+                if let (Some(w), Ok(v)) = (find_open(&id), v) {
+                    w.with::<Editor, _>(|e| {
+                        if e.lines_for == base {
+                            e.lines = Some(v);
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    pub fn set_color(&mut self, c: Color) {
+        let kind = self.kind();
+        for id in self.sel.clone() {
+            if let Some(o) = self.st.obj_mut(id) {
+                o.color = c;
+            }
+        }
+        settings::update(|s| match kind {
+            Tool::Highlight => s.hl_color = c,
+            Tool::Redact => s.redact_color = c,
+            _ => s.color = c,
+        });
+    }
+    /// Sets the stroke width, or the text size, to one of six steps.
+    fn set_step(&mut self, n: usize) {
+        let k = self.st.doc.scale;
+        if self.kind() == Tool::Text {
+            self.set_text_size([14.0, 20.0, 28.0, 36.0, 48.0, 64.0][n]);
+            return;
+        }
+        for id in self.sel.clone() {
+            if let Some(o) = self.st.obj_mut(id) {
+                o.width = WIDTHS[n] * k;
+            }
+        }
+        settings::update(|s| s.stroke = WIDTHS[n]);
+    }
+    fn set_text_size(&mut self, v: f32) {
+        let k = self.st.doc.scale;
+        for id in self.sel.clone().into_iter().chain(self.edit) {
+            if let Some(Shape::Text { size, .. }) = self.st.obj_mut(id).map(|o| &mut o.shape) {
+                *size = v * k;
+            }
+        }
+        settings::update(|s| s.text_size = v);
+    }
+    /// Changes the style of the selection and the default for new objects.
+    fn set_style(&mut self, n: u32) {
+        for id in self.sel.clone().into_iter().chain(self.edit) {
+            match self.st.obj_mut(id).map(|o| &mut o.shape) {
+                Some(Shape::Arrow { style, .. } | Shape::Text { style, .. } | Shape::Counter { style, .. }) => *style = n,
+                Some(Shape::Redact { mode, .. }) => *mode = REDACTS[n as usize].0,
+                Some(Shape::Spotlight { ellipse, .. }) => *ellipse = n == 1,
+                Some(Shape::Rect { filled, .. } | Shape::Ellipse { filled, .. }) => *filled = n == 1,
+                _ => {}
+            }
+        }
+        let kind = self.kind();
+        settings::update(|s| match kind {
+            Tool::Arrow => s.arrow_style = n,
+            Tool::Text => s.text_style = n,
+            Tool::Counter => s.counter_style = n,
+            Tool::Redact => s.redact_mode = n,
+            Tool::Spotlight => s.spot_ellipse = n == 1,
+            Tool::Ellipse => s.ellipse_fill = n == 1,
+            _ => {}
+        });
+    }
+    fn style(&self) -> u32 {
+        let s = settings::get();
+        match self.sel.first().and_then(|i| self.st.obj(*i)).map(|o| &o.shape) {
+            Some(Shape::Arrow { style, .. } | Shape::Text { style, .. } | Shape::Counter { style, .. }) => *style,
+            Some(Shape::Redact { mode, .. }) => REDACTS.iter().position(|r| r.0 == *mode).unwrap_or(0) as u32,
+            Some(Shape::Spotlight { ellipse, .. }) => *ellipse as u32,
+            Some(Shape::Rect { filled, .. } | Shape::Ellipse { filled, .. }) => *filled as u32,
+            _ => match self.kind() {
+                Tool::Arrow => s.arrow_style,
+                Tool::Text => s.text_style,
+                Tool::Counter => s.counter_style,
+                Tool::Redact => s.redact_mode,
+                Tool::Spotlight => s.spot_ellipse as u32,
+                Tool::Ellipse => s.ellipse_fill as u32,
+                _ => 0,
+            },
+        }
+    }
+    fn strength(&self) -> f32 {
+        match self.sel.first().and_then(|i| self.st.obj(*i)).map(|o| &o.shape) {
+            Some(Shape::Redact { strength, .. }) => *strength,
+            _ if self.kind() == Tool::Spotlight => self.st.doc.dim,
+            _ => settings::get().redact_strength,
+        }
+    }
+    fn set_strength(&mut self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        if self.kind() == Tool::Spotlight {
+            self.st.doc.dim = v;
+            settings::update(|s| s.spotlight_dim = v);
+            return;
+        }
+        for id in self.sel.clone() {
+            if let Some(Shape::Redact { strength, .. }) = self.st.obj_mut(id).map(|o| &mut o.shape) {
+                *strength = v;
+            }
+        }
+        settings::update(|s| s.redact_strength = v);
+    }
+
+    /// Ends the text input. A text without characters is deleted.
+    pub fn end_edit(&mut self) {
+        if let Some(id) = self.edit.take() {
+            let empty = matches!(self.st.obj(id).map(|o| &o.shape), Some(Shape::Text { text, .. }) if text.trim().is_empty());
+            if empty {
+                self.st.doc.objs.retain(|o| o.id != id);
+                self.sel.retain(|s| *s != id);
+            }
+            if matches!(self.pop, Pop::Emoji) {
+                self.pop = Pop::None;
+            }
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.st != self.saved || self.fresh
+    }
+
+    fn step_history(&mut self, back: bool) {
+        self.end_edit();
+        let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
+        if let Some(s) = from.pop() {
+            to.push(std::mem::replace(&mut self.st, s));
+            self.last = self.st.clone();
+            let st = &self.st;
+            self.sel.retain(|i| st.obj(*i).is_some());
+        }
+    }
+    /// Adds an undo step when a change is complete.
+    fn track(&mut self, ui: &Ui) {
+        let busy = ui.i.down || self.edit.is_some() || !matches!(self.gesture, Gesture::None) || self.crop.is_some();
+        if !busy && self.st != self.last {
+            self.undo.push(std::mem::replace(&mut self.last, self.st.clone()));
+            self.redo.clear();
+            if self.undo.len() > 120 {
+                self.undo.remove(0);
+            }
+        }
+    }
+
+    // --- Commands ---
+
+    pub fn delete_selection(&mut self) {
+        let sel = std::mem::take(&mut self.sel);
+        let had_picture = self.st.doc.objs.iter().any(|o| sel.contains(&o.id) && matches!(o.shape, Shape::Picture { .. }));
+        self.st.doc.objs.retain(|o| !sel.contains(&o.id));
+        if had_picture {
+            self.st.fit_area();
+        }
+    }
+    /// Copies objects with their pictures. The new objects are selected.
+    fn insert(&mut self, objs: Vec<(Obj, Option<Image>)>, shift: f32) {
+        self.sel.clear();
+        for (o, img) in objs {
+            let mut o = o.moved(pt(shift, shift));
+            if let (Shape::Picture { img: slot, .. }, Some(i)) = (&mut o.shape, img) {
+                *slot = self.st.pics.iter().position(|p| p.id == i.id).unwrap_or_else(|| {
+                    self.st.pics.push(i);
+                    self.st.pics.len() - 1
+                });
+            }
+            let id = self.st.add(o.shape, o.color, o.width);
+            self.sel.push(id);
+        }
+    }
+    fn selected(&self) -> Vec<(Obj, Option<Image>)> {
+        let pic = |o: &Obj| if let Shape::Picture { img, .. } = o.shape { self.st.pics.get(img).cloned() } else { None };
+        self.st.doc.objs.iter().filter(|o| self.sel.contains(&o.id)).map(|o| (o.clone(), pic(o))).collect()
+    }
+    fn duplicate(&mut self) {
+        let v = self.selected();
+        self.insert(v, 14.0 * self.st.doc.scale);
+    }
+    fn paste(&mut self) {
+        let own = COPIED.with(|c| c.borrow().clone());
+        if !own.is_empty() {
+            self.paste_shift += 14.0 * self.st.doc.scale;
+            return self.insert(own, self.paste_shift);
+        }
+        match clipboard::read_media() {
+            Some(clipboard::Pasted::Files(v)) => self.add_files(&v, None),
+            Some(clipboard::Pasted::Image(i)) => self.add_picture(i, None),
+            None => {
+                if let Some(t) = clipboard::read_text().filter(|t| !t.trim().is_empty()) {
+                    let at = self.st.doc.area.center();
+                    let s = settings::get();
+                    let shape = Shape::Text {
+                        at,
+                        text: t.trim().replace("\r\n", "\n"),
+                        style: s.text_style,
+                        size: s.text_size * self.st.doc.scale,
+                        wrap: None,
+                        area: Rect::EMPTY,
+                    };
+                    let id = self.st.add(shape, s.color, 0.0);
+                    self.sel = vec![id];
+                }
+            }
+        }
+    }
+    /// Adds an image. Without a position it goes below the current image.
+    pub fn add_picture(&mut self, img: Image, at: Option<Pt>) {
+        self.end_edit();
+        let a = self.st.doc.area;
+        let id = match at {
+            Some(p) if a.inset2(a.w() * 0.14, a.h() * 0.14).contains(p) => self.st.place(img, p),
+            Some(p) => {
+                let right = (p.x - a.r) / a.w() > (p.y - a.b) / a.h();
+                self.st.append(img, !right)
+            }
+            None => self.st.append(img, true),
+        };
+        self.tool = Tool::Select;
+        self.sel = vec![id];
+        self.fit = true;
+    }
+    pub fn add_files(&mut self, v: &[PathBuf], at: Option<Pt>) {
+        for p in v {
+            match files::load(p) {
+                Ok(i) => self.add_picture(i, at),
+                Err(e) => {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    app::defer(move || toast::error(&format!("{name} could not be opened"), &e));
+                }
+            }
+        }
+    }
+    fn reorder(&mut self, front: bool) {
+        let sel = &self.sel;
+        let (mut a, mut b): (Vec<Obj>, Vec<Obj>) = self.st.doc.objs.drain(..).partition(|o| sel.contains(&o.id));
+        self.st.doc.objs = if front {
+            b.append(&mut a);
+            b
+        } else {
+            a.append(&mut b);
+            a
+        };
+    }
+
+    pub fn turn(&mut self, n: usize) {
+        self.end_edit();
+        match n {
+            0 => self.st.turn(3),
+            1 => self.st.turn(1),
+            2 => self.st.flip(true),
+            _ => self.st.flip(false),
+        }
+    }
+
+    /// Opens or closes the background side bar.
+    fn toggle_side(&mut self, ui: &mut Ui) {
+        let open = self.side.is_none();
+        settings::update(|s| s.bg_open = open);
+        if !open {
+            self.side = None;
+            return;
+        }
+        let h = ui.win;
+        ui.defer(move || {
+            let s = Side::new(false);
+            if let Some(w) = window::get(h) {
+                w.with::<Editor, _>(|e| {
+                    e.side = Some(s);
+                    e.fit = true;
+                });
+            }
+        });
+    }
+
+    // --- Tool bar ---
+
+    fn toolbar(&mut self, ui: &mut Ui) {
+        let th = ui.th;
+        let bar = rect(0.0, 0.0, ui.size.w(), BAR);
+        ui.c.fill(bar, th.bar);
+        ui.c.fill(rect(0.0, BAR - 1.0, bar.w(), 1.0), th.line);
+        ui.caption(bar);
+        let cw = caption_buttons(ui, bar);
+        let mut right = rect(0.0, 0.0, bar.w() - cw - 10.0, BAR);
+        let cy = BAR / 2.0;
+
+        let done = right.cut_r(66.0);
+        let o = ui.button(id("done"), Rect::centered(done.center(), 62.0, 30.0), "Done", Kind::Primary);
+        ui.tooltip(&o, done, "Save the changes and copy\tCtrl+S");
+        if o.clicked {
+            self.finish(ui, true);
+        }
+        right.cut_r(8.0);
+        let b = right.cut_r(84.0);
+        let o = ui.button(id("save-as"), Rect::centered(b.center(), 82.0, 30.0), "Save as...", Kind::Normal);
+        ui.tooltip(&o, b, "Save as\tCtrl+Shift+S");
+        if o.clicked {
+            self.save_as(ui, ui.i.alt);
+        }
+
+        let mut x = 14.0;
+        let mut round = |ui: &mut Ui, name: &str, b: IconBtn| {
+            let r = rect(x, cy - 15.0, 38.0, 30.0);
+            x += 45.0;
+            (ui.icon_button(id(name), r, b.bg().size(17.0)), r)
+        };
+        if round(ui, "crop", ib("crop", "Crop and Resize\tC")).0.clicked {
+            self.start_crop();
+        }
+        let (o, r) = round(ui, "add-image", ib("image-plus", "Add Image\tI"));
+        if o.clicked {
+            self.image_menu(ui, r);
+        }
+        if round(ui, "background", ib("f-bg", "Background\tB").on(self.side.is_some())).0.clicked {
+            self.toggle_side(ui);
+        }
+        if let Some(n) = ui.menu_pick(id("add-image")) {
+            self.image_menu_pick(ui, n);
+        }
+        x += 3.0;
+
+        // The tools
+        // The widest set of option chips needs 188 units next to the tools.
+        let step = ((right.r - 12.0 - 188.0 - 14.0 - 4.0 - x) / TOOLS.len() as f32).clamp(28.0, 38.0).floor();
+        let group = rect(x, cy - 16.0, step * TOOLS.len() as f32 + 4.0, 32.0);
+        ui.c.fill_round(group, 16.0, th.ctl);
+        let sel = TOOLS.iter().position(|t| t.tool == self.tool).unwrap_or(0);
+        let pos = ui.anim(id("tool-pos"), sel as f32, 34.0);
+        ui.c.fill_round(rect(group.l + 2.0 + step * pos, group.t + 2.0, step, 28.0), 14.0, th.accent);
+        for (i, t) in TOOLS.iter().enumerate() {
+            let r = rect(group.l + 2.0 + step * i as f32, group.t + 2.0, step, 28.0);
+            let o = ui.interact(idn("tool", i), r);
+            let on = (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0);
+            if o.h > 0.01 && on < 0.5 {
+                ui.c.fill_round(r.inset(1.0), 13.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h));
+            }
+            if i > 0 {
+                let k = 1.0 - (1.0 - (pos - i as f32 + 0.5).abs()).clamp(0.0, 1.0);
+                ui.c.fill(rect(r.l - 0.5, cy - 7.0, 1.0, 14.0), th.line.alpha(th.line.a * k));
+            }
+            let size = match t.tool {
+                Tool::Select | Tool::Counter | Tool::Spotlight => 17.0,
+                Tool::Rect | Tool::Ellipse | Tool::RectFill => 15.0,
+                _ => 16.5,
+            };
+            ui.c.icon_w(t.icon, r, size, th.text.mix(Color::WHITE, on), 2.2);
+            ui.tooltip(&o, r, t.tip);
+            if o.clicked {
+                self.set_tool(t.tool);
+            }
+        }
+        x = group.r + 14.0;
+        self.options(ui, x, cy);
+    }
+
+    /// The color, width and style menus next to the tools.
+    fn options(&mut self, ui: &mut Ui, mut x: f32, cy: f32) {
+        let th = ui.th;
+        let kind = self.kind();
+        let picture = matches!(self.sel.first().and_then(|i| self.st.obj(*i)).map(|o| &o.shape), Some(Shape::Picture { .. }));
+        if kind == Tool::Select && self.sel.is_empty() || picture {
+            return;
+        }
+        let mut chip = |ui: &mut Ui, name: &str, w: f32, tip: &str| {
+            let r = rect(x, cy - 15.0, w, 30.0);
+            x += w + 8.0;
+            let o = ui.interact(id(name), r);
+            ui.c.fill_round(r, 15.0, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p));
+            ui.c.icon("chevron-down", rect(r.r - 19.0, r.t + 0.5, 12.0, 30.0), 11.0, th.text2);
+            ui.tooltip(&o, r, tip);
+            (o, Rect { r: r.r - 17.0, ..r })
+        };
+        let style = self.style();
+        let has_color = !matches!(kind, Tool::Spotlight) && !(kind == Tool::Redact && style != 3);
+        if has_color {
+            let c = self.color();
+            let (o, r) = chip(ui, "opt-color", 50.0, "Color");
+            self.anchors[0] = r;
+            let at = pt(r.center().x + 1.0, cy);
+            ui.c.circle(at, 8.5, c);
+            ui.c.stroke_circle(at, 8.0, 1.0, if th.dark { rgba(0xffffff, 0.22) } else { rgba(0, 0.15) });
+            if o.pressed {
+                self.pop = if matches!(self.pop, Pop::Color(_)) { Pop::None } else { Pop::Color(ColorPop::new(c, true)) };
+            }
+        }
+        if kind == Tool::Text {
+            let k = self.st.doc.scale;
+            let size = match self.sel.first().and_then(|i| self.st.obj(*i)).map(|o| &o.shape) {
+                Some(Shape::Text { size, .. }) => size / k,
+                _ => settings::get().text_size,
+            };
+            let (o, r) = chip(ui, "opt-size", 68.0, "Text Size\t1 - 6");
+            ui.c.text(&format!("{size:.0} pt"), Rect { l: r.l + 2.0, ..r }, &ts(13.0, th.text).w(500).center());
+            if o.pressed {
+                let items = TEXT_SIZES.iter().map(|s| MenuItem::new(&format!("{s:.0} pt")).check((s - size).abs() < 0.6)).collect();
+                ui.open_menu(id("opt-size"), Rect { r: r.r + 17.0, ..r }, items, 90.0);
+            }
+            if let Some(n) = ui.menu_pick(id("opt-size")) {
+                self.set_text_size(TEXT_SIZES[n]);
+            }
+        } else if !matches!(kind, Tool::Redact | Tool::Spotlight | Tool::RectFill) && !(kind == Tool::Ellipse && style == 1) {
+            let (o, r) = chip(ui, "opt-width", 50.0, "Size\t1 - 6");
+            self.anchors[1] = r;
+            let k = self.st.doc.scale;
+            let w = self.sel.first().and_then(|i| self.st.obj(*i)).map_or(settings::get().stroke, |o| o.width / k);
+            let c = pt(r.center().x + 1.0, cy);
+            ui.c.line(c + pt(-5.0, 5.0), c + pt(5.0, -5.0), (w * 0.55 + 0.7).clamp(1.4, 6.5), th.text);
+            if o.pressed {
+                self.pop = if matches!(self.pop, Pop::Width) { Pop::None } else { Pop::Width };
+            }
+        }
+        let tip = match kind {
+            Tool::Arrow => "Arrow Style",
+            Tool::Text => "Text Style",
+            Tool::Redact => "Type and Intensity",
+            Tool::Spotlight => "Form and Intensity",
+            Tool::Counter => "Number Style",
+            Tool::Ellipse => "Outline or Filled",
+            _ => "",
+        };
+        if !tip.is_empty() {
+            let (o, r) = chip(ui, "opt-style", 50.0, tip);
+            self.anchors[2] = r;
+            let q = Rect::centered(pt(r.center().x + 1.0, cy), 18.0, 18.0);
+            match kind {
+                Tool::Arrow => arrow_icon(ui.c, q.inset(1.0), style, th.text, 1.7),
+                Tool::Text => {
+                    let l = text_look(style);
+                    ui.c.text("A", q.inset(-4.0), &ts(16.0, th.text).w(l.weight).font(l.family).center());
+                }
+                Tool::Redact => ui.c.icon(REDACTS[style as usize % 4].2, q, 16.0, th.text),
+                Tool::Spotlight => ui.c.icon(if style == 1 { "circle" } else { "square-round-corner" }, q, 15.0, th.text),
+                Tool::Ellipse => ui.c.icon(if style == 1 { "f-circle" } else { "circle" }, q, 15.0, th.text),
+                _ => {
+                    let s = ["123", "ABC", "abc", "I II"][style as usize % 4];
+                    ui.c.text(s, q.inset(-6.0), &ts(11.5, th.text).w(700).center());
+                }
+            }
+            if o.pressed {
+                self.pop = if matches!(self.pop, Pop::Style) { Pop::None } else { Pop::Style };
+            }
+        }
+        if kind == Tool::Highlight {
+            let r = rect(x, cy - 15.0, 34.0, 30.0);
+            let on = settings::get().smart_highlight;
+            if ui.icon_button(id("smart"), r, ib("scan-text", "Snap to Text\tHold Ctrl to draw freely").bg().on(on)).clicked {
+                settings::update(|s| s.smart_highlight = !on);
+                self.lines_for = 0;
+                self.lines = None;
+                self.read_lines();
+            }
+        }
+    }
+
+    fn popovers(&mut self, ui: &mut Ui) {
+        let th = ui.th;
+        let esc = ui.key(VK_ESCAPE, "");
+        let mut pop = std::mem::replace(&mut self.pop, Pop::None);
+        let keep = match &mut pop {
+            Pop::None => return,
+            Pop::Color(p) => {
+                let typing = ui.m.focus.is_some() && self.edit.is_none();
+                match p.ui(ui, self.anchors[0], self.color()) {
+                    Pick::Color(c) => {
+                        self.set_color(c);
+                        true
+                    }
+                    Pick::Dropper => {
+                        self.dropper = Some(false);
+                        false
+                    }
+                    Pick::Close => false,
+                    Pick::None => !esc || typing,
+                }
+            }
+            Pop::Width => {
+                let a = self.anchors[1];
+                let r = rect(a.center().x - 26.0, a.b + 7.0, 52.0, 6.0 * 36.0 + 12.0).clamp_into(&ui.size.inset(8.0));
+                let k = self.st.doc.scale;
+                let cur = self.sel.first().and_then(|i| self.st.obj(*i)).map_or(settings::get().stroke, |o| o.width / k);
+                let mut pick = None;
+                ui.popover(r, |ui| {
+                    ui.block(r);
+                    panel(ui, r, 14.0);
+                    for (i, w) in WIDTHS.iter().enumerate() {
+                        let q = rect(r.l + 6.0, r.t + 6.0 + 36.0 * i as f32, 40.0, 36.0);
+                        let o = ui.interact(idn("width", i), q);
+                        let on = (cur - w).abs() < 0.4;
+                        ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h).mix(th.accent, on as u32 as f32));
+                        let c = q.center();
+                        ui.c.line(c + pt(-9.0, 0.0), c + pt(9.0, 0.0), (w * 0.85 + 0.3).min(11.0), if on { Color::WHITE } else { th.text });
+                        if o.clicked {
+                            pick = Some(i);
+                        }
+                    }
+                });
+                if let Some(n) = pick {
+                    self.set_step(n);
+                }
+                pick.is_none() && !esc && !(ui.pressed_outside(r) && !a.contains(ui.i.mouse))
+            }
+            Pop::Style => self.style_popover(ui) && !esc,
+            Pop::Size(w, h) => {
+                let a = rect(110.0, ui.size.h() - FOOT, 90.0, FOOT);
+                let r = rect(a.l - 60.0, a.t - 196.0, 236.0, 190.0).clamp_into(&ui.size.inset(8.0));
+                let mut apply = None;
+                let area = self.st.doc.area;
+                ui.popover(r, |ui| {
+                    ui.block(r);
+                    panel(ui, r, 14.0);
+                    let b = r.inset(16.0);
+                    ui.c.text("Resize Image", rect(b.l, b.t - 2.0, b.w(), 20.0), &ts(13.0, th.text).w(600));
+                    let fw = (b.w() - 26.0) / 2.0;
+                    let y = b.t + 28.0;
+                    let st = ts(13.0, th.text).center();
+                    let (cw, s1, _) = ui.text_field(id("rw"), rect(b.l, y, fw, 30.0), w, "", Some(st));
+                    let (ch, s2, _) = ui.text_field(id("rh"), rect(b.r - fw, y, fw, 30.0), h, "", Some(st));
+                    ui.c.icon("link", rect(b.l + fw, y, 26.0, 30.0), 13.0, th.text3);
+                    let k = area.w() / area.h().max(1.0);
+                    if let (true, Ok(v)) = (cw, w.trim().parse::<f32>()) {
+                        *h = format!("{:.0}", (v / k).round());
+                    }
+                    if let (true, Ok(v)) = (ch, h.trim().parse::<f32>()) {
+                        *w = format!("{:.0}", (v * k).round());
+                    }
+                    let y = y + 40.0;
+                    let pw = (b.w() - 18.0) / 4.0;
+                    for (i, p) in [25, 50, 75, 200].iter().enumerate() {
+                        let q = rect(b.l + (pw + 6.0) * i as f32, y, pw, 26.0);
+                        if ui.button(idn("pct", i), q, &format!("{p}%"), Kind::Normal).clicked {
+                            *w = format!("{:.0}", (area.w() * *p as f32 / 100.0).round());
+                            *h = format!("{:.0}", (area.h() * *p as f32 / 100.0).round());
+                        }
+                    }
+                    let ok = ui.button(id("resize-ok"), rect(b.l, b.b - 30.0, b.w(), 30.0), "Resize", Kind::Primary).clicked;
+                    if ok || s1 || s2 {
+                        apply = Some(w.trim().parse::<f32>().unwrap_or(0.0));
+                    }
+                });
+                if let Some(v) = apply.filter(|v| (1.0..=20000.0).contains(v)) {
+                    self.st.resize(v);
+                    self.fit = true;
+                }
+                apply.is_none() && !esc && !ui.pressed_outside(r)
+            }
+            Pop::Emoji => {
+                let Some(area) = self.edit.and_then(|i| self.st.obj(i)).and_then(|o| o.frame()) else { return };
+                let at = self.to_screen(ui, pt(area.center().x, area.t));
+                let cols = 10;
+                let r = rect(at.x - 166.0, at.y - 40.0 - 212.0, 332.0, 204.0);
+                let r = if r.t < BAR + 4.0 { rect(r.l, self.to_screen(ui, area.br()).y + 14.0, r.w(), r.h()) } else { r };
+                let r = r.clamp_into(&ui.size.inset(8.0)).round();
+                let mut pick = None;
+                ui.popover(r, |ui| {
+                    ui.block(r);
+                    panel(ui, r, 14.0);
+                    for (i, e) in EMOJI.iter().enumerate() {
+                        let q = rect(r.l + 6.0 + 32.0 * (i % cols) as f32, r.t + 6.0 + 32.0 * (i / cols) as f32, 32.0, 32.0);
+                        let o = ui.interact(idn("emoji", i), q);
+                        ui.c.fill_round(q, 8.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h));
+                        ui.c.text(e, q, &ts(19.0 + 2.0 * o.h, th.text).font("Segoe UI Emoji").center());
+                        if o.clicked {
+                            pick = Some(*e);
+                        }
+                    }
+                });
+                if let Some(e) = pick {
+                    self.type_text(ui, e);
+                }
+                !esc && (!ui.pressed_outside(r) || pick.is_some())
+            }
+        };
+        if keep && matches!(self.pop, Pop::None) {
+            self.pop = pop;
+        }
+        ui.animating |= !keep;
+    }
+
+    /// Returns false when the popover must close.
+    fn style_popover(&mut self, ui: &mut Ui) -> bool {
+        let th = ui.th;
+        let kind = self.kind();
+        let a = self.anchors[2];
+        let cur = self.style();
+        let (names, slider): (Vec<&str>, Option<&str>) = match kind {
+            Tool::Arrow => (ARROW_STYLES.to_vec(), None),
+            Tool::Text => (TEXT_STYLES.iter().map(|t| t.name).collect(), None),
+            Tool::Redact => (REDACTS.iter().map(|r| r.1).collect(), (cur != 3).then_some("Intensity")),
+            Tool::Spotlight => (vec!["Rounded Rectangle", "Ellipse"], Some("Darkness")),
+            Tool::Ellipse => (vec!["Outline", "Filled"], None),
+            Tool::Counter => (COUNTER_FORMATS.to_vec(), None),
+            _ => return false,
+        };
+        let row = if kind == Tool::Text { 40.0 } else { 36.0 };
+        let extra = if kind == Tool::Counter { 100.0 } else if slider.is_some() { 60.0 } else { 0.0 };
+        let r = rect(a.center().x - 40.0, a.b + 7.0, 214.0, row * names.len() as f32 + 12.0 + extra).clamp_into(&ui.size.inset(8.0));
+        let mut pick = None;
+        let mut strength = self.strength() * 100.0;
+        let mut changed = false;
+        let mut number = None;
+        let next = match self.sel.first().and_then(|i| self.st.obj(*i)).map(|o| &o.shape) {
+            Some(Shape::Counter { n, .. }) => *n,
+            _ => self.st.doc.start.unwrap_or(self.st.next_number()),
+        };
+        ui.popover(r, |ui| {
+            ui.block(r);
+            panel(ui, r, 14.0);
+            for (i, name) in names.iter().enumerate() {
+                let q = rect(r.l + 6.0, r.t + 6.0 + row * i as f32, r.w() - 12.0, row);
+                let o = ui.interact(idn("style", i), q);
+                let on = if kind == Tool::Counter { cur % 4 == i as u32 } else { cur == i as u32 };
+                ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h).mix(th.accent, on as u32 as f32));
+                let fg = if on { Color::WHITE } else { th.text };
+                let ic = rect(q.l + 10.0, q.t, 26.0, q.h());
+                match kind {
+                    Tool::Arrow => arrow_icon(ui.c, Rect::centered(ic.center(), 20.0, 18.0), i as u32, fg, 2.0),
+                    Tool::Redact => ui.c.icon(REDACTS[i].2, ic, 17.0, fg),
+                    Tool::Spotlight => ui.c.icon(["square-round-corner", "circle"][i], ic, 16.0, fg),
+                    Tool::Ellipse => ui.c.icon(["circle", "f-circle"][i], ic, 16.0, fg),
+                    Tool::Counter => {
+                        let c = pt(ic.center().x, q.center().y);
+                        ui.c.circle(c, 10.0, if on { Color::WHITE } else { th.text });
+                        let k = if on { th.accent } else { th.popover };
+                        ui.c.text(["1", "A", "a", "I"][i], Rect::centered(c, 20.0, 20.0), &ts(12.0, k).w(700).center());
+                    }
+                    _ => {}
+                }
+                if kind == Tool::Text {
+                    // Each entry shows its own style.
+                    let l = &TEXT_STYLES[i];
+                    let (w, _) = ui.c.measure(name, &ts(14.0, fg).w(l.weight).font(l.family), 0.0);
+                    let b = rect(q.l + 10.0, q.center().y - 12.0, w + 16.0, 24.0);
+                    let demo = rgb(0xff2d55);
+                    let col = match l.look {
+                        Look::Filled => {
+                            ui.c.fill_round(b, 6.0, demo);
+                            Color::WHITE
+                        }
+                        Look::Light => {
+                            ui.c.fill_round(b, 6.0, Color::WHITE);
+                            ui.c.hairline_round(b, 6.0, rgba(0, 0.12));
+                            demo
+                        }
+                        Look::Dark => {
+                            ui.c.fill_round(b, 6.0, rgb(0x1b1c20));
+                            demo.mix(Color::WHITE, 0.2)
+                        }
+                        _ => fg,
+                    };
+                    ui.c.text(name, b, &ts(14.0, col).w(l.weight).font(l.family).center());
+                } else {
+                    ui.c.text(name, Rect { l: ic.r + 10.0, ..q }, &ts(13.0, fg).w(500));
+                }
+                if o.clicked {
+                    pick = Some(if kind == Tool::Counter { i as u32 + (cur / 4) * 4 } else { i as u32 });
+                }
+            }
+            let y = r.t + 6.0 + row * names.len() as f32;
+            if let Some(s) = slider {
+                ui.c.fill(rect(r.l + 14.0, y + 4.0, r.w() - 28.0, 1.0), th.line);
+                ui.c.text(s, rect(r.l + 16.0, y + 9.0, 120.0, 18.0), &ts(12.0, th.text2));
+                ui.c.text(&format!("{strength:.0}"), rect(r.l + 16.0, y + 9.0, r.w() - 32.0, 18.0), &ts(12.0, th.text2).right());
+                changed = ui.slider(id("strength"), rect(r.l + 14.0, y + 28.0, r.w() - 28.0, 24.0), &mut strength, 0.0, 100.0, 1.0);
+            }
+            if kind == Tool::Counter {
+                ui.c.fill(rect(r.l + 14.0, y + 4.0, r.w() - 28.0, 1.0), th.line);
+                ui.c.text("Outline", rect(r.l + 16.0, y + 14.0, 120.0, 30.0), &ts(13.0, th.text));
+                let mut light = cur >= 4;
+                if ui.toggle(id("counter-light"), rect(r.l + 16.0, y + 14.0, r.w() - 32.0, 30.0), &mut light) {
+                    pick = Some(cur % 4 + if light { 4 } else { 0 });
+                }
+                let q = rect(r.l + 16.0, y + 54.0, r.w() - 32.0, 30.0);
+                ui.c.text(if self.sel.is_empty() { "Next number" } else { "Number" }, q, &ts(13.0, th.text));
+                let b = rect(q.r - 92.0, q.t, 92.0, 30.0);
+                ui.c.fill_round(b, 15.0, th.ctl);
+                ui.c.text(&counter_label(next, cur), b, &ts(13.0, th.text).w(600).center());
+                if ui.icon_button(id("num-less"), rect(b.l, b.t, 30.0, 30.0), ib("minus", "").size(13.0)).clicked {
+                    number = Some(next.saturating_sub(1));
+                }
+                if ui.icon_button(id("num-more"), rect(b.r - 30.0, b.t, 30.0, 30.0), ib("plus", "").size(13.0)).clicked {
+                    number = Some((next + 1).min(9999));
+                }
+            }
+        });
+        if changed {
+            self.set_strength(strength / 100.0);
+        }
+        if let Some(n) = number {
+            match self.sel.first().copied().and_then(|i| self.st.obj_mut(i)).map(|o| &mut o.shape) {
+                Some(Shape::Counter { n: v, .. }) => *v = n,
+                _ => self.st.doc.start = Some(n),
+            }
+        }
+        if let Some(n) = pick {
+            self.set_style(n);
+        }
+        let stay = matches!(kind, Tool::Counter | Tool::Redact | Tool::Spotlight);
+        (pick.is_none() || stay) && !(ui.pressed_outside(r) && !a.contains(ui.i.mouse))
+    }
+
+    // --- Bottom bar ---
+
+    fn footer(&mut self, ui: &mut Ui) {
+        let th = ui.th;
+        let bar = rect(0.0, ui.size.h() - FOOT, ui.size.w(), FOOT);
+        ui.c.fill(bar, th.bar);
+        ui.c.fill(rect(0.0, bar.t, bar.w(), 1.0), th.line);
+        ui.caption(bar);
+        let cy = bar.center().y;
+
+        let z = rect(14.0, cy - 14.0, 76.0, 28.0);
+        let o = ui.interact(id("zoom"), z);
+        ui.c.fill_round(z, 14.0, th.ctl.mix(th.ctl_hover, o.h));
+        ui.c.text(&format!("{:.0}%", self.zoom * 100.0), Rect { r: z.r - 16.0, ..z }, &ts(13.0, th.text).w(500).center());
+        ui.c.icon("chevron-down", rect(z.r - 22.0, z.t, 12.0, 28.0), 11.0, th.text2);
+        if o.pressed {
+            let mut v = vec![
+                MenuItem::new("Fit to Window").key("Ctrl+0").check(self.fit),
+                MenuItem::new("Zoom In").key("Ctrl++"),
+                MenuItem::new("Zoom Out").key("Ctrl+-"),
+                MenuItem::sep(),
+            ];
+            let near = |z: &f32| !self.fit && (*z - self.zoom).abs() < 0.01;
+            v.extend(ZOOMS.iter().map(|z| MenuItem::new(&format!("{:.0}%", z * 100.0)).check(near(z))));
+            ui.open_menu(id("zoom"), z, v, 170.0);
+        }
+        match ui.menu_pick(id("zoom")) {
+            Some(0) => self.fit = true,
+            Some(1) => self.zoom_by(1.25),
+            Some(2) => self.zoom_by(0.8),
+            Some(n) if n >= 4 => self.set_zoom(ZOOMS[n - 4]),
+            _ => {}
+        }
+
+        let (w, h) = (self.st.doc.area.w().round(), self.st.doc.area.h().round());
+        let label = format!("{w:.0} × {h:.0}");
+        let (lw, _) = ui.c.measure(&label, &ts(12.5, th.text2), 0.0);
+        let r = rect(z.r + 8.0, cy - 14.0, lw + 20.0, 28.0);
+        let o = ui.interact(id("dims"), r);
+        ui.c.fill_round(r, 14.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h));
+        ui.c.text(&label, r, &ts(12.5, th.text2.mix(th.text, o.h)).center());
+        ui.tooltip(&o, r, "Resize Image");
+        if o.pressed {
+            self.end_edit();
+            self.pop = Pop::Size(format!("{w:.0}"), format!("{h:.0}"));
+        }
+        let mut x = r.r + 6.0;
+        for (name, icon, tip, back) in [("undo", "undo-2", "Undo\tCtrl+Z", true), ("redo", "redo-2", "Redo\tCtrl+Shift+Z", false)] {
+            let on = if back { !self.undo.is_empty() } else { !self.redo.is_empty() };
+            let q = rect(x, cy - 14.0, 32.0, 28.0);
+            if ui.icon_button(id(name), q, ib(icon, tip).size(15.0).enabled(on)).clicked {
+                self.step_history(back);
+            }
+            x += 32.0;
+        }
+
+        // The grip that drags the finished picture into other apps.
+        let d = Rect::centered(bar.center(), 158.0, 32.0);
+        let o = ui.interact(id("drag"), d);
+        ui.c.fill_round(d, 16.0, th.ctl.mix(th.ctl_hover, o.h));
+        ui.c.hairline_round(d, 16.0, th.line);
+        ui.c.text("Drag Me", d, &ts(13.0, th.text).w(500).center());
+        for k in [-1.0, 1.0] {
+            for i in -1..=1 {
+                let c = pt(d.center().x + 54.0 * k, cy + 4.0 * i as f32);
+                ui.c.line(c - pt(4.0, 0.0), c + pt(4.0, 0.0), 1.2, th.text3);
+            }
+        }
+        ui.tooltip(&o, d, "Drag the picture into another app\tHold Alt to keep the window");
+        if o.hover {
+            ui.cursor = Cursor::Grab;
+        }
+        if o.held && ui.drag_total().len() > 5.0 {
+            self.drag_out(ui);
+        }
+
+        let mut x = bar.r - 14.0;
+        let mut btn = |ui: &mut Ui, name: &str, icon: &'static str, tip: &'static str| {
+            x -= 38.0;
+            let r = rect(x, cy - 14.0, 38.0, 28.0);
+            x -= 8.0;
+            (ui.icon_button(id(name), r, ib(icon, tip).bg()), r)
+        };
+        if btn(ui, "copy", "copy", "Copy and Close\tCtrl+C").0.clicked {
+            self.copy(ui, !ui.i.alt);
+        }
+        if btn(ui, "pin", "f-pin", "Pin to the Screen").0.clicked {
+            self.pin(ui);
+        }
+        if btn(ui, "share", "share", "Share").0.clicked {
+            self.with_file(ui, |win, p| share::files(win, &[p]));
+        }
+        let (o, r) = btn(ui, "rotate", "rotate-cw", "Rotate and Flip");
+        if o.pressed {
+            let i = |l: &str, k: &'static str| MenuItem::new(l).icon(k);
+            let v = vec![
+                i("Rotate Left", "rotate-ccw"),
+                i("Rotate Right", "rotate-cw"),
+                i("Flip Horizontal", "flip-horizontal"),
+                i("Flip Vertical", "flip-vertical"),
+            ];
+            ui.open_menu(id("rotate"), r, v, 170.0);
+        }
+        if let Some(n) = ui.menu_pick(id("rotate")) {
+            self.turn(n);
+        }
+    }
+
+    fn image_menu(&mut self, ui: &mut Ui, r: Rect) {
+        let v = vec![
+            MenuItem::new("Choose File...").icon("folder-open"),
+            MenuItem::new("From Clipboard").icon("clipboard").key("Ctrl+V"),
+            MenuItem::new("Capture Area").icon("square-dashed"),
+        ];
+        ui.open_menu(id("add-image"), r, v, 200.0);
+    }
+    fn image_menu_pick(&mut self, ui: &mut Ui, n: usize) {
+        let h = ui.win;
+        match n {
+            0 => ui.defer(move || {
+                let v = util::pick_open(h, false, &[util::IMAGE_TYPES]);
+                if let Some(w) = window::get(h) {
+                    w.with::<Editor, _>(|e| e.add_files(&v, None));
+                }
+            }),
+            1 => {
+                COPIED.with(|c| c.borrow_mut().clear());
+                self.paste();
+            }
+            _ => ui.defer(move || {
+                crate::select::pick_image(move |img| {
+                    if let Some(w) = window::get(h) {
+                        w.with::<Editor, _>(|e| e.add_picture(img, None));
+                    }
+                })
+            }),
+        }
+    }
+
+    // --- Output ---
+
+    /// Runs `f` with the final image after the current frame.
+    fn output(&mut self, ui: &mut Ui, f: impl FnOnce(&Win, &mut Editor, Image) + 'static) {
+        self.end_edit();
+        let h = ui.win;
+        ui.defer(move || {
+            let Some(w) = window::get(h) else { return };
+            let Some(img) = w.with::<Editor, _>(|e| render::flatten(&e.st)) else { return };
+            match img {
+                Ok(i) => {
+                    let w2 = w.clone();
+                    w.with::<Editor, _>(|e| f(&w2, e, i));
+                }
+                Err(m) => toast::error("The image could not be created", &m),
+            }
+        });
+    }
+
+    /// Stores the document and the final image in the history.
+    fn store(&mut self, img: &Image, then: impl FnOnce(&Entry) + 'static) {
+        self.saved = self.st.clone();
+        self.fresh = false;
+        if settings::get().remember_bg {
+            let bg = self.st.doc.bg.clone();
+            settings::update(|s| s.last_bg = bg);
+        }
+        self.entry.w = img.w;
+        self.entry.h = img.h;
+        let (st, e, img) = (self.st.clone(), self.entry.clone(), img.clone());
+        let keep = SendBox(app::KeepAlive::new());
+        let then = SendBox(then);
+        std::thread::spawn(move || {
+            let r = (|| -> Result<(), String> {
+                std::fs::create_dir_all(e.dir()).map_err(|x| x.to_string())?;
+                files::save(&img, &e.path())?;
+                project::save(&st, &e.doc_path())?;
+                e.save_meta();
+                Ok(())
+            })();
+            app::post(move || {
+                let _keep = keep.take();
+                let then = then.take();
+                match r {
+                    Ok(()) => {
+                        e.save_thumb(&img);
+                        quick::update(&e, &img);
+                        then(&e);
+                    }
+                    Err(m) => toast::error("The changes could not be stored", &m),
+                }
+            });
+        });
+    }
+
+    /// Saves the changes, updates the overlay and closes the window.
+    fn finish(&mut self, ui: &mut Ui, copy: bool) {
+        self.output(ui, move |w, e, img| {
+            let s = settings::get();
+            if copy && s.after_shot.copy {
+                clipboard::copy_image(&img, None, None);
+            }
+            let show = s.after_shot.overlay;
+            e.store(&img, move |e| {
+                if show && !quick::shows(&e.id) {
+                    quick::show_entry(e);
+                }
+            });
+            w.close();
+        });
+    }
+    fn copy(&mut self, ui: &mut Ui, close: bool) {
+        self.output(ui, move |w, e, img| {
+            let img2 = img.clone();
+            e.store(&img, move |e| {
+                let png = if e.file.ends_with(".png") { std::fs::read(e.path()).ok() } else { None };
+                clipboard::copy_image(&img2, png, Some(&e.path()));
+                if !close {
+                    toast::show("check", "Copied to clipboard", "");
+                }
+            });
+            if close {
+                w.close();
+                quick::close_id(&e.entry.id);
+                toast::show("check", "Copied to clipboard", "");
+            }
+        });
+    }
+    fn pin(&mut self, ui: &mut Ui) {
+        self.output(ui, |w, e, img| {
+            let img2 = img.clone();
+            e.store(&img, move |e| pin::open(img2, Some(e.path()), None));
+            w.close();
+        });
+    }
+    /// Stores the changes and then runs `f` with the image file.
+    fn with_file(&mut self, ui: &mut Ui, f: impl FnOnce(isize, PathBuf) + 'static) {
+        let h = ui.win;
+        self.output(ui, move |_, e, img| e.store(&img, move |e| f(h, e.path())));
+    }
+    fn drag_out(&mut self, ui: &mut Ui) {
+        ui.m.active = None;
+        let alt = ui.i.alt;
+        self.output(ui, move |w, e, img| {
+            let dir = app::data_dir().join("Temp");
+            let p = dir.join(&e.entry.file);
+            let prev = clipboard::drag_preview(&img);
+            if let Err(m) = files::save(&img, &p) {
+                return toast::error("The image could not be created", &m);
+            }
+            let h = w.hwnd.0 as isize;
+            let id = e.entry.id.clone();
+            app::defer(move || {
+                let ok = clipboard::drag_files(h, &[p], &prev);
+                let Some(w) = window::get(h) else { return };
+                w.release_mouse();
+                if ok && !alt && settings::get().qa_close_after_drag {
+                    w.with::<Editor, _>(|e| e.store(&img, |_| {}));
+                    w.close();
+                    quick::close_id(&id);
+                }
+            });
+        });
+    }
+
+    /// Asks for a file name. With `direct`, the file goes to the export folder at once.
+    fn save_as(&mut self, ui: &mut Ui, direct: bool) {
+        self.output(ui, move |w, e, img| {
+            let h = w.hwnd.0 as isize;
+            let (st, mut entry, origin) = (e.st.clone(), e.entry.clone(), e.origin.clone());
+            e.store(&img, |_| {});
+            let w = w.clone();
+            app::defer(move || {
+                let s = settings::get();
+                let dst = if direct {
+                    Some(util::unique_path(&s.export_path().join(&entry.file)))
+                } else {
+                    let dir = origin.as_ref().and_then(|p| p.parent().map(Path::to_path_buf));
+                    let dir = dir.or((!s.last_save_dir.is_empty()).then(|| PathBuf::from(&s.last_save_dir)));
+                    let dir = dir.unwrap_or(s.export_path());
+                    let types = [
+                        ("PNG image", "*.png"),
+                        ("JPEG image", "*.jpg"),
+                        ("WebP image", "*.webp"),
+                        ("HEIC image", "*.heic"),
+                        ("Glint project (editable)", "*.glint"),
+                    ];
+                    util::pick_save(h, &entry.file, Some(&dir), &types)
+                };
+                let Some(dst) = dst else { return };
+                let is_project = dst.extension().is_some_and(|x| x.eq_ignore_ascii_case("glint"));
+                let r = if is_project { project::save(&st, &dst) } else { files::save(&img, &dst) };
+                match r {
+                    Ok(()) => {
+                        let dir = dst.parent().unwrap_or(Path::new("")).to_string_lossy().to_string();
+                        settings::update(|s| s.last_save_dir = dir);
+                        toast::show("check", "Image saved", &dst.to_string_lossy());
+                        entry.saved = Some(dst);
+                        entry.save_meta();
+                        quick::saved(&entry.id);
+                        w.close();
+                    }
+                    Err(m) => toast::error("The image could not be saved", &m),
+                }
+            });
+        });
+    }
+
+    // --- Keyboard ---
+
+    fn keyboard(&mut self, ui: &mut Ui) {
+        if ui.m.focus.is_some() || self.edit.is_some() {
+            if self.edit.is_some() && ui.key_ch('S', "c") {
+                self.finish(ui, true);
+            }
+            return;
+        }
+        for t in &TOOLS {
+            if ui.key_ch(t.key, "") {
+                self.set_tool(t.tool);
+            }
+        }
+        for n in 0..6u8 {
+            if ui.key_ch((b'1' + n) as char, "") {
+                self.set_step(n as usize);
+            }
+        }
+        if ui.key_ch('C', "") {
+            self.start_crop();
+        }
+        if ui.key_ch('B', "") {
+            self.toggle_side(ui);
+        }
+        if ui.key_ch('I', "") {
+            self.image_menu_pick(ui, 0);
+        }
+        if ui.key_ch('Z', "c") {
+            self.step_history(true);
+        }
+        if ui.key_ch('Z', "cs") || ui.key_ch('Y', "c") {
+            self.step_history(false);
+        }
+        if ui.key_ch('S', "c") {
+            self.finish(ui, true);
+        }
+        if ui.key_ch('S', "cs") {
+            self.save_as(ui, false);
+        }
+        if ui.key_ch('S', "ca") {
+            self.save_as(ui, true);
+        }
+        if ui.key_ch('P', "c") {
+            self.with_file(ui, |_, p| util::print(&p));
+        }
+        if ui.key_ch('W', "c") {
+            ui.defer({
+                let h = ui.win;
+                move || {
+                    if let Some(w) = window::get(h) {
+                        if !w.event(Event::Close) {
+                            w.close();
+                        }
+                    }
+                }
+            });
+        }
+        if ui.key_ch('A', "c") {
+            self.tool = Tool::Select;
+            self.sel = self.st.doc.objs.iter().map(|o| o.id).collect();
+        }
+        if ui.key_ch('D', "c") {
+            self.duplicate();
+        }
+        if ui.key_ch('C', "c") || ui.key_ch('X', "c") {
+            if self.sel.is_empty() {
+                self.copy(ui, true);
+            } else {
+                let v = self.selected();
+                COPIED.with(|c| *c.borrow_mut() = v);
+                self.paste_shift = 0.0;
+                if ui.key_ch('X', "c") {
+                    self.delete_selection();
+                    self.paste_shift = -14.0 * self.st.doc.scale;
+                }
+            }
+        }
+        if ui.key_ch('C', "ca") || ui.key_ch('C', "cs") {
+            self.copy(ui, false);
+        }
+        if ui.key_ch('V', "c") {
+            self.paste();
+        }
+        if ui.key(VK_DELETE, "") || ui.key(VK_BACK, "") {
+            self.delete_selection();
+        }
+        if ui.key_ch('0', "c") {
+            self.fit = true;
+        }
+        if ui.key_ch('1', "c") {
+            self.set_zoom(1.0);
+        }
+        if ui.key(VK_OEM_PLUS, "c") || ui.key(VK_ADD, "c") || ui.key(VK_OEM_PLUS, "cs") {
+            self.zoom_by(1.25);
+        }
+        if ui.key(VK_OEM_MINUS, "c") || ui.key(VK_SUBTRACT, "c") {
+            self.zoom_by(0.8);
+        }
+        if ui.key(VK_OEM_PLUS, "") || ui.key(VK_OEM_6, "") {
+            self.set_strength(self.strength() + 0.1);
+        }
+        if ui.key(VK_OEM_MINUS, "") || ui.key(VK_OEM_4, "") {
+            self.set_strength(self.strength() - 0.1);
+        }
+        for (vk, d) in [(VK_LEFT, pt(-1.0, 0.0)), (VK_RIGHT, pt(1.0, 0.0)), (VK_UP, pt(0.0, -1.0)), (VK_DOWN, pt(0.0, 1.0))] {
+            let step = if ui.key(vk, "") { 1.0 } else if ui.key(vk, "s") { 10.0 } else { continue };
+            for id in self.sel.clone() {
+                if let Some(o) = self.st.obj_mut(id) {
+                    o.map(Map::Move(d * step));
+                }
+            }
+        }
+        if ui.key(VK_RETURN, "") && self.sel.len() == 1 {
+            if let Some(Shape::Text { .. }) = self.st.obj(self.sel[0]).map(|o| &o.shape) {
+                self.begin_edit(ui, self.sel[0]);
+            }
+        }
+        if ui.key(VK_ESCAPE, "") && matches!(self.pop, Pop::None) {
+            if self.dropper.take().is_some() {
+            } else if !self.sel.is_empty() {
+                self.sel.clear();
+            } else {
+                self.tool = Tool::Select;
+            }
+        }
+    }
+
+    pub fn context_menu(&mut self, ui: &mut Ui) {
+        let at = Rect::from_pts(ui.i.mouse, ui.i.mouse);
+        let i = |l: &str, k: &'static str| MenuItem::new(l).icon(k);
+        let v = if self.sel.is_empty() {
+            vec![
+                i("Paste", "clipboard").key("Ctrl+V"),
+                i("Select All", "square-dashed").key("Ctrl+A"),
+                i("Copy Image", "copy").key("Ctrl+C"),
+                i("Print...", "printer").key("Ctrl+P"),
+            ]
+        } else {
+            vec![
+                i("Copy", "copy").key("Ctrl+C"),
+                i("Duplicate", "copy").key("Ctrl+D"),
+                i("Bring to Front", "bring-to-front"),
+                i("Send to Back", "layers"),
+                MenuItem::sep(),
+                i("Delete", "trash-2").key("Del"),
+            ]
+        };
+        let name = if self.sel.is_empty() { "ctx-empty" } else { "ctx-obj" };
+        ui.open_menu(id(name), at, v, 190.0);
+    }
+    fn context_picks(&mut self, ui: &mut Ui) {
+        match ui.menu_pick(id("ctx-empty")) {
+            Some(0) => self.paste(),
+            Some(1) => {
+                self.tool = Tool::Select;
+                self.sel = self.st.doc.objs.iter().map(|o| o.id).collect();
+            }
+            Some(2) => self.copy(ui, false),
+            Some(3) => self.with_file(ui, |_, p| util::print(&p)),
+            _ => {}
+        }
+        match ui.menu_pick(id("ctx-obj")) {
+            Some(0) => {
+                let v = self.selected();
+                COPIED.with(|c| *c.borrow_mut() = v);
+                self.paste_shift = 0.0;
+            }
+            Some(1) => self.duplicate(),
+            Some(2) => self.reorder(true),
+            Some(3) => self.reorder(false),
+            Some(5) => self.delete_selection(),
+            _ => {}
+        }
+    }
+
+    /// The question that appears when the window closes with changes.
+    fn confirm_sheet(&mut self, ui: &mut Ui) {
+        let full = ui.size;
+        let t = ui.anim_from(id("sheet"), 0.0, 1.0, 18.0);
+        ui.popover(full, |ui| {
+            ui.block(full);
+            ui.c.fill(full, rgba(0, 0.35 * t));
+            let r = Rect::centered(full.center(), 372.0, 168.0).offset(0.0, -12.0 * (1.0 - t));
+            panel(ui, r, 14.0);
+            ui.c.text("Keep the changes?", rect(r.l + 22.0, r.t + 20.0, 320.0, 24.0), &ts(16.0, ui.th.text).w(600));
+            let msg = "The screenshot has annotations that are not saved.";
+            ui.c.text(msg, rect(r.l + 22.0, r.t + 48.0, r.w() - 44.0, 40.0), &ts(13.0, ui.th.text2).wrap());
+            let y = r.b - 50.0;
+            if ui.button(id("sheet-save"), rect(r.r - 112.0, y, 90.0, 32.0), "Save", Kind::Primary).clicked || ui.key(VK_RETURN, "") {
+                self.confirm = false;
+                self.finish(ui, false);
+            }
+            if ui.button(id("sheet-cancel"), rect(r.r - 210.0, y, 90.0, 32.0), "Cancel", Kind::Normal).clicked || ui.key(VK_ESCAPE, "") {
+                self.confirm = false;
+            }
+            if ui.button(id("sheet-drop"), rect(r.l + 22.0, y, 112.0, 32.0), "Discard", Kind::Normal).clicked {
+                self.saved = self.st.clone();
+                self.fresh = false;
+                ui.close = true;
+            }
+        });
+        if !self.confirm {
+            ui.anim_set(id("sheet"), 0.0);
+        }
+    }
+}
+
+const EMOJI: [&str; 60] = [
+    "😀", "😂", "🙂", "😉", "😍", "😎", "🤔", "😮", "😢", "😡", "👍", "👎", "👏", "🙌", "🙏", "👌", "✌️", "💪", "👀", "🧠", "❤️", "🔥", "⭐", "✨", "🎉",
+    "🚀", "💡", "⚡", "🎯", "🏆", "✅", "❌", "❓", "❗", "⚠️", "🚫", "🔴", "🟢", "🔵", "🟡", "👉", "👈", "👆", "👇", "➡️", "⬅️", "🔍", "🔒", "🔑",
+    "📌", "📷", "🎬", "🎨", "🐛", "💻", "📱", "⏰", "📈", "📉", "💬",
+];
+
+/// A small picture of an arrow style.
+fn arrow_icon(c: &Canvas, r: Rect, style: u32, col: Color, w: f32) {
+    let shape = Shape::Arrow { a: pt(r.r - 1.0, r.t + 1.0), b: pt(r.l + 1.0, r.b - 1.0), bend: None, style };
+    let o = Obj { id: 0, shape, color: col, width: if style == 1 { w * 1.15 } else { w } };
+    draw_ink(c, &o, None);
+}
+
+impl View for Editor {
+    fn event(&mut self, w: &Win, e: Event) -> bool {
+        match e {
+            Event::Close => {
+                self.end_edit();
+                if self.dirty() && !self.confirm {
+                    self.confirm = true;
+                    return true;
+                }
+                false
+            }
+            Event::Drop(files, p) => {
+                self.drop_at = None;
+                let _ = w;
+                let at = self.from_screen_raw(p);
+                self.add_files(&files, Some(at));
+                true
+            }
+            Event::DragOver(p) => {
+                self.drop_at = p;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui) {
+        ui.c.clear(ui.th.canvas);
+        let side_w = if self.side.is_some() && self.crop.is_none() { side::WIDTH } else { 0.0 };
+        let stage = Rect { l: side_w, t: BAR, r: ui.size.r, b: ui.size.b - FOOT };
+        if self.crop.is_some() {
+            self.crop_ui(ui, stage);
+            return;
+        }
+        if self.confirm {
+            self.stage(ui, stage);
+            self.toolbar(ui);
+            self.footer(ui);
+            return self.confirm_sheet(ui);
+        }
+        self.keyboard(ui);
+        self.context_picks(ui);
+        self.stage(ui, stage);
+        if let Some(mut s) = self.side.take() {
+            let base = self.st.base.clone();
+            s.ui(ui, Rect { l: 0.0, r: side_w, ..stage }, &mut self.st.doc.bg, Some(&base));
+            if s.dropper {
+                s.dropper = false;
+                self.dropper = Some(true);
+            }
+            self.side = Some(s);
+        }
+        self.toolbar(ui);
+        self.footer(ui);
+        self.popovers(ui);
+        // Text boxes depend on the font, the size and the wrap width.
+        for o in &mut self.st.doc.objs {
+            if matches!(o.shape, Shape::Text { .. }) {
+                measure(ui.c, o);
+            }
+        }
+        self.track(ui);
+    }
+}
+
+/// Applies the default background of the last document, if the user wants that.
+pub fn remembered_background() -> background::Background {
+    let s = settings::get();
+    if s.remember_bg {
+        s.last_bg.clone()
+    } else {
+        Default::default()
+    }
+}
+
+/// Creates a history entry for an image that does not come from a capture.
+pub fn new_entry(name: &str, img: &Image) -> Entry {
+    let mut e = history::create(Media::Image);
+    e.file = format!("{}.png", util::clean_name(name));
+    (e.w, e.h) = (img.w, img.h);
+    e.title = name.into();
+    e
+}
+
+pub fn suggest_name(app_name: &str) -> String {
+    shot::next_name(app_name, "")
+}
