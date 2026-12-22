@@ -140,6 +140,8 @@ pub struct Editor {
     confirm: bool,
     anchors: [Rect; 4],
     pub paste_shift: f32,
+    /// Texts with a new content or font. They must stay inside the picture.
+    pub refit: Vec<u32>,
     /// The image itself is not stored yet.
     fresh: bool,
 }
@@ -190,6 +192,7 @@ pub fn open_state(st: State, entry: Entry, origin: Option<PathBuf>, dirty: bool)
         confirm: false,
         anchors: [Rect::EMPTY; 4],
         paste_shift: 0.0,
+        refit: vec![],
         fresh: dirty,
     };
     let o = Opts { min: (1000, 460), topmost: cfg.annotate_top, ..Opts::app("Annotate - Glint", r) };
@@ -313,6 +316,7 @@ impl Editor {
         for id in self.sel.clone().into_iter().chain(self.edit) {
             if let Some(Shape::Text { size, .. }) = self.st.obj_mut(id).map(|o| &mut o.shape) {
                 *size = v * k;
+                self.refit.push(id);
             }
         }
         settings::update(|s| s.text_size = v);
@@ -320,6 +324,7 @@ impl Editor {
     /// Changes the style of the selection and the default for new objects.
     fn set_style(&mut self, n: u32) {
         for id in self.sel.clone().into_iter().chain(self.edit) {
+            self.refit.push(id);
             match self.st.obj_mut(id).map(|o| &mut o.shape) {
                 Some(Shape::Arrow { style, .. } | Shape::Text { style, .. } | Shape::Counter { style, .. }) => *style = n,
                 Some(Shape::Redact { mode, .. }) => *mode = REDACTS[n as usize].0,
@@ -464,17 +469,21 @@ impl Editor {
             Some(clipboard::Pasted::Image(i)) => self.add_picture(i, None),
             None => {
                 if let Some(t) = clipboard::read_text().filter(|t| !t.trim().is_empty()) {
-                    let at = self.st.doc.area.center();
                     let s = settings::get();
+                    let size = s.text_size * self.st.doc.scale;
+                    let a = self.st.doc.area;
+                    let wide = t.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * size * 0.5;
                     let shape = Shape::Text {
-                        at,
+                        at: a.center() - pt((wide / 2.0).min(a.w() * 0.4), 0.0),
                         text: t.trim().replace("\r\n", "\n"),
                         style: s.text_style,
-                        size: s.text_size * self.st.doc.scale,
+                        size,
                         wrap: None,
+                        limit: None,
                         area: Rect::EMPTY,
                     };
                     let id = self.st.add(shape, s.color, 0.0);
+                    self.refit.push(id);
                     self.sel = vec![id];
                 }
             }
@@ -1601,7 +1610,13 @@ impl View for Editor {
         self.footer(ui);
         self.popovers(ui);
         // Text boxes depend on the font, the size and the wrap width.
+        let page = page(&self.st);
+        let refit = std::mem::take(&mut self.refit);
+        ui.animating |= !refit.is_empty();
         for o in &mut self.st.doc.objs {
+            if refit.contains(&o.id) {
+                keep_inside(ui.c, o, page);
+            }
             if matches!(o.shape, Shape::Text { .. }) {
                 measure(ui.c, o);
             }

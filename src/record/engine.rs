@@ -258,6 +258,11 @@ impl Shapes {
     }
 }
 
+/// Ends the labels of the keys that are down.
+fn release_keys(ev: &mut Events, t: f32) {
+    ev.keys.iter_mut().rev().take(24).filter(|k| k.end < 0.0).for_each(|k| k.end = t.max(k.t));
+}
+
 pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     let e = |e: windows::core::Error| e.message().to_string();
     util::com_thread();
@@ -412,6 +417,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
                     c.up = base as f32 / SEC as f32;
                 }
             }
+            release_keys(&mut ev, base as f32 / SEC as f32);
             input::drain();
             start = now();
             // Blocks of audio have a fixed length. The rest of the last one is made up here.
@@ -449,7 +455,16 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
                 }
                 Raw::Key { t, keys, shortcut } => {
                     if !cfg.own_keys.contains(&keys.join("+")) {
-                        ev.keys.push(Key { t: at(t), keys, shortcut });
+                        let end = if shortcut { -1.0 } else { 0.0 };
+                        ev.keys.push(Key { t: at(t), keys, shortcut, mods: false, end });
+                    }
+                }
+                Raw::Mods { t, keys } => {
+                    if ev.keys.last().is_some_and(|k| k.mods && k.end < 0.0) {
+                        ev.keys.pop();
+                    }
+                    if !keys.is_empty() {
+                        ev.keys.push(Key { t: at(t), keys, shortcut: true, mods: true, end: -1.0 });
                     }
                 }
             }
@@ -457,6 +472,12 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
                 *sh.keys.lock().unwrap() = ev.keys[ev.keys.len().saturating_sub(24)..].to_vec();
             }
             *sh.clicks.lock().unwrap() = ev.clicks[ev.clicks.len().saturating_sub(4)..].to_vec();
+        }
+        if ev.keys.iter().rev().take(24).any(|k| k.end < 0.0) && !input::key_held() {
+            release_keys(&mut ev, secs);
+            if cfg.keys.is_some() {
+                *sh.keys.lock().unwrap() = ev.keys[ev.keys.len().saturating_sub(24)..].to_vec();
+            }
         }
         let (p, h) = input::pointer();
         let shape = shapes.get(h, &mut ev);
@@ -583,6 +604,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         return Ok(None);
     }
     let total = base.max(SEC / cfg.fps as i64);
+    release_keys(&mut ev, total as f32 / SEC as f32);
     if !mixer.sources.is_empty() {
         std::thread::sleep(Duration::from_millis(LAG as u64 / 10_000));
         let end = now() - LAG;

@@ -380,10 +380,12 @@ impl Editor {
                     style: s.text_style,
                     size,
                     wrap: None,
+                    limit: None,
                     area: Rect::from_pts(m, m + pt(size, size)),
                 };
                 let n = self.st.add(shape, s.color, 0.0);
                 self.sel = vec![n];
+                self.refit.push(n);
                 self.begin_edit(ui, n);
             }
             Tool::Counter => {
@@ -662,6 +664,7 @@ impl Editor {
         ui.m.focus = Some(EDIT);
         if let Some(Shape::Text { text, .. }) = self.st.obj_mut(i).map(|o| &mut o.shape) {
             edit::insert(ui, EDIT, text, s);
+            self.refit.push(i);
         }
     }
 
@@ -669,18 +672,24 @@ impl Editor {
         let Some(i) = self.edit else { return };
         let (o, k, off) = VIEW.get();
         let on_handle = self.handle_at(ui.i.mouse).is_some();
+        let page = page(&self.st);
         let Some(obj) = self.st.obj_mut(i) else {
             self.edit = None;
             return;
         };
-        let color = obj.color;
-        let Shape::Text { at, text, style, size, wrap, area } = &mut obj.shape else { return };
-        let org = *at + text_pad(*style, *size);
-        let Some(l) = text_layout(ui.c, text, *style, *size, *wrap) else { return };
+        let Shape::Text { text, style, size, wrap, limit, .. } = &mut obj.shape else { return };
         if ui.m.focus == Some(EDIT) {
+            let Some(l) = text_layout(ui.c, text, *style, *size, wrap.or(*limit)) else { return };
+            let before = text.clone();
             edit::handle_keys(ui, EDIT, text, Some(&l), true);
+            if *text != before {
+                keep_inside(ui.c, obj, page);
+            }
         }
-        let Some(l) = text_layout(ui.c, text, *style, *size, *wrap) else { return };
+        let color = obj.color;
+        let Shape::Text { at, text, style, size, wrap, limit, area } = &mut obj.shape else { return };
+        let org = *at + text_pad(*style, *size);
+        let Some(l) = text_layout(ui.c, text, *style, *size, wrap.or(*limit)) else { return };
         let scr = Rect::from_pts(o + (area.tl() + off) * k, o + (area.br() + off) * k);
         // The handles of the text box stay usable during the input.
         let hit = if on_handle && ui.m.active != Some(EDIT) { Rect::EMPTY } else { scr };

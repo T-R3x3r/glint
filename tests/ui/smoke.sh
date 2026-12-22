@@ -83,6 +83,14 @@ for k in s e c r e t; do rec_key $k; done; rec_key Ctrl+S; sleep 0.3; g record-s
 check "the video editor opens" 'wins | grep -q "Video Editor"'
 check "Studio Mode stores shortcuts but no typed text" 'cat "$GLINT_DATA_DIR"/History/*/studio/events.json | grep -qE "\"keys\": *\[\]" && cat "$GLINT_DATA_DIR"/History/*/studio/events.json | tr -d " \n" | grep -qF "[\"Ctrl\",\"S\"]" && ! cat "$GLINT_DATA_DIR"/History/*/studio/events.json | tr -d " \n" | grep -qE "\[\"[secrt]\"\]"'
 
+cp "$(files mp4 | head -1)" "$OUT/outside.mp4"; g "open?path=$OUT/outside.mp4"; sleep 2.5
+check "an opened video is in the history" 'files mp4 | grep -q "outside.mp4"'
+
+g "capture-area?x=100&y=100&width=1200&height=800&action=annotate"; sleep 1.8
+key Annotate T; click Annotate 560 300; text Annotate "A long sentence that does not fit into the space up to the right edge"; sleep 0.3
+key Annotate Esc; key Annotate Ctrl+S; sleep 1
+check "a long text continues on the next line" 'cat "$GLINT_DATA_DIR"/History/*/edit.glint | grep -qa "\"limit\""'
+
 # A recording continues to exist when its process ends without a warning.
 fresh
 g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 3

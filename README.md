@@ -10,7 +10,8 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
 - **No cloud, no account, no network access.** All files stay on your computer. Thus Glint also
   does not look for new versions: *Settings > About* opens the list of releases.
 - **Light in the background.** The tray process has 1.7 MB of private memory and uses no CPU time.
-- **Instant.** The overlay is on the screen 15 to 40 ms after you press the key.
+- **Instant.** The overlay is on the screen 15 to 40 ms after you press the key, or 70 ms after a
+  long break.
 - **One file.** `glint.exe` has about 6 MB and needs no runtime.
 
 ## What it does
@@ -42,7 +43,8 @@ Each capture appears as a card with its size. Drag it into any app, copy it, sav
 windows, share it, or open the editor. The Space key shows a large preview, which also plays
 videos and GIFs. The menu of the card turns, flips and scales the
 picture, prints it and copies its text. A long picture can use more than one page. The history
-keeps your last captures and restores them. Deleted captures go to the recycle bin.
+keeps your last captures and the files that you opened, and restores them. Deleted captures go to
+the recycle bin.
 
 ### Annotate
 

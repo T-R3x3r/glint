@@ -236,6 +236,40 @@ pub fn stereo_float() -> WAVEFORMATEXTENSIBLE {
 }
 const _: windows::core::GUID = KSDATAFORMAT_SUBTYPE_PCM;
 
+/// Finds microphones that are on only one side of a stereo device, for example on the first
+/// input of an audio interface. The silent side then gets a copy.
+#[derive(Default)]
+struct Sides {
+    /// The highest level of the last seconds on the left and on the right.
+    loud: [f32; 2],
+    only: Option<usize>,
+}
+
+impl Sides {
+    /// A side with sound is louder than this. The noise of an open input is much lower.
+    const SOUND: f32 = 0.004;
+
+    fn fix(&mut self, s: &mut [f32]) {
+        let fade = 0.5f32.powf(s.len() as f32 / 2.0 / (RATE as f32 * 2.0));
+        for (n, loud) in self.loud.iter_mut().enumerate() {
+            let peak = s.iter().skip(n).step_by(2).fold(0.0f32, |a, v| a.max(v.abs()));
+            *loud = peak.max(*loud * fade);
+        }
+        let n = (self.loud[1] > self.loud[0]) as usize;
+        let (high, low) = (self.loud[n], self.loud[1 - n]);
+        if high > Self::SOUND && low * 30.0 < high {
+            self.only = Some(n);
+        } else if low > Self::SOUND && low * 10.0 > high {
+            self.only = None;
+        }
+        if let Some(n) = self.only {
+            for f in s.as_chunks_mut::<2>().0 {
+                f[1 - n] = f[n];
+            }
+        }
+    }
+}
+
 fn capture(input: &Input, ring: &Mutex<Ring>, stop: &AtomicBool, level: &AtomicU32) -> Result<()> {
     unsafe {
         let dev = device(input)?;
@@ -250,6 +284,7 @@ fn capture(input: &Input, ring: &Mutex<Ring>, stop: &AtomicBool, level: &AtomicU
         let cap: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
         let mut next = 0i64;
+        let mut sides = (*input != Input::Computer).then(Sides::default);
         let mut buf: Vec<f32> = vec![];
         let mut check = Instant::now();
         while !stop.load(Ordering::Relaxed) {
@@ -265,6 +300,9 @@ fn capture(input: &Input, ring: &Mutex<Ring>, stop: &AtomicBool, level: &AtomicU
                     buf.extend_from_slice(std::slice::from_raw_parts(p as *const f32, n as usize * 2));
                 }
                 cap.ReleaseBuffer(n)?;
+                if let Some(s) = &mut sides {
+                    s.fix(&mut buf);
+                }
                 let bad = fl & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0 || qpc == 0;
                 let at = if bad { frame_at(now()) - n as i64 } else { frame_at(qpc as i64) };
                 // Small timer errors must not cut the signal. Larger ones are real gaps.
@@ -417,6 +455,27 @@ impl Wav {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_microphone_on_one_side_is_on_both() {
+        let block = |l: f32, r: f32| [l, r, -l, -r].repeat(240);
+        let mut s = Sides::default();
+        for n in [0, 1] {
+            let mut b = if n == 0 { block(0.2, 0.0001) } else { block(0.0001, 0.2) };
+            // The other side becomes the loud one only after its old level is gone.
+            (0..2000).for_each(|_| s.fix(&mut b.clone()));
+            s.fix(&mut b);
+            assert_eq!(b, block(0.2, 0.2));
+        }
+        // A break keeps the side, and a real stereo microphone stays as it is.
+        (0..2000).for_each(|_| s.fix(&mut block(0.0001, 0.0001)));
+        let mut b = block(0.0, 0.001);
+        s.fix(&mut b);
+        assert_eq!(b, block(0.001, 0.001));
+        let mut b = block(0.1, 0.05);
+        s.fix(&mut b);
+        assert_eq!(b, block(0.1, 0.05));
+    }
 
     #[test]
     fn ring_keeps_time() {

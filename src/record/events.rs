@@ -36,6 +36,10 @@ pub struct Key {
     pub keys: Vec<String>,
     /// A key with modifiers or a function key. Other keys are typed text.
     pub shortcut: bool,
+    /// Only modifiers, without another key.
+    pub mods: bool,
+    /// The time when the last key of a shortcut went up. It is negative while a key is down.
+    pub end: f32,
 }
 
 /// Times are in seconds from the start. Positions are pixels inside the recorded area.
@@ -70,7 +74,10 @@ impl Events {
     }
 
     pub fn load(dir: &Path) -> Option<Events> {
-        serde_json::from_slice(&std::fs::read(dir.join("events.json")).ok()?).ok()
+        let mut e: Events = serde_json::from_slice(&std::fs::read(dir.join("events.json")).ok()?).ok()?;
+        // After a crash, the list does not contain the release of the last keys.
+        e.keys.iter_mut().filter(|k| k.end < 0.0).for_each(|k| k.end = k.t);
+        Some(e)
     }
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         // The recorder saves the list again and again. A crash must not leave half a file.
@@ -125,6 +132,17 @@ impl Key {
     pub fn text(&self) -> bool {
         !self.shortcut && !self.keys.is_empty()
     }
+
+    /// The end of the label at the time `t`. `None` means that there is no label.
+    fn visible(&self, t: f32) -> Option<f32> {
+        let end = if self.end < 0.0 { t.max(self.t) } else { self.end };
+        if self.mods {
+            // Modifiers are usually the first part of a shortcut. They count only when the user
+            // holds them for some time.
+            return (t >= self.t + HELD && end >= self.t + HELD).then_some(end);
+        }
+        Some(end.max(self.t + SHOW))
+    }
 }
 
 pub struct KeysView {
@@ -135,21 +153,25 @@ pub struct KeysView {
 }
 
 const SHOW: f32 = 1.5;
+const HELD: f32 = 0.3;
 const FADE: f32 = 0.25;
 
 /// The key label at a time. `all` adds typed text to the shortcuts.
 pub fn keys_view(keys: &[Key], t: f32, all: bool) -> Option<KeysView> {
     let n = keys.partition_point(|k| k.t <= t);
-    let last = keys[..n].iter().rposition(|k| k.shortcut || all && k.text())?;
+    let shown = |k: &Key| (k.shortcut || all && k.text()) && k.visible(t).is_some();
+    let last = keys[..n].iter().rposition(shown)?;
     let k = &keys[last];
-    let age = t - k.t;
-    if age > SHOW + FADE {
+    let end = k.visible(t)?;
+    if t > end + FADE {
         return None;
     }
     let (mut parts, mut start) = (k.keys.clone(), k.t);
-    if k.shortcut {
+    if k.mods {
+        start = k.t + HELD;
+    } else if k.shortcut {
         // The same shortcut again shows a counter.
-        let same = keys[..=last].iter().rev().take_while(|p| p.keys == k.keys && k.t - p.t < 2.5).count();
+        let same = keys[..=last].iter().rev().filter(|p| !p.mods).take_while(|p| p.keys == k.keys && k.t - p.t < 2.5).count();
         if same > 1 {
             parts.push(format!("×{same}"));
         }
@@ -169,7 +191,7 @@ pub fn keys_view(keys: &[Key], t: f32, all: bool) -> Option<KeysView> {
     }
     let pop = ((t - start) / 0.12).clamp(0.0, 1.0);
     let ease = 1.0 - (1.0 - pop) * (1.0 - pop);
-    let out = ((age - SHOW) / FADE).clamp(0.0, 1.0);
+    let out = ((t - end) / FADE).clamp(0.0, 1.0);
     Some(KeysView { parts, alpha: ease * (1.0 - out), pop: 0.86 + 0.14 * ease })
 }
 
@@ -178,7 +200,23 @@ mod tests {
     use super::*;
 
     fn key(t: f32, s: &str, shortcut: bool) -> Key {
-        Key { t, keys: s.split('+').map(String::from).collect(), shortcut }
+        Key { t, keys: s.split('+').map(String::from).collect(), shortcut, ..Default::default() }
+    }
+
+    #[test]
+    fn held_keys_stay_visible() {
+        let label = |k: &[Key], t: f32| keys_view(k, t, false).map(|v| v.parts.join("+"));
+        let ctrl = Key { mods: true, end: -1.0, ..key(1.0, "Ctrl", true) };
+        assert_eq!(label(std::slice::from_ref(&ctrl), 1.1), None);
+        assert_eq!(label(std::slice::from_ref(&ctrl), 9.0).unwrap(), "Ctrl");
+        assert_eq!(label(&[Key { end: 1.1, ..ctrl.clone() }], 1.5), None);
+        assert_eq!(label(&[Key { end: 4.0, ..ctrl.clone() }], 4.5), None);
+        let save = Key { end: -1.0, ..key(1.5, "Ctrl+S", true) };
+        assert_eq!(label(&[ctrl.clone(), save.clone()], 8.0).unwrap(), "Ctrl+S");
+        assert_eq!(label(&[ctrl.clone(), Key { end: 1.6, ..save.clone() }], 2.9).unwrap(), "Ctrl+S");
+        // The same shortcut again counts also with a new press of the modifiers.
+        let two = [ctrl.clone(), Key { end: 1.6, ..save }, Key { t: 1.9, end: 2.2, ..ctrl }, key(2.0, "Ctrl+S", true)];
+        assert_eq!(label(&two, 2.3).unwrap(), "Ctrl+S+×2");
     }
 
     #[test]

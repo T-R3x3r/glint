@@ -26,8 +26,18 @@ pub enum Shape {
     Line { a: Pt, b: Pt, bend: Option<Pt> },
     /// `bend` is the point in the middle of the curve.
     Arrow { a: Pt, b: Pt, bend: Option<Pt>, style: u32 },
-    /// `area` is the measured text box. `wrap` is the fixed width, if there is one.
-    Text { at: Pt, text: String, style: u32, size: f32, wrap: Option<f32>, area: Rect },
+    /// `area` is the measured text box. `wrap` is the fixed width that the user set. Without it,
+    /// the box is as wide as the text, up to `limit`.
+    Text {
+        at: Pt,
+        text: String,
+        style: u32,
+        size: f32,
+        wrap: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<f32>,
+        area: Rect,
+    },
     Redact { r: Rect, mode: Redact, strength: f32, seed: u32 },
     Spotlight { r: Rect, ellipse: bool },
     Counter { at: Pt, n: u32, style: u32 },
@@ -400,7 +410,7 @@ impl Obj {
                 *b = m.pt(*b);
                 *bend = bend.map(|p| m.pt(p));
             }
-            Shape::Text { at, size, wrap, area, .. } => match m {
+            Shape::Text { at, size, wrap, limit, area, .. } => match m {
                 Map::Turn(..) | Map::FlipH(_) | Map::FlipV(_) => {
                     // The text stays readable. Only its center moves with the image.
                     let c = m.pt(area.center());
@@ -413,6 +423,7 @@ impl Obj {
                     *area = m.rect(*area);
                     *size *= k;
                     *wrap = wrap.map(|w| w * k);
+                    *limit = limit.map(|w| w * k);
                 }
             },
             Shape::Counter { at, .. } => *at = m.pt(*at),
@@ -495,7 +506,7 @@ impl Obj {
                     }
                 }
             },
-            Shape::Text { at, size, wrap, area, .. } => match h {
+            Shape::Text { at, size, wrap, limit, area, .. } => match h {
                 Handle::WrapR => *wrap = Some((p.x - area.l).max(*size * 1.5)),
                 Handle::WrapL => {
                     let w = (area.r - p.x).max(*size * 1.5);
@@ -508,6 +519,7 @@ impl Obj {
                     let k = ((p.x - area.l) / area.w().max(1.0)).max((p.y - area.t) / area.h().max(1.0)).clamp(0.05, 40.0);
                     let ns = (*size * k).clamp(6.0, 1200.0);
                     *wrap = wrap.map(|w| w * ns / *size);
+                    *limit = limit.map(|w| w * ns / *size);
                     *size = ns;
                 }
             },

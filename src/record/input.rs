@@ -6,7 +6,7 @@
 use super::audio::now;
 use crate::gfx::{pt, Pt};
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -18,12 +18,17 @@ pub enum Raw {
     Down { t: i64, at: Pt, button: u8 },
     Up { t: i64, button: u8 },
     Key { t: i64, keys: Vec<String>, shortcut: bool },
+    /// The modifiers that are down after the press of another modifier. The list is empty when
+    /// they are a part of the text input.
+    Mods { t: i64, keys: Vec<String> },
 }
 
 static LOG: Mutex<Vec<Raw>> = Mutex::new(vec![]);
 static KEYS: AtomicU8 = AtomicU8::new(0);
 /// The pointer position of a run without a real pointer.
 static FAKE: Mutex<Option<Pt>> = Mutex::new(None);
+/// A key is down in a run without a real keyboard.
+static FAKE_HOLD: AtomicBool = AtomicBool::new(false);
 
 thread_local!(static HELD: RefCell<Vec<u16>> = const { RefCell::new(vec![]) });
 
@@ -97,6 +102,18 @@ pub fn inject(r: Raw) {
 }
 pub fn inject_move(p: Pt) {
     *FAKE.lock().unwrap() = Some(p);
+}
+pub fn inject_hold(on: bool) {
+    FAKE_HOLD.store(on, Ordering::Relaxed);
+}
+
+/// A key of the keyboard is down.
+pub fn key_held() -> bool {
+    if crate::testing::headless() {
+        return FAKE_HOLD.load(Ordering::Relaxed);
+    }
+    // The first codes are the buttons of the mouse.
+    (VK_BACK.0..0xff).any(|v| down(VIRTUAL_KEY(v)))
 }
 
 /// The pointer position and the handle of its picture. The handle is zero while it is hidden.
@@ -248,10 +265,30 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         if press && !repeat {
             if let Some((keys, shortcut)) = press_label(vk, k.scanCode) {
                 log_key(now(), keys, shortcut);
+            } else if let Some(keys) = HELD.with(|h| modifiers(&h.borrow())) {
+                LOG.lock().unwrap().push(Raw::Mods { t: now(), keys });
             }
         }
     }
     CallNextHookEx(None, code, wp, lp)
+}
+
+/// The names of the modifiers when no other key is down. The list is empty for Alt Gr, which
+/// types characters. Shift alone also belongs to the text input.
+fn modifiers(held: &[u16]) -> Option<Vec<String>> {
+    let has = |l: &[VIRTUAL_KEY]| held.iter().any(|h| l.iter().any(|v| v.0 == *h));
+    let list = [
+        ("Win", &[VK_LWIN, VK_RWIN][..]),
+        ("Ctrl", &[VK_CONTROL, VK_LCONTROL, VK_RCONTROL]),
+        ("Alt", &[VK_MENU, VK_LMENU, VK_RMENU]),
+        ("Shift", &[VK_SHIFT, VK_LSHIFT, VK_RSHIFT]),
+    ];
+    if held.iter().any(|h| !list.iter().any(|l| l.1.iter().any(|v| v.0 == *h))) {
+        return None;
+    }
+    let v: Vec<String> = list.iter().filter(|l| has(l.1)).map(|l| l.0.to_string()).collect();
+    let text = has(&[VK_RMENU]) && has(&[VK_LCONTROL]) || v == ["Shift"];
+    Some(if text { vec![] } else { v })
 }
 
 fn press_label(vk: u16, scan: u32) -> Option<(Vec<String>, bool)> {
@@ -286,4 +323,20 @@ fn press_label(vk: u16, scan: u32) -> Option<(Vec<String>, bool)> {
         _ => typed(vk, scan, shift, altgr).or_else(|| label(vk, scan).map(|l| format!(" {l} ")))?,
     };
     Some((vec![s], false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modifiers_have_names() {
+        let names = |v: &[VIRTUAL_KEY]| modifiers(&v.iter().map(|k| k.0).collect::<Vec<_>>());
+        assert_eq!(names(&[VK_LCONTROL]).unwrap(), ["Ctrl"]);
+        assert_eq!(names(&[VK_LSHIFT, VK_LMENU, VK_RCONTROL]).unwrap(), ["Ctrl", "Alt", "Shift"]);
+        // Shift and Alt Gr are a part of the text input.
+        assert!(names(&[VK_LSHIFT]).unwrap().is_empty());
+        assert!(names(&[VK_LCONTROL, VK_RMENU]).unwrap().is_empty());
+        assert_eq!(names(&[VK_LCONTROL, VK_S]), None);
+    }
 }

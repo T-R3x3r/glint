@@ -4,7 +4,7 @@ use super::background;
 use super::doc::*;
 use super::editor::*;
 use super::picker::{checker, ColorPop, Pick};
-use super::render::draw_content;
+use super::render::{draw_content, ink_shadow, record_ink};
 use crate::gfx::*;
 use crate::settings;
 use crate::ui::window::caption_buttons;
@@ -133,8 +133,12 @@ impl Editor {
         checker(ui.c, stage, 12.0, th.dark);
         let mut st = self.st.clone();
         st.doc.area = c.r.union(&c.view);
+        // Parts that an earlier crop removed are visible, because this crop can restore them.
+        st.doc.objs.iter_mut().for_each(|o| o.clip = None);
         let content = c.r;
         let cv = ui.c;
+        let mut ink = vec![];
+        cv.with(scale_translate(k, o.x, o.y), || ink = record_ink(cv, &st, Pt::default()));
         cv.clip(stage, || {
             cv.with(scale_translate(k, o.x, o.y), || {
                 // The canvas color is visible only inside the frame.
@@ -143,8 +147,12 @@ impl Editor {
                 st.doc.fill = Color::CLEAR;
                 cv.clip(st.doc.area, || draw_content(cv, &st, st.doc.area));
                 st.doc.fill = keep;
-                for ob in st.doc.objs.iter().filter(|x| x.is_ink()) {
-                    super::render::draw_ink(cv, ob, None);
+                for (part, l) in &ink {
+                    let draw = || cv.draw_list(l, ink_shadow(&st));
+                    match part {
+                        Some(r) => cv.clip(*r, draw),
+                        None => draw(),
+                    }
                 }
             });
         });

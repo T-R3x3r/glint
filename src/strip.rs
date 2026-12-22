@@ -58,7 +58,8 @@ impl Strip {
         let Some(e) = self.all.get(i).cloned() else { return };
         match n {
             0 => {
-                self.leave = true;
+                // With Ctrl, the history stays open for more captures.
+                self.leave = !ui.i.ctrl;
                 ui.defer(move || quick::show_entry(&e));
             }
             1 => {
@@ -311,7 +312,8 @@ impl View for Strip {
             c.fill_round(r, 11.0, ui.th.accent.mix(ui.th.accent_hover, o.h));
             c.icon_w("corner-down-left", rect(r.l + 14.0, r.t, 18.0, r.h()), 16.0, Color::WHITE, 2.4);
             c.text("Restore", Rect { l: r.l + 39.0, ..r }, &ts(14.0, Color::WHITE).w(600));
-            if o.clicked || ui.key(VK_RETURN, "") {
+            ui.tooltip(&o, r, "Show as a card. Hold Ctrl to restore more than one\tEnter");
+            if o.clicked || ui.key(VK_RETURN, "") || ui.key(VK_RETURN, "c") {
                 act = Some((0, i));
             }
             x += rw + 14.0;

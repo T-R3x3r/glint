@@ -32,9 +32,12 @@ pub fn open_entry(e: Entry) {
         return w.show();
     }
     let dir = e.studio_dir();
-    let raw = dir.join("screen.mp4");
+    let (raw, frames) = (dir.join("screen.mp4"), dir.join("frames.mp4"));
     let src = if raw.exists() {
         raw
+    } else if frames.exists() && !is_gif(&e.path()) {
+        // A GIF that was exported as a video. Its original pictures are still there.
+        frames
     } else {
         // An edited recording keeps the path of its original.
         match std::fs::read_to_string(dir.join("source.txt")).map(PathBuf::from) {
@@ -50,12 +53,44 @@ pub fn open_file(p: &Path) {
     if let Some(e) = history::of_file(p) {
         return open_entry(e);
     }
-    let gif = is_gif(p);
-    let mut e = history::create(if gif { Media::Gif } else { Media::Video });
-    let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
-    e.file = format!("{stem}.{}", if gif { "gif" } else { "mp4" });
-    e.title = stem;
+    let mut e = history::create(if is_gif(p) { Media::Gif } else { Media::Video });
+    e.file = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+    e.title = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
     load(e, p.to_path_buf());
+}
+
+/// Puts a file of the user into the history. A second name for the same data needs no space.
+/// Other drives need a copy. `None` means that the copy would be too large to wait for it.
+fn adopt(p: &Path, to: &Path) -> Option<()> {
+    let _ = std::fs::create_dir_all(to.parent()?);
+    if std::fs::hard_link(p, to).is_ok() {
+        return Some(());
+    }
+    const LARGE: u64 = 300 << 20;
+    if p.metadata().ok()?.len() > LARGE {
+        return None;
+    }
+    std::fs::copy(p, to).ok().map(|_| ())
+}
+
+/// Copies a large file into the history while its editor is open.
+fn adopt_later(e: Entry, p: PathBuf, thumb: Image) {
+    let keep = shot::SendBox(app::KeepAlive::new());
+    std::thread::spawn(move || {
+        let part = e.dir().join("render-copy");
+        let done = std::fs::create_dir_all(e.dir()).and_then(|_| std::fs::copy(&p, &part));
+        app::post(move || {
+            let _keep = keep.take();
+            // An export can be faster than the copy.
+            let free = history::load(&e.id).is_none() && !e.path().exists();
+            if done.is_ok() && free && std::fs::rename(&part, e.path()).is_ok() {
+                e.save_thumb(&thumb);
+                e.save_meta();
+            } else {
+                let _ = std::fs::remove_file(&part);
+            }
+        });
+    });
 }
 
 /// The first picture of a video or GIF file, its size and its length in seconds.
@@ -90,15 +125,28 @@ struct Loaded {
 /// Reads the file on a thread and then opens the window.
 fn load(e: Entry, path: PathBuf) {
     let keep = shot::SendBox(app::KeepAlive::new());
-    let e2 = e.clone();
+    let mut e = e;
     std::thread::spawn(move || {
-        let r = read(&e2, &path);
+        // A file of the user has no entry in the history yet.
+        let new = !e.dir().join("meta.json").exists();
+        let inside = !new || adopt(&path, &e.path()).is_some();
+        let src = if new && inside { e.path() } else { path.clone() };
+        let r = read(&e, &src);
+        if let (true, Ok(l)) = (new, &r) {
+            (e.w, e.h, e.secs) = (l.src.w as u32, l.src.h as u32, l.src.secs);
+            if inside {
+                e.save_thumb(&l.src.first);
+                e.save_meta();
+            } else {
+                adopt_later(e.clone(), path, l.src.first.clone());
+            }
+        }
         app::post(move || {
             let _keep = keep.take();
             match r {
                 Ok(l) => editor::open(e, l),
                 Err(m) => {
-                    if !e.path().exists() {
+                    if new {
                         e.delete();
                     }
                     toast::error("The video could not be opened", &m);
@@ -284,7 +332,9 @@ fn finish(o: Order, part: &Path, out: export::Out) -> Result<PathBuf, String> {
         to = util::unique_path(&to);
         std::fs::rename(part, &to).map_err(text)?;
     }
-    if old != to && old != o.src.screen && old.exists() {
+    // Other apps can still use an earlier export with a different format.
+    let same = old.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext));
+    if same && old != to && old != o.src.screen && old.exists() {
         let _ = std::fs::remove_file(old);
     }
     e.file = to.file_name().unwrap_or_default().to_string_lossy().to_string();

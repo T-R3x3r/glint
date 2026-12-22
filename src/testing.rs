@@ -194,10 +194,15 @@ pub fn run(c: &Command) {
             "move" => input::inject_move(at),
             "down" => input::inject(input::Raw::Down { t: now(), at, button: 0 }),
             "up" => input::inject(input::Raw::Up { t: now(), button: 0 }),
+            "release" => input::inject_hold(false),
             _ => {
                 let keys: Vec<String> = c.get("keys").unwrap_or("").split('+').map(String::from).collect();
                 let shortcut = keys.len() > 1;
-                input::inject(input::Raw::Key { t: now(), keys, shortcut });
+                input::inject_hold(c.get("hold").is_some());
+                input::inject(match ev {
+                    "mods" => input::Raw::Mods { t: now(), keys },
+                    _ => input::Raw::Key { t: now(), keys, shortcut },
+                });
             }
         }
         return;

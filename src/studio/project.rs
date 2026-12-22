@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn typing_keeps_the_zoom() {
-        let key = |t: f32| crate::record::events::Key { t, keys: vec!["A".into()], shortcut: false };
+        let key = |t: f32| crate::record::events::Key { t, keys: vec!["A".into()], ..Default::default() };
         let clicks = vec![Click { t: 2.0, up: 2.1, ..Default::default() }];
         let ev = Events { clicks, keys: vec![key(0.1), key(3.0), key(5.0), key(7.0), key(15.0)], ..Default::default() };
         let mut p = Project::default();

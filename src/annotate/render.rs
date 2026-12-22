@@ -64,15 +64,43 @@ pub fn text_layout(c: &Canvas, text: &str, style: u32, size: f32, wrap: Option<f
 
 /// Measures a text object and stores the box in the object.
 pub fn measure(c: &Canvas, o: &mut Obj) {
-    if let Shape::Text { at, text, style, size, wrap, area } = &mut o.shape {
+    if let Shape::Text { at, text, style, size, wrap, limit, area } = &mut o.shape {
         let l = text_look(*style);
         let st = ts(*size, Color::WHITE).w(l.weight).font(l.family);
-        let st = if wrap.is_some() { st.wrap() } else { st.top() };
+        let max = wrap.or(*limit);
+        let st = if max.is_some() { st.wrap() } else { st.top() };
         let pad = text_pad(*style, *size);
         let s = if text.is_empty() || text.ends_with('\n') { format!("{text} ") } else { text.clone() };
-        let (w, h) = c.measure(&s, &st, wrap.map_or(1e5, |w| (w - pad.x * 2.0).max(*size * 0.5)));
-        let w = wrap.unwrap_or(w + pad.x * 2.0);
+        let (w, h) = c.measure(&s, &st, max.map_or(1e5, |w| (w - pad.x * 2.0).max(*size * 0.5)));
+        let w = wrap.unwrap_or((w + pad.x * 2.0).min(limit.unwrap_or(f32::MAX)));
         *area = rect(at.x, at.y, w, h + pad.y * 2.0);
+    }
+}
+
+/// Keeps a text inside `page` after a change of its content or its font. A line that is too long
+/// continues on the next line. Near the right and the lower edge, the text moves back.
+pub fn keep_inside(c: &Canvas, o: &mut Obj, page: Rect) {
+    let Shape::Text { wrap, limit, .. } = &mut o.shape else { return };
+    let fixed = wrap.is_some();
+    *limit = None;
+    measure(c, o);
+    let Shape::Text { at, size, limit, area, .. } = &mut o.shape else { return };
+    // A text that the user moved out of the picture stays there.
+    if !page.inset(-*size).contains(*at) {
+        return;
+    }
+    let page = page.inset((*size * 0.3).min(page.w().min(page.h()) * 0.05));
+    if !fixed && area.r > page.r {
+        // Less space than for some words is not sufficient for a paragraph.
+        let room = (page.r - at.x).max(area.w().min(*size * 10.0)).min(page.w());
+        *limit = Some(room);
+        at.x = at.x.min(page.r - room);
+        measure(c, o);
+    }
+    let Shape::Text { at, area, .. } = &mut o.shape else { return };
+    if area.b > page.b {
+        at.y = (page.b - area.h()).max(page.t);
+        measure(c, o);
     }
 }
 
@@ -86,7 +114,7 @@ pub fn contrast(c: Color) -> Color {
 }
 
 fn draw_text(c: &Canvas, o: &Obj, halo: Option<(Color, f32)>) {
-    let Shape::Text { at, text, style, size, wrap, area } = &o.shape else { return };
+    let Shape::Text { at, text, style, size, wrap, limit, area } = &o.shape else { return };
     let look = text_look(*style).look;
     let pad = text_pad(*style, *size);
     if halo.is_some() {
@@ -116,7 +144,7 @@ fn draw_text(c: &Canvas, o: &Obj, halo: Option<(Color, f32)>) {
         }
         _ => o.color,
     };
-    let Some(l) = text_layout(c, text, *style, *size, *wrap) else { return };
+    let Some(l) = text_layout(c, text, *style, *size, wrap.or(*limit)) else { return };
     let org = *at + pad;
     if look == Look::Outline {
         let edge = if o.color.luma() > 0.6 { rgb(0x1a1a1c) } else { Color::WHITE };
@@ -629,6 +657,13 @@ pub fn placement(st: &State) -> (Placement, Rect) {
     (st.doc.bg.place(v.w(), v.h()), v)
 }
 
+/// The complete output with the background, in positions of the document.
+pub fn page(st: &State) -> Rect {
+    let (p, v) = placement(st);
+    let off = p.content.tl() - v.tl();
+    rect(-off.x, -off.y, p.w, p.h)
+}
+
 /// The image, pictures, redactions, spotlights and highlights inside `area`.
 pub fn draw_content(c: &Canvas, st: &State, area: Rect) {
     let base = st.base.rect();
@@ -661,7 +696,7 @@ pub fn draw_content(c: &Canvas, st: &State, area: Rect) {
 
 /// Records the objects of the top layer, with one list for each run of objects that have the
 /// same visible part. Counters are always above the other objects.
-fn record_ink(c: &Canvas, st: &State, offset: Pt) -> Vec<(Option<Rect>, ID2D1CommandList)> {
+pub fn record_ink(c: &Canvas, st: &State, offset: Pt) -> Vec<(Option<Rect>, ID2D1CommandList)> {
     let is_counter = |o: &Obj| matches!(o.shape, Shape::Counter { .. });
     let mut v: Vec<&Obj> = st.doc.objs.iter().filter(|o| o.is_ink() && o.in_sight()).collect();
     v.sort_by_key(|o| is_counter(o));
@@ -670,6 +705,12 @@ fn record_ink(c: &Canvas, st: &State, offset: Pt) -> Vec<(Option<Rect>, ID2D1Com
         Some((run[0].clip.map(|r| r.offset(offset.x, offset.y)), l))
     };
     v.chunk_by(|a, b| a.clip == b.clip).filter_map(list).collect()
+}
+
+/// The shadow of the objects: blur, distance and color.
+pub fn ink_shadow(st: &State) -> Option<(f32, f32, Color)> {
+    let s = st.doc.scale;
+    st.doc.shadows.then_some((2.6 * s, 1.4 * s, rgba(0, 0.34)))
 }
 
 pub fn edge_of(st: &State) -> Color {
@@ -693,9 +734,8 @@ pub fn draw(c: &Canvas, st: &State) {
     } else {
         body();
     }
+    let shadow = ink_shadow(st);
     for (part, l) in ink {
-        let s = st.doc.scale;
-        let shadow = st.doc.shadows.then_some((2.6 * s, 1.4 * s, rgba(0, 0.34)));
         let page = rect(0.0, 0.0, p.w, p.h);
         match part {
             Some(r) => c.clip(r.intersect(&page), || p.clip(c, || c.draw_list(&l, shadow))),

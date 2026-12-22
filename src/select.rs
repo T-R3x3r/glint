@@ -439,32 +439,11 @@ impl Select {
                     a = a + (m - self.last_mouse);
                     self.drag = Drag::New(a);
                 }
-                let mut b = m;
-                if ui.i.shift && self.ratio.is_none() {
-                    // Shift gives a square.
-                    let d = m - a;
-                    let q = d.x.abs().max(d.y.abs());
-                    b = pt(a.x + q * d.x.signum(), a.y + q * d.y.signum());
-                }
-                if let Some((w, h)) = self.ratio {
-                    let d = m - a;
-                    let kw = d.x.abs().max(d.y.abs() * w / h);
-                    b = pt(a.x + kw * d.x.signum(), a.y + (kw * h / w).round() * d.y.signum());
-                }
-                let mut r = Rect::from_pts(a, b);
-                if ui.i.alt {
-                    let d = pt((b.x - a.x).abs(), (b.y - a.y).abs());
-                    r = Rect { l: a.x - d.x, t: a.y - d.y, r: a.x + d.x, b: a.y + d.y };
-                }
-                // The pointer stops one pixel before the right and lower edge of the screen.
-                if r.r >= all.r - 1.0 {
-                    r.r = all.r;
-                }
-                if r.b >= all.b - 1.0 {
-                    r.b = all.b;
-                }
-                if self.ratio.is_none() && !ui.i.shift && !ui.i.alt && !ui.i.space {
-                    let g = if b.x < a.x { 1 } else { 4 } | if b.y < a.y { 2 } else { 8 };
+                // Shift gives a square.
+                let ratio = self.ratio.or(ui.i.shift.then_some((1.0, 1.0)));
+                let mut r = drawn(a, m, ratio, ui.i.alt, all);
+                if ratio.is_none() && !ui.i.alt && !ui.i.space {
+                    let g = if m.x < a.x { 1 } else { 4 } | if m.y < a.y { 2 } else { 8 };
                     self.snap(ui, &mut r, g, m);
                 }
                 self.sel = Some(r.intersect(all));
@@ -511,22 +490,8 @@ impl Select {
                 if ratio.is_none() && !ui.i.alt {
                     self.snap(ui, &mut n, g, m);
                 }
-                if let Some((w, h)) = ratio {
-                    let k = w / h;
-                    let n0 = n.norm();
-                    let (mut nw, mut nh) = (n0.w().max(8.0), n0.h().max(8.0));
-                    if g & 5 != 0 && (g & 10 == 0 || nw / nh > k) {
-                        nh = (nw / k).round();
-                    } else {
-                        nw = (nh * k).round();
-                    }
-                    n = Rect {
-                        l: if g & 1 != 0 { r.r - nw } else { r.l },
-                        t: if g & 2 != 0 { r.b - nh } else { r.t },
-                        ..n
-                    };
-                    n.r = n.l + nw;
-                    n.b = n.t + nh;
+                if let Some(q) = ratio {
+                    n = resized(r, n.norm(), g, q, ui.i.alt, all);
                 }
                 let n = n.norm().intersect(all);
                 if n.w() >= 2.0 && n.h() >= 2.0 {
@@ -623,6 +588,7 @@ impl Select {
                 self.finish_area(ui, Mode::Area);
             }
         } else if ui.key_ch('F', "") && self.adjustable() {
+            self.ratio = None;
             self.sel = Some(self.monitor(ui.i.mouse).0);
         }
         const ARROWS: [(VIRTUAL_KEY, f32, f32); 4] =
@@ -644,7 +610,11 @@ impl Select {
             for (vk, dx, dy) in ARROWS {
                 for (md, k, size) in [("", 1.0, false), ("s", 10.0, false), ("c", 1.0, true), ("cs", 10.0, true)] {
                     if ui.key(vk, md) {
-                        let n = if size {
+                        let n = if let (true, Some((w, h))) = (size, self.ratio) {
+                            let nw = if dx != 0.0 { r.w() + dx * k } else { (r.h() + dy * k) * w / h };
+                            let q = within(pt(nw.max(8.0), nw.max(8.0) * h / w), pt(all.r - r.l, all.b - r.t));
+                            rect(r.l, r.t, q.x, q.y)
+                        } else if size {
                             Rect { r: (r.r + dx * k).max(r.l + 2.0), b: (r.b + dy * k).max(r.t + 2.0), ..r }.intersect(&all)
                         } else {
                             r.offset(dx * k, dy * k).clamp_into(&all)
@@ -896,8 +866,13 @@ impl Select {
     fn set_size(&mut self, w: f32, h: f32) {
         let all = self.all;
         let c = self.sel.map_or(self.last_mouse, |r| r.center());
-        let (w, h) = (w.clamp(8.0, all.w()), h.clamp(8.0, all.h()));
-        self.sel = Some(rect((c.x - w / 2.0).round(), (c.y - h / 2.0).round(), w, h).clamp_into(&all));
+        let q = if self.ratio.is_some() {
+            let k = (8.0 / w.max(0.1)).max(8.0 / h.max(0.1)).max(1.0);
+            within(pt(w, h) * k, pt(all.w(), all.h()))
+        } else {
+            pt(w.clamp(8.0, all.w()), h.clamp(8.0, all.h()))
+        };
+        self.sel = Some(rect((c.x - q.x / 2.0).round(), (c.y - q.y / 2.0).round(), q.x, q.y).clamp_into(&all));
     }
 
     const CROPS: [(&'static str, f32, f32); 17] = [
@@ -1234,6 +1209,50 @@ impl Select {
     }
 }
 
+/// Makes a size smaller until it fits into `room`. The ratio of its sides stays the same.
+fn within(size: Pt, room: Pt) -> Pt {
+    let k = (room.x.max(0.0) / size.x.max(0.1)).min(room.y.max(0.0) / size.y.max(0.1)).min(1.0);
+    pt((size.x * k).round(), (size.y * k).round())
+}
+
+/// The area between the start of a drag and the pointer. With `alt`, the start is the center.
+fn drawn(a: Pt, m: Pt, ratio: Option<(f32, f32)>, alt: bool, all: &Rect) -> Rect {
+    // The pointer stops one pixel before the right and lower edge of the screen.
+    let edge = |v: f32, end: f32| if v >= end - 1.0 { end } else { v };
+    let d = pt(edge(m.x, all.r), edge(m.y, all.b)) - a;
+    let mut size = pt(d.x.abs(), d.y.abs());
+    if let Some((w, h)) = ratio {
+        let (left, right, up, down) = (a.x - all.l, all.r - a.x, a.y - all.t, all.b - a.y);
+        let room = if alt {
+            pt(left.min(right), up.min(down))
+        } else {
+            pt(if d.x < 0.0 { left } else { right }, if d.y < 0.0 { up } else { down })
+        };
+        let long = size.x.max(size.y * w / h);
+        size = within(pt(long, long * h / w), room);
+    }
+    if alt {
+        return Rect { l: a.x - size.x, t: a.y - size.y, r: a.x + size.x, b: a.y + size.y };
+    }
+    Rect::from_pts(a, a + pt(size.x * d.x.signum(), size.y * d.y.signum()))
+}
+
+/// Gives the area `n` the ratio. `g` contains the edges of the old area `r` that move, and the
+/// other edges stay. With `alt`, the center stays.
+fn resized(r: Rect, n: Rect, g: u8, (w, h): (f32, f32), alt: bool, all: &Rect) -> Rect {
+    let (nw, nh) = (n.w().max(8.0), n.h().max(8.0));
+    let wide = g & 5 != 0 && (g & 10 == 0 || nw / nh > w / h);
+    let size = if wide { pt(nw, nw * h / w) } else { pt(nh * w / h, nh) };
+    if alt {
+        let c = r.center();
+        let q = within(size, pt((c.x - all.l).min(all.r - c.x), (c.y - all.t).min(all.b - c.y)) * 2.0);
+        return rect((c.x - q.x / 2.0).round(), (c.y - q.y / 2.0).round(), q.x, q.y);
+    }
+    let (left, up) = (g & 1 != 0, g & 2 != 0);
+    let q = within(size, pt(if left { r.r - all.l } else { all.r - r.l }, if up { r.b - all.t } else { all.b - r.t }));
+    rect(if left { r.r - q.x } else { r.l }, if up { r.b - q.y } else { r.t }, q.x, q.y)
+}
+
 fn render_width(c: &Canvas, s: &str) -> f32 {
     glass::pill_width(c, true, s)
 }
@@ -1397,4 +1416,36 @@ pub fn capture_fullscreen(at: Pt, frozen: Option<Frozen>, action: Option<String>
 
 fn no_access() {
     toast::error("The screen could not be captured", "Windows did not give access to the screen content.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ratio_stays_at_the_edge_of_the_screen() {
+        let all = rect(0.0, 0.0, 2880.0, 1620.0);
+        let wide = Some((16.0, 9.0));
+        let ratio = |r: Rect| r.w() / r.h();
+        let inside = |r: Rect| r.l >= all.l && r.t >= all.t && r.r <= all.r && r.b <= all.b;
+        let r = drawn(pt(2000.0, 1450.0), pt(2600.0, 1610.0), wide, false, &all);
+        assert_eq!((r.l, r.t, r.w(), r.h()), (2000.0, 1450.0, 302.0, 170.0));
+        for (a, m) in [((2700.0, 200.0), (2879.0, 900.0)), ((300.0, 300.0), (0.0, 0.0)), ((100.0, 800.0), (700.0, 0.0))] {
+            for alt in [false, true] {
+                let r = drawn(pt(a.0, a.1), pt(m.0, m.1), wide, alt, &all);
+                assert!(inside(r) && (ratio(r) - 16.0 / 9.0).abs() < 0.02, "{r:?}");
+            }
+        }
+        // Without a ratio, the pointer selects the last pixel of the screen.
+        let r = drawn(pt(100.0, 100.0), pt(2879.0, 1619.0), None, false, &all);
+        assert_eq!((r.r, r.b), (2880.0, 1620.0));
+
+        let old = rect(1000.0, 1000.0, 320.0, 180.0);
+        for g in [1, 2, 4, 8, 3, 6, 9, 12] {
+            for alt in [false, true] {
+                let r = resized(old, rect(200.0, 200.0, 2600.0, 1400.0), g, (16.0, 9.0), alt, &all);
+                assert!(inside(r) && (ratio(r) - 16.0 / 9.0).abs() < 0.02, "{g} {alt} {r:?}");
+            }
+        }
+    }
 }
