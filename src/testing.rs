@@ -8,7 +8,7 @@
 use crate::capture::WindowInfo;
 use crate::command::Command;
 use crate::gfx::{pt, rect, Image};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use crate::ui::window::{self, Win};
 use crate::ui::Key;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -52,6 +52,25 @@ pub fn fake() -> Option<&'static Fake> {
         Some(Fake { img, scale: j["scale"].as_f64().unwrap_or(1.0) as f32, windows })
     })
     .as_ref()
+}
+
+static SCROLL: Mutex<(f32, f32)> = Mutex::new((0.0, 0.0));
+
+/// A long page that replaces the content of a scrolling area: `GLINT_FAKE_SCROLL=file.png`.
+/// The second value is the current position.
+pub fn fake_scroll() -> Option<(&'static Image, (f32, f32))> {
+    static PAGE: OnceLock<Option<Image>> = OnceLock::new();
+    let load = || {
+        let p = std::env::var("GLINT_FAKE_SCROLL").ok().filter(|_| headless())?;
+        crate::files::load(std::path::Path::new(&p)).ok()
+    };
+    PAGE.get_or_init(load).as_ref().map(|i| (i, *SCROLL.lock().unwrap()))
+}
+/// Moves the page of `fake_scroll`.
+pub fn scroll_by(d: (f32, f32)) {
+    let Some((i, at)) = fake_scroll() else { return };
+    let max = (i.w as f32 - 200.0, i.h as f32 - 200.0);
+    *SCROLL.lock().unwrap() = ((at.0 + d.0).clamp(0.0, max.0), (at.1 + d.1).clamp(0.0, max.1));
 }
 
 fn title(w: &Win) -> String {
@@ -146,6 +165,9 @@ pub fn run(c: &Command) {
             }
         }
         return;
+    }
+    if what == "scroll" {
+        return scroll_by((c.num("x").unwrap_or(0.0), c.num("y").unwrap_or(0.0)));
     }
     let Some(w) = find(c) else {
         crate::log!("test: no window for {:?}", c.get("win"));

@@ -99,7 +99,7 @@ pub fn invalidate() {
 // --- Dimmed surroundings ---
 
 /// Two click-through windows with a hole: a dark one and a thin light frame.
-struct Dim(Vec<HWND>);
+pub(crate) struct Dim(Vec<HWND>);
 
 unsafe extern "system" fn plain_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCHITTEST {
@@ -109,7 +109,7 @@ unsafe extern "system" fn plain_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 impl Dim {
-    fn new(area: Rect, dark: bool, scale: f32) -> Dim {
+    pub fn new(area: Rect, dark: bool, scale: f32) -> Dim {
         let class = w!("GlintDim");
         let mut v = vec![];
         unsafe {

@@ -1,10 +1,10 @@
 //! Screen recording: the session on the UI thread that controls the recording thread.
 
 pub mod audio;
-mod bar;
+pub mod bar;
 pub mod camera;
 pub mod encode;
-mod engine;
+pub mod engine;
 pub mod events;
 pub mod gif;
 pub mod input;

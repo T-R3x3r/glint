@@ -92,20 +92,20 @@ pub struct Done {
 }
 
 /// Where the screen content comes from.
-enum Eye {
+pub(crate) enum Eye {
     Live(Vec<Screen>),
     /// Copies the screen with GDI. Used when the capture service is not available.
     Copy(Option<Image>, bool),
     Still(Image),
 }
-struct Screen {
+pub(crate) struct Screen {
     stream: Stream,
     rect: Rect,
     last: Option<(i64, ID2D1Bitmap1)>,
 }
 
 impl Eye {
-    fn open(g: &Gfx, area: Rect, fps: u32, cursor: bool) -> Eye {
+    pub fn open(g: &Gfx, area: Rect, fps: u32, cursor: bool) -> Eye {
         if let Some(f) = testing::fake() {
             return Eye::Still(f.img.clone());
         }
@@ -131,7 +131,7 @@ impl Eye {
         }
     }
     /// Reads the newest pictures. Returns true when something changed.
-    fn update(&mut self, c: &Canvas, area: Rect) -> bool {
+    pub fn update(&mut self, c: &Canvas, area: Rect) -> bool {
         match self {
             Eye::Live(v) => {
                 let mut changed = false;
@@ -156,7 +156,7 @@ impl Eye {
         }
     }
     /// Draws the area so that it fills `w` x `h`.
-    fn draw(&self, c: &Canvas, area: Rect, w: f32, h: f32) {
+    pub fn draw(&self, c: &Canvas, area: Rect, w: f32, h: f32) {
         let k = w / area.w();
         let mode = if (k - 1.0).abs() < 1e-3 {
             D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
