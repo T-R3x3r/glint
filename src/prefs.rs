@@ -255,7 +255,7 @@ impl Prefs {
                 window::all().iter().for_each(|w| w.invalidate());
             });
         }
-        toggle(ui, "warm", r[2], "Keep Glint ready", "The first capture opens at once. The waiting process uses no processor time.", &mut self.s.keep_warm);
+        toggle(ui, "warm", r[2], "Keep Glint ready", "Captures open at once. The waiting process does not use the CPU.", &mut self.s.keep_warm);
         f.gap();
 
         f.head(ui, "Capture", "");

@@ -4,7 +4,7 @@
 use crate::{app, ipc, settings, util};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use windows::core::{w, Interface, Result, HSTRING, PCWSTR};
+use windows::core::{w, Interface, Result, HSTRING};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
@@ -207,5 +207,4 @@ pub fn uninstall(quiet: bool) {
         .creation_flags(0x0800_0000)
         .current_dir(std::env::temp_dir())
         .spawn();
-    let _ = PCWSTR::null();
 }

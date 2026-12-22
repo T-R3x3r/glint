@@ -235,6 +235,10 @@ pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
         dwm_u32(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as u32);
         if opts.round {
             dwm_u32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
+            if opts.kind == Kind::Popup && opts.backdrop == Backdrop::None {
+                // The system border would cover the edge lines that these windows draw.
+                dwm_u32(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+            }
         } else if opts.kind == Kind::Popup {
             dwm_u32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
         }
