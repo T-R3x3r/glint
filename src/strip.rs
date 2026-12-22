@@ -181,6 +181,7 @@ impl View for Strip {
             let r = rect(x, 24.0, ws[i], 30.0);
             x += ws[i] + 14.0;
             let o = ui.interact(idn("filter", i), r);
+            ui.node(o.id, r, Role::Radio, n).on = Some(self.filter == i);
             let on = ui.anim(idn("filter-on", i), if self.filter == i { 1.0 } else { 0.0 }, 24.0);
             c.fill_round(r, 11.0, white(0.16 + 0.08 * o.h).mix(ui.th.accent, on));
             c.text(n, r, &st.center());
@@ -231,6 +232,7 @@ impl View for Strip {
             want.push(e.id.clone());
             let r = rect(full.center().x - CELL_W / 2.0 + (k as f32 - pos) * (CELL_W + GAP), top, CELL_W, CELL_H);
             let o = ui.interact(idn("item", k), r);
+            ui.node(o.id, r, Role::Radio, &e.file).on = Some(self.sel == k);
             let on = ui.anim(idn("item-on", k), if self.sel == k { 1.0 } else { 0.0 }, 22.0);
             c.shadow(r, 16.0, 22.0, 6.0, rgba(0, 0.4));
             match self.thumbs.get(&e.id) {
@@ -305,6 +307,7 @@ impl View for Strip {
             let mut x = full.center().x - total / 2.0;
             let r = rect(x, y, rw, 34.0);
             let o = ui.interact(id("restore"), r);
+            ui.node(o.id, r, Role::Button, "Restore");
             c.fill_round(r, 11.0, ui.th.accent.mix(ui.th.accent_hover, o.h));
             c.icon_w("corner-down-left", rect(r.l + 14.0, r.t, 18.0, r.h()), 16.0, Color::WHITE, 2.4);
             c.text("Restore", Rect { l: r.l + 39.0, ..r }, &ts(14.0, Color::WHITE).w(600));

@@ -38,6 +38,7 @@ struct Card {
     pos: Pt,
     target: Pt,
     status: Option<(&'static str, String, f64)>,
+    info: Option<Info>,
     leave: Option<Leave>,
     leave_after: Option<f64>,
     dragging: bool,
@@ -112,6 +113,7 @@ pub fn add(e: &Entry, img: &Image, ready: bool) {
         pos: from,
         target,
         status: None,
+        info: None,
         leave: None,
         leave_after: None,
         dragging: false,
@@ -193,6 +195,7 @@ pub fn update(e: &Entry, img: &Image) {
         c.thumb = fit_thumb(img, c.thumb.w, c.thumb.h);
         c.blur = soft_blur(&c.thumb, 48);
         c.e = e.clone();
+        c.info = None;
         c.ready = true;
     });
 }
@@ -277,6 +280,7 @@ impl View for Peek {
     }
     fn ui(&mut self, ui: &mut Ui) {
         let o = ui.interact(id("peek"), ui.size);
+        ui.node(o.id, ui.size, Role::Button, "Show the cards");
         ui.c.image_cover(&self.blur, ui.size.inset(-4.0), 0.0, 1.0);
         ui.c.fill(ui.size, rgba(0xffffff, 0.42 + 0.2 * o.h));
         ui.c.icon_w("chevron-up", ui.size, 20.0 + 2.0 * o.h, rgba(0, 0.85), 2.8);
@@ -288,9 +292,38 @@ impl View for Peek {
 
 // --- One card ---
 
-/// Positions in the context menu.
-const LOOK: usize = 12;
-const DELETE: usize = 19;
+/// The entries of the context menu.
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Edit,
+    Pin,
+    Turn,
+    Flip,
+    Scale,
+    Line,
+    Copy,
+    CopyPath,
+    CopyText,
+    Save,
+    SaveAs,
+    SaveAll,
+    Look,
+    Reveal,
+    OpenWith,
+    Print,
+    Share,
+    Hide,
+    Delete,
+    Close,
+    CloseAll,
+}
+
+/// Facts about the file that the card shows.
+struct Info {
+    size: String,
+    bytes: String,
+    sound: bool,
+}
 
 impl Card {
     fn path(&self) -> PathBuf {
@@ -361,62 +394,70 @@ impl Card {
         });
     }
 
-    fn menu(&self) -> Vec<MenuItem> {
+    fn menu(&self) -> Vec<(Act, MenuItem)> {
         let img = self.e.media == Media::Image;
         let i = MenuItem::new;
         vec![
-            i(if img { "Open Annotation Tool..." } else { "Open Video Editor..." })
-                .icon(if img { "pencil" } else { "scissors" })
-                .key("Ctrl+E"),
-            i("Pin to the Screen").icon("pin").key("Ctrl+P").enable(img),
-            i("Rotate Left").icon("rotate-ccw").enable(img),
-            i("Flip Horizontally").icon("flip-horizontal").enable(img),
-            i("Scale to 1x").icon("scaling").enable(img && self.e.scale > 1.01),
-            MenuItem::sep(),
-            i("Copy").icon("copy").key("Ctrl+C"),
-            i("Copy File Path").icon("link"),
-            i("Save").icon("download").key("Ctrl+S"),
-            i("Save As...").icon("save"),
-            i("Save All").icon("arrow-down-to-line").enable(order().len() > 1),
-            MenuItem::sep(),
-            i("Quick Look").icon("eye").key("Space"),
-            i("Show in File Explorer").icon("folder-open"),
-            i("Open With...").icon("external-link"),
-            i("Print...").icon("printer").enable(img),
-            i("Share...").icon("share-2"),
-            MenuItem::sep(),
-            i("Temporarily Hide").icon("eye-off"),
-            i("Delete").icon("trash-2"),
-            i("Close").icon("x").key("Ctrl+W"),
-            i("Close All").icon("circle-x"),
+            (Act::Edit, i(if img { "Open Annotation Tool..." } else { "Open Video Editor..." }).icon(if img { "pencil" } else { "scissors" }).key("Ctrl+E")),
+            (Act::Pin, i("Pin to the Screen").icon("pin").key("Ctrl+P").enable(img)),
+            (Act::Turn, i("Rotate Left").icon("rotate-ccw").enable(img)),
+            (Act::Flip, i("Flip Horizontally").icon("flip-horizontal").enable(img)),
+            (Act::Scale, i("Scale to 1x").icon("scaling").enable(img && self.e.scale > 1.01)),
+            (Act::Line, MenuItem::sep()),
+            (Act::Copy, i("Copy").icon("copy").key("Ctrl+C")),
+            (Act::CopyText, i("Copy Text").icon("scan-text").enable(img)),
+            (Act::CopyPath, i("Copy File Path").icon("link")),
+            (Act::Save, i("Save").icon("download").key("Ctrl+S")),
+            (Act::SaveAs, i("Save As...").icon("save")),
+            (Act::SaveAll, i("Save All").icon("arrow-down-to-line").enable(order().len() > 1)),
+            (Act::Line, MenuItem::sep()),
+            (Act::Look, i("Quick Look").icon("eye").key("Space")),
+            (Act::Reveal, i("Show in File Explorer").icon("folder-open")),
+            (Act::OpenWith, i("Open With...").icon("external-link")),
+            (Act::Print, i("Print...").icon("printer").enable(img)),
+            (Act::Share, i("Share...").icon("share-2")),
+            (Act::Line, MenuItem::sep()),
+            (Act::Hide, i("Temporarily Hide").icon("eye-off")),
+            (Act::Delete, i("Delete").icon("trash-2").key("Del")),
+            (Act::Close, i("Close").icon("x").key("Ctrl+W")),
+            (Act::CloseAll, i("Close All").icon("circle-x")),
         ]
     }
-    fn run_menu(&mut self, n: usize, ui: &mut Ui) {
+    fn run(&mut self, act: Act, ui: &mut Ui) {
         let p = self.path();
         let win = ui.win;
-        match n {
-            0 => self.edit(),
-            1 => self.pin(ui),
-            2 => {
+        match act {
+            Act::Line => {}
+            Act::Edit => self.edit(),
+            Act::Pin => self.pin(ui),
+            Act::Turn => {
                 let e = self.e.clone();
                 ui.defer(move || annotate::change_entry(e, |s| s.turn(3)));
             }
-            3 => {
+            Act::Flip => {
                 let e = self.e.clone();
                 ui.defer(move || annotate::change_entry(e, |s| s.flip(true)));
             }
-            4 => {
+            Act::Scale => {
                 let mut e = self.e.clone();
                 let k = std::mem::replace(&mut e.scale, 1.0);
                 ui.defer(move || annotate::change_entry(e, |s| s.resize((s.doc.area.w() / k).round())));
             }
-            6 => self.act_copy(ui, true),
-            7 => {
+            Act::Copy => self.act_copy(ui, true),
+            Act::CopyText => {
+                let scale = self.e.scale;
+                ui.defer(move || {
+                    if let Ok(img) = files::load(&p) {
+                        crate::ocr::capture(img, scale, None);
+                    }
+                });
+            }
+            Act::CopyPath => {
                 clipboard::copy_text(&p.to_string_lossy());
                 self.done("check", "Path copied", ui.now, true);
             }
-            8 => self.act_save(ui, false),
-            9 => {
+            Act::Save => self.act_save(ui, false),
+            Act::SaveAs => {
                 let mut e = self.e.clone();
                 ui.defer(move || {
                     let Some(d) = shot::save_as(&e, win, &settings::get().export_path()) else { return };
@@ -430,17 +471,17 @@ impl Card {
                     }
                 });
             }
-            10 => ui.defer(save_all),
-            LOOK => ui.defer(move || crate::look::open(&p)),
-            13 => {
+            Act::SaveAll => ui.defer(save_all),
+            Act::Look => ui.defer(move || crate::look::open(&p)),
+            Act::Reveal => {
                 let p = self.e.saved.clone().filter(|p| p.exists()).unwrap_or(p);
                 ui.defer(move || util::reveal(&p));
             }
-            14 => ui.defer(move || util::open_with(&p)),
-            15 => ui.defer(move || util::print(&p)),
-            16 => ui.defer(move || share::files(win, &[p])),
-            18 => ui.defer(hide_temporarily),
-            DELETE => {
+            Act::OpenWith => ui.defer(move || util::open_with(&p)),
+            Act::Print => ui.defer(move || util::print(&p)),
+            Act::Share => ui.defer(move || share::files(win, &[p])),
+            Act::Hide => ui.defer(hide_temporarily),
+            Act::Delete => {
                 self.leave = Some(Leave::Slide);
                 let e = self.e.clone();
                 ui.defer(move || {
@@ -449,9 +490,8 @@ impl Card {
                     relayout();
                 });
             }
-            20 => self.close(ui),
-            21 => ui.defer(close_all),
-            _ => {}
+            Act::Close => self.close(ui),
+            Act::CloseAll => ui.defer(close_all),
         }
     }
     fn close(&mut self, ui: &mut Ui) {
@@ -573,7 +613,7 @@ impl View for Card {
         c.image_pixels(&self.thumb, r);
         if veil > 0.01 {
             c.image(&self.blur, r.inset(-r.w() * 0.03), veil);
-            c.fill(r, rgba(0x18181b, 0.5 * veil));
+            c.fill(r, rgba(0x18181b, 0.56 * veil));
         }
         let dim = ui.anim(id("dim"), if self.dragging { 1.0 } else { 0.0 }, 20.0);
         if dim > 0.01 {
@@ -584,15 +624,27 @@ impl View for Card {
             let a = 1.0 - veil;
             let label = if self.e.media == Media::Gif { "GIF".to_string() } else { util::clock(self.e.secs) };
             let st = ts(11.5, rgba(0xffffff, 0.95 * a)).w(600).center();
-            let w = c.measure(&label, &st, 0.0).0 + 14.0;
-            let b = rect(r.r - w - 8.0, r.b - 28.0, w, 20.0);
+            let sound = if self.info.as_ref().is_some_and(|i| i.sound) { 17.0 } else { 0.0 };
+            let w = c.measure(&label, &st, 0.0).0 + 14.0 + sound;
+            let mut b = rect(r.r - w - 8.0, r.b - 28.0, w, 20.0);
             c.fill_round(b, 6.0, rgba(0, 0.55 * a));
+            if sound > 0.0 {
+                let i = b.cut_l(sound + 5.0);
+                c.icon_w("volume-2", Rect::centered(i.center(), 13.0, 13.0).offset(1.0, 0.0), 13.0, rgba(0xffffff, 0.95 * a), 2.4);
+                b.l -= 6.0;
+            }
             c.text(&label, b, &st);
             let m = Rect::centered(r.center(), 38.0, 38.0);
             c.circle(m.center(), 19.0, rgba(0, 0.42 * a));
             c.icon("f-play", m.offset(1.0, 0.0), 17.0, rgba(0xffffff, 0.95 * a));
         }
 
+        if self.ready && self.info.is_none() {
+            let p = self.path();
+            let bytes = p.metadata().map_or(String::new(), |m| util::human_size(m.len()));
+            let size = format!("{} × {}", self.e.w, self.e.h);
+            self.info = Some(Info { size, bytes, sound: self.e.media == Media::Video && crate::mp4::has_sound(&p) });
+        }
         let body = ui.interact(id("body"), r);
         if h > 0.01 {
             self.buttons(ui, r, h);
@@ -646,10 +698,10 @@ impl View for Card {
         }
         if ui.i.rpressed && hover {
             let p = ui.i.mouse;
-            ui.open_menu(id("ctx"), rect(p.x, p.y, 1.0, 1.0), self.menu(), 0.0);
+            ui.open_menu(id("ctx"), rect(p.x, p.y, 1.0, 1.0), self.menu().into_iter().map(|m| m.1).collect(), 0.0);
         }
-        if let Some(n) = ui.menu_pick(id("ctx")) {
-            self.run_menu(n, ui);
+        if let Some(act) = ui.menu_pick(id("ctx")).and_then(|n| self.menu().get(n).map(|m| m.0)) {
+            self.run(act, ui);
         }
         if self.ready && hover {
             self.keys(ui);
@@ -692,10 +744,10 @@ impl Card {
             self.close(ui);
         }
         if ui.key(VK_DELETE, "") {
-            self.run_menu(DELETE, ui);
+            self.run(Act::Delete, ui);
         }
         if ui.key(VK_SPACE, "") {
-            self.run_menu(LOOK, ui);
+            self.run(Act::Look, ui);
         }
     }
 
@@ -719,7 +771,7 @@ impl Card {
                 if let Some(p) = self.e.saved.clone() {
                     ui.defer(move || util::recycle(&p));
                 }
-                self.run_menu(DELETE, ui);
+                self.run(Act::Delete, ui);
             }
         }
         if img {
@@ -727,7 +779,7 @@ impl Card {
                 self.pin(ui);
             }
         } else if round_button(ui, id("look"), corner(rr, t), "eye", "Quick look\tSpace", h).clicked {
-            self.run_menu(LOOK, ui);
+            self.run(Act::Look, ui);
         }
         let (icon, tip) = if img { ("f-pencil", "Annotate\tCtrl+E") } else { ("scissors", "Edit\tCtrl+E") };
         if round_button(ui, id("edit"), corner(l, b), icon, tip, h).clicked {
@@ -743,6 +795,17 @@ impl Card {
         let gap = 7.0;
         if pill(ui, id("copy"), rect(mid.x - pw / 2.0, mid.y - ph - gap / 2.0, pw, ph), "Copy", h).clicked {
             self.act_copy(ui, ui.i.alt);
+        }
+        if let Some(i) = self.info.as_ref().filter(|i| !i.bytes.is_empty()) {
+            // The text is between the two lower buttons.
+            let area = rect(l + q + 4.0, b, rr - l - q - 8.0, q);
+            let st = ts(10.5, rgba(0xffffff, 0.92 * h)).w(600).center();
+            let long = format!("{}  ·  {}", i.size, i.bytes);
+            let fits = |t: &str| ui.c.measure(t, &st, 0.0).0 < area.w();
+            let text = if fits(&long) { &long } else { &i.size };
+            if fits(text) {
+                ui.c.text(text, area, &st);
+            }
         }
         let label = if self.saved { "Saved" } else { "Save" };
         if pill(ui, id("save"), rect(mid.x - pw / 2.0, mid.y + gap / 2.0, pw, ph), label, h).clicked {
@@ -763,6 +826,7 @@ fn round_button(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static
 
 fn pill(ui: &mut Ui, wid: Id, r: Rect, label: &str, a: f32) -> Resp {
     let o = ui.interact(wid, r);
+    ui.node(wid, r, Role::Button, label);
     let b = r.inset(0.9 * o.p - 0.6 * o.h);
     ui.c.fill_round(b, b.h() / 2.0, rgb(0xdedee2).mix(Color::WHITE, o.h).alpha(a * 0.94));
     ui.c.text(label, r, &ts(13.0, rgba(0x1c1c1f, a)).w(600).center());

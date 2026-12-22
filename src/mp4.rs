@@ -98,6 +98,44 @@ fn table(kind: &[u8; 4], count: usize, words: &[u32]) -> Vec<u8> {
     make(kind, &[&b])
 }
 
+/// The type and the size of the box at the position.
+fn head(f: &mut (impl Read + Seek), at: u64, len: u64) -> Result<([u8; 4], u64)> {
+    f.seek(SeekFrom::Start(at))?;
+    let mut h = [0u8; 16];
+    f.read_exact(&mut h[..8])?;
+    let size = match u32::from_be_bytes(h[..4].try_into().unwrap()) as u64 {
+        0 => len - at,
+        1 => {
+            f.read_exact(&mut h[8..])?;
+            u64::from_be_bytes(h[8..].try_into().unwrap())
+        }
+        n => n,
+    };
+    Ok((h[4..8].try_into().unwrap(), size))
+}
+
+/// Tells if the video has a sound track.
+pub fn has_sound(path: &Path) -> bool {
+    let find = || -> Result<bool> {
+        let mut f = File::open(path)?;
+        let len = f.metadata()?.len();
+        let mut at = 0;
+        while at + 8 <= len {
+            let (kind, size) = head(&mut f, at, len)?;
+            if &kind == b"moov" && at + size <= len {
+                let mut b = vec![0; size as usize];
+                f.seek(SeekFrom::Start(at))?;
+                f.read_exact(&mut b)?;
+                let sound = |t: &[u8]| child(t, b"mdia").and_then(|m| child(m, b"hdlr")).is_some_and(|h| h.get(16..20) == Some(b"soun"));
+                return Ok(boxes(b.get(8..).unwrap_or_default()).iter().any(|(k, t)| *k == b"trak" && sound(t)));
+            }
+            at += size.max(8);
+        }
+        Ok(false)
+    };
+    find().unwrap_or(false)
+}
+
 impl Source {
     /// Reads the index and all fragments. The result is `None` for a file without fragments.
     fn read(path: &Path, file: usize) -> Result<Option<Source>> {
@@ -106,17 +144,7 @@ impl Source {
         let mut s = Source { path: path.into(), len, moov: (0, 0), mvhd: vec![], tracks: vec![] };
         let (mut at, mut found) = (0u64, false);
         while at + 8 <= len {
-            f.seek(SeekFrom::Start(at))?;
-            let mut h = [0u8; 16];
-            f.read_exact(&mut h[..8])?;
-            let mut size = u32::from_be_bytes(h[..4].try_into().unwrap()) as u64;
-            let kind: [u8; 4] = h[4..8].try_into().unwrap();
-            if size == 1 {
-                f.read_exact(&mut h[8..])?;
-                size = u64::from_be_bytes(h[8..].try_into().unwrap());
-            } else if size == 0 {
-                size = len - at;
-            }
+            let (kind, size) = head(&mut f, at, len)?;
             if size < 8 {
                 break;
             }

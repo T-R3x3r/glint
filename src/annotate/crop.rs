@@ -331,6 +331,7 @@ impl Editor {
         ui.icon_button(id("crop"), rect(x, cy - 15.0, 38.0, 30.0), ib("crop", "").on(true).size(17.0));
         x += 50.0;
         let names: Vec<&str> = RATIOS.iter().map(|r| r.0).collect();
+        ui.name_next("Aspect ratio");
         if let Some(n) = ui.dropdown(id("crop-ratio"), rect(x, cy - 15.0, 126.0, 30.0), names[c.ratio], &names, Some(c.ratio)) {
             c.ratio = n;
             if let Some(q) = self.crop_ratio(&c) {
@@ -346,7 +347,9 @@ impl Editor {
         if !typing {
             c.fields = (format!("{:.0}", c.r.w()), format!("{:.0}", c.r.h()));
         }
+        ui.name_next("Width");
         let (cw2, sw, _) = ui.text_field(id("crop-w"), wf, &mut c.fields.0, "", Some(st));
+        ui.name_next("Height");
         let (ch2, sh, _) = ui.text_field(id("crop-h"), hf, &mut c.fields.1, "", Some(st));
         let sw_r = rect(wf.r, cy - 15.0, 28.0, 30.0);
         if ui.icon_button(id("crop-swap"), sw_r, ib("arrow-left-right", "Swap width and height").size(14.0)).clicked {
@@ -377,7 +380,7 @@ impl Editor {
         ui.c.stroke_circle(q.center(), 8.0, 1.0, if th.dark { rgba(0xffffff, 0.25) } else { rgba(0, 0.18) });
         ui.tooltip(&o2, q, "Canvas Color");
         if o2.pressed {
-            c.pop = if c.pop.is_some() { None } else { Some(ColorPop::new(self.st.doc.fill, false)) };
+            c.pop = if c.pop.is_some() { None } else { Some(ColorPop::new(self.st.doc.fill)) };
         }
         x = q.r + 10.0;
         for (n, (icon, tip)) in [
@@ -443,11 +446,7 @@ impl Editor {
             self.st = c.before;
             ui.animating = true;
         } else if apply && c.r.w() >= 1.0 && c.r.h() >= 1.0 {
-            self.st.doc.area = c.r.round();
-            // Marks outside the image would come back in the space around it.
-            let area = self.st.doc.area;
-            self.st.doc.objs.retain(|o| !o.is_ink() || !o.bounds().intersect(&area).is_empty());
-            self.st.doc.core = self.st.doc.area;
+            self.st.crop(c.r.round());
             self.fit = true;
             ui.animating = true;
         } else {

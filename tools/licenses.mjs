@@ -1,5 +1,7 @@
 // Collects the license texts of all components of the program into THIRD-PARTY.txt.
-// Usage: node tools/licenses.mjs <folder of the lucide-static package>
+// Usage: node tools/licenses.mjs [folder of the lucide-static package]
+// Without the folder, the text for the icons stays as it is. The folder tools/licenses has the
+// texts of components that do not contain their license.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -20,13 +22,18 @@ for (const p of meta.packages) {
   const mit = files.filter((f) => /mit/i.test(f))
   const pick = mit.length ? mit : files.slice(0, 1)
   const body = pick.map((f) => readFileSync(join(dir, f), 'utf8').replace(/\r/g, '').trim()).join('\n\n')
-  const key = body || `License: ${p.license}`
+  const extra = join('tools', 'licenses', `${p.name.split(/[-_]/)[0]}.txt`)
+  if (!body && !existsSync(extra)) throw new Error(`no license text for ${p.name}`)
+  const key = body || readFileSync(extra, 'utf8').trim()
   texts.set(key, [...(texts.get(key) ?? []), `${p.name} ${p.version} (${p.license})  ${p.repository ?? ''}`])
 }
 const line = '='.repeat(78)
 let out = 'Glint contains the following open source components.\n'
-const lucide = process.argv[2] && join(process.argv[2], 'LICENSE')
-if (lucide && existsSync(lucide)) out += `\n${line}\nLucide icons  https://lucide.dev\n${line}\n\n${readFileSync(lucide, 'utf8').trim()}\n`
+const title = `\n${line}\nLucide icons  https://lucide.dev\n${line}\n\n`
+const old = readFileSync('THIRD-PARTY.txt', 'utf8').split(title)[1]?.split(`\n${line}\n`)[0]
+const icons = process.argv[2] ? readFileSync(join(process.argv[2], 'LICENSE'), 'utf8') : old
+if (!icons) throw new Error('no license text for the icons')
+out += `${title}${icons.trim()}\n`
 for (const [body, names] of texts) out += `\n${line}\n${names.join('\n')}\n${line}\n\n${body}\n`
 writeFileSync('THIRD-PARTY.txt', out)
 console.log(`${texts.size} texts`)

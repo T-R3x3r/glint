@@ -20,6 +20,9 @@ use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+/// The frame rates for a video.
+pub const FRAME_RATES: [u32; 5] = [15, 24, 30, 60, 120];
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Video,

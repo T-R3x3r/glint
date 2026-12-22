@@ -1,6 +1,6 @@
 //! Text recognition with the engine of Windows, plus QR codes.
 
-use crate::gfx::Image;
+use crate::gfx::{rect, Image, Rect};
 use crate::{app, clipboard, settings, toast, util};
 use windows::core::{Result, HSTRING};
 use windows::Globalization::Language;
@@ -8,11 +8,15 @@ use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
+mod mono;
+
 /// One line of text with its position in the image.
 #[derive(Clone, Debug)]
 pub struct Line {
     pub text: String,
-    pub rect: crate::gfx::Rect,
+    pub rect: Rect,
+    /// Monospaced text with exact columns. It can have more than one row.
+    pub code: bool,
 }
 
 /// Recognizes the text in the image and copies it to the clipboard.
@@ -22,7 +26,7 @@ pub fn capture(img: Image, scale: f32, breaks: Option<bool>) {
     std::thread::spawn(move || {
         util::com_thread();
         let code = qr(&img);
-        let text = if code.is_none() { lines(&img, scale).map(|l| join(&l, breaks)) } else { Ok(String::new()) };
+        let text = if code.is_none() { lines(&img, scale, true).map(|l| join(&l, breaks)) } else { Ok(String::new()) };
         app::post(move || {
             let _keep = keep.take();
             if let Some(c) = code {
@@ -72,13 +76,130 @@ fn engine() -> Result<OcrEngine> {
     })
 }
 
-pub fn lines(img: &Image, scale: f32) -> Result<Vec<Line>> {
-    let e = engine()?;
+/// A word as the engine returns it.
+#[derive(Clone)]
+struct Word {
+    text: String,
+    rect: Rect,
+}
+
+/// Finds the lines of text. `scale` is the scale of the screen that the image comes from.
+/// With `code`, monospaced text is read exactly and each block of it is one line.
+pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
     let max = OcrEngine::MaxImageDimension()? as f32;
-    // The engine is most exact when the text has about three times its size at 100 %.
-    let want = (3.0 / scale.max(0.5)).clamp(1.0, 3.0);
     let side = img.w.max(img.h) as f32;
-    let k = f32::min(want, max / side).min(6000.0 / side).max(0.05);
+    let fit = |k: f32| f32::min((k / scale.max(0.5)).clamp(1.0, 4.0), max / side).min(6000.0 / side).max(0.05);
+    // The result changes with the size of the picture, and each size has other errors.
+    // Thus three sizes vote. For a very large picture that takes too long.
+    let ks = [2.0, 3.0, 1.5].map(fit);
+    let large = img.w as f32 * img.h as f32 * ks[0] * ks[0] > 14e6;
+    let runs: Vec<_> = ks[..if large { 1 } else { 3 }].iter().map(|k| start(img, *k)).collect::<Result<_>>()?;
+    let runs: Vec<Vec<Vec<Word>>> = runs.into_iter().map(|r| r()).collect::<Result<_>>()?;
+    let mut found = vote(&runs);
+    if code {
+        found = mono::improve(img, found);
+    }
+    let mut todo: Vec<(Rect, u32)> = unread(img, &found).into_iter().map(|r| (r, 0)).collect();
+    while let Some((r, depth)) = todo.pop() {
+        let part = cut(img, r);
+        let runs: Vec<_> = ks.iter().map(|k| start(&part, *k)).collect::<Result<_>>()?;
+        let runs: Vec<Vec<Vec<Word>>> = runs.into_iter().map(|r| r()).collect::<Result<_>>()?;
+        let read = vote(&runs);
+        // There are lines that the engine reads only in shorter parts.
+        if read.is_empty() && depth < 4 && r.w() > r.h() * 3.0 {
+            let x = r.l + gap(&part);
+            todo.extend([(Rect { r: x, ..r }, depth + 1), (Rect { l: x, ..r }, depth + 1)]);
+        }
+        found.extend(read.into_iter().map(|l| Line { rect: l.rect.offset(r.l, r.t), ..l }));
+    }
+    Ok(found)
+}
+
+/// The middle of the gap between two words that is near the center of a line.
+fn gap(line: &Image) -> f32 {
+    let (w, h) = (line.w as usize, line.h as usize);
+    let empty = |x: usize| (0..h).all(|y| (0..3).all(|c| line.px[(y * w + x) * 4 + c].abs_diff(line.px[(y * w + x - 1) * 4 + c]) < 40));
+    let mut best = (0.0, w as f32 / 2.0);
+    let mut from = None;
+    for x in w / 4..w * 3 / 4 {
+        if empty(x.max(1)) {
+            from.get_or_insert(x);
+        } else if let Some(f) = from.take() {
+            let mid = (f + x) as f32 / 2.0;
+            let far = (mid / w as f32 - 0.5).abs() * h as f32 * 0.2;
+            if (x - f) as f32 - far > best.0 {
+                best = ((x - f) as f32 - far, mid);
+            }
+        }
+    }
+    best.1.round()
+}
+
+fn cut(img: &Image, r: Rect) -> Image {
+    let (x, y, w, h) = (r.l as usize, r.t as usize, r.w() as usize, r.h() as usize);
+    let px = (y..y + h).flat_map(|y| &img.px[(y * img.w as usize + x) * 4..][..w * 4]).copied().collect();
+    Image::new(w as u32, h as u32, px)
+}
+
+/// Sometimes the engine does not see a line at all. This finds areas that have the form of
+/// a line and that no result covers. The engine usually reads them if they are alone.
+fn unread(img: &Image, lines: &[Line]) -> Vec<Rect> {
+    if lines.is_empty() {
+        return vec![];
+    }
+    let h = median(lines.iter().filter(|l| !l.code).map(|l| l.rect.h())).max(8.0);
+    let c = (h * 0.35).max(2.0);
+    let (w, rows) = ((img.w as f32 / c).ceil() as usize, (img.h as f32 / c).ceil() as usize);
+    // Cells with sharp edges can have text.
+    let mut cells = vec![false; w * rows];
+    for y in 0..img.h as usize {
+        for x in 2..img.w as usize {
+            let o = (y * img.w as usize + x) * 4;
+            if (0..3).any(|k| img.px[o + k].abs_diff(img.px[o + k - 8]) > 48) {
+                cells[(y as f32 / c) as usize * w + (x as f32 / c) as usize] = true;
+            }
+        }
+    }
+    for l in lines {
+        let r = l.rect.inset2(-h * 0.5, -h * 0.3);
+        for y in (r.t / c).max(0.0) as usize..((r.b / c).ceil().max(0.0) as usize).min(rows) {
+            for x in (r.l / c).max(0.0) as usize..((r.r / c).ceil().max(0.0) as usize).min(w) {
+                cells[y * w + x] = false;
+            }
+        }
+    }
+    // Neighbors make one area. Words have a gap between them.
+    let mut found = vec![];
+    for i in 0..w * rows {
+        if !cells[i] {
+            continue;
+        }
+        cells[i] = false;
+        let (mut todo, mut b, mut n) = (vec![i], (w, rows, 0, 0), 0);
+        while let Some(i) = todo.pop() {
+            let (x, y) = (i % w, i / w);
+            b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+            n += 1;
+            for y in y.saturating_sub(1)..(y + 2).min(rows) {
+                for x in x.saturating_sub(3)..(x + 4).min(w) {
+                    if std::mem::take(&mut cells[y * w + x]) {
+                        todo.push(y * w + x);
+                    }
+                }
+            }
+        }
+        let r = Rect { l: b.0 as f32 * c, t: b.1 as f32 * c, r: (b.2 + 1) as f32 * c, b: (b.3 + 1) as f32 * c };
+        if n > 5 && r.h() > h * 0.5 && r.h() < h * 5.0 && r.w() > h * 1.2 {
+            found.push(r.inset2(-h * 0.6, -h * 0.4).intersect(&rect(0.0, 0.0, img.w as f32, img.h as f32)));
+        }
+    }
+    found.sort_by(|a, b| b.w().total_cmp(&a.w()));
+    found.truncate(6);
+    found.iter().map(|r| Rect { l: r.l.floor(), t: r.t.floor(), r: r.r.floor(), b: r.b.floor() }).collect()
+}
+
+/// Starts the recognition of the picture in another size. The result gives the lines.
+fn start(img: &Image, k: f32) -> Result<impl FnOnce() -> Result<Vec<Vec<Word>>>> {
     // A border prevents errors with text that touches the edge.
     let pad = 24usize;
     let (w, h) = (((img.w as f32 * k) as usize).max(1), ((img.h as f32 * k) as usize).max(1));
@@ -94,20 +215,76 @@ pub fn lines(img: &Image, scale: f32) -> Result<Vec<Line>> {
     let dw = DataWriter::new()?;
     dw.WriteBytes(&px)?;
     let bmp = SoftwareBitmap::CreateCopyFromBuffer(&dw.DetachBuffer()?, BitmapPixelFormat::Bgra8, tw as i32, th as i32)?;
-    let r = e.RecognizeAsync(&bmp)?.join()?;
-    let mut out = vec![];
-    for l in r.Lines()? {
-        let mut b: Option<crate::gfx::Rect> = None;
-        for w in l.Words()? {
-            let q = w.BoundingRect()?;
-            let q = crate::gfx::rect((q.X - pad as f32) / k, (q.Y - pad as f32) / k, q.Width / k, q.Height / k);
-            b = Some(b.map_or(q, |b| b.union(&q)));
+    // An engine can do only one operation at a time.
+    let run = engine()?.RecognizeAsync(&bmp)?;
+    Ok(move || {
+        let mut out = vec![];
+        for l in run.join()?.Lines()? {
+            let mut words = vec![];
+            for w in l.Words()? {
+                let q = w.BoundingRect()?;
+                let rect = rect((q.X - pad as f32) / k, (q.Y - pad as f32) / k, q.Width / k, q.Height / k);
+                words.push(Word { text: w.Text()?.to_string(), rect });
+            }
+            if !words.is_empty() {
+                out.push(words);
+            }
         }
-        if let Some(rect) = b {
-            out.push(Line { text: fix_numbers(&l.Text()?.to_string()), rect });
+        Ok(out)
+    })
+}
+
+fn area(l: &[Word]) -> Rect {
+    l[1..].iter().fold(l[0].rect, |a, w| a.union(&w.rect))
+}
+
+/// Joins the results for more than one size. The majority decides for each word.
+fn vote(runs: &[Vec<Vec<Word>>]) -> Vec<Line> {
+    // Sometimes the engine does not see a line in one of the sizes.
+    let mut base: Vec<(usize, &Vec<Word>, Rect)> = vec![];
+    for (i, r) in runs.iter().enumerate() {
+        for l in r {
+            let a = area(l);
+            let found = |b: &Rect| {
+                let (h, w) = (a.b.min(b.b) - a.t.max(b.t), a.r.min(b.r) - a.l.max(b.l));
+                h > a.h().min(b.h()) * 0.4 && w > 0.0
+            };
+            let letters = l.iter().flat_map(|w| w.text.chars()).filter(|c| c.is_alphanumeric()).count();
+            if i == 0 || letters > 2 && !base.iter().any(|b| b.0 < i && found(&b.2)) {
+                base.push((i, l, a));
+            }
         }
     }
-    Ok(out)
+    let line = |(own, l, a): &(usize, &Vec<Word>, Rect)| {
+        let mid = |w: &Word| (w.rect.center().y - a.center().y).abs() < a.h() * 0.5 && w.rect.center().x > a.l && w.rect.center().x < a.r;
+        let mut all: Vec<(usize, &Word)> = l.iter().map(|w| (*own, w)).collect();
+        for (i, r) in runs.iter().enumerate().filter(|r| r.0 != *own) {
+            all.extend(r.iter().flatten().filter(|w| mid(w)).map(|w| (i, w)));
+        }
+        all.sort_by(|a, b| a.1.rect.l.total_cmp(&b.1.rect.l));
+        // Words at the same position make a group. The runs can divide it differently.
+        let mut groups: Vec<(f32, Vec<(usize, &Word)>)> = vec![];
+        for w in all {
+            match groups.last_mut().filter(|g| w.1.rect.l < g.0 - a.h() * 0.12) {
+                Some(g) => {
+                    g.0 = g.0.max(w.1.rect.r);
+                    g.1.push(w);
+                }
+                None => groups.push((w.1.rect.r, vec![w])),
+            }
+        }
+        let texts = groups.iter().filter_map(|(_, g)| {
+            let text = |i: usize| g.iter().filter(|w| w.0 == i).map(|w| w.1.text.as_str()).collect::<Vec<_>>().join(" ");
+            let mut order = vec![text(*own)];
+            order.extend((0..runs.len()).filter(|i| i != own).map(text));
+            let votes = |t: &String| order.iter().filter(|o| *o == t).count();
+            let most = order.iter().map(votes).max().unwrap_or(0);
+            order.iter().find(|t| votes(t) == most).cloned().filter(|t| !t.is_empty())
+        });
+        let text = texts.collect::<Vec<_>>().join(" ");
+        Line { text: fix_words(&fix_numbers(&text)), rect: *a, code: false }
+    };
+    base.iter().map(line).filter(|l| !l.text.is_empty()).collect()
 }
 
 /// Bilinear scaling on the CPU, for threads that have no drawing context.
@@ -148,6 +325,66 @@ fn fix_numbers(text: &str) -> String {
     text.split(' ').map(fix).collect::<Vec<_>>().join(" ")
 }
 
+/// Corrects typical errors of the engine with a capital I and with prices.
+fn fix_words(text: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    for w in text.split(' ') {
+        // "1 ,200" is one number.
+        let part = w.strip_prefix(',').is_some_and(|d| d.len() >= 3 && d.as_bytes()[..3].iter().all(u8::is_ascii_digit));
+        if let Some(n) = out.last_mut().filter(|n| part && n.ends_with(|c: char| c.is_ascii_digit())) {
+            n.push_str(w);
+            continue;
+        }
+        let start = w.find(|c: char| c.is_alphanumeric() || "$€£".contains(c)).unwrap_or(0);
+        let (sign, word) = w.split_at(start);
+        out.push(format!("{sign}{}", fix_word(word, out.last().is_some_and(|p| p.ends_with(|c: char| c.is_ascii_digit())))));
+    }
+    out.join(" ")
+}
+
+fn fix_word(w: &str, after_number: bool) -> String {
+    let c: Vec<char> = w.chars().collect();
+    let letters = c.iter().take_while(|c| c.is_alphabetic()).count();
+    // In "I'll" each stroke can become an l or a 1.
+    if matches!(c[..], ['1' | 'l' | 'I', '\'' | '’', ..]) {
+        let rest: String = c[2..].iter().collect();
+        let end = rest.trim_start_matches(['1', 'l', 'I']);
+        if rest.len() - end.len() == 2 && !end.starts_with(char::is_alphanumeric) {
+            return format!("I{}ll{end}", c[1]);
+        }
+        if ["m", "d", "ve", "re"].contains(&rest.trim_end_matches(|c: char| !c.is_alphanumeric())) && c[0] != 'I' {
+            return format!("I{}{rest}", c[1]);
+        }
+    }
+    // Words do not start with an l before another consonant, but with an I: It, In, Item.
+    let consonant = |c: char| "bcdfgkmnpqrstvxz".contains(c);
+    let units = ["lb", "lbs", "ls", "ln", "lt", "ltd", "lvl", "lg", "lm", "lx", "lhs"];
+    let known = units.contains(&&w[..c.iter().take(letters).map(|c| c.len_utf8()).sum()]);
+    let short = letters == 2 && matches!(c[1], 't' | 'n' | 'f' | 's') && letters == c.len();
+    if c.len() > 1 && c[0] == 'l' && consonant(c[1]) && !after_number && (short || letters > 2 && !known) {
+        return format!("I{}", &w[1..]);
+    }
+    // An apostrophe can become a point in the middle.
+    if let Some(i) = c.iter().position(|c| *c == '•').filter(|i| *i > 0 && c[i - 1].is_alphabetic() && c.get(i + 1).is_some_and(|c| c.is_alphabetic())) {
+        return c.iter().enumerate().map(|(k, c)| if k == i { '\'' } else { *c }).collect();
+    }
+    if w == "l" && !after_number {
+        return "I".into();
+    }
+    // "S9.99" and "$9-99" are prices.
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let price = w.trim_start_matches(['$', '€', '£', 'S']);
+    if price.len() < w.len() {
+        if let Some(i) = price.find(['.', '-']).filter(|i| digits(&price[..*i])) {
+            let cents = &price[i + 1..];
+            if cents.len() >= 2 && digits(&cents[..cents.char_indices().nth(2).map_or(cents.len(), |c| c.0)]) && !cents[2..].starts_with(|c: char| c.is_ascii_digit()) {
+                return format!("{}{}.{cents}", w[..w.len() - price.len()].replace('S', "$"), &price[..i]);
+            }
+        }
+    }
+    w.into()
+}
+
 type Row = Vec<Line>;
 
 /// Puts the lines into the order in which a person reads them. The engine returns the
@@ -155,6 +392,19 @@ type Row = Vec<Line>;
 fn reading_order(mut lines: Vec<Line>, out: &mut Vec<Row>) {
     if lines.is_empty() {
         return;
+    }
+    // The rows of code belong together. Other text is above, below or beside it.
+    if let Some(i) = lines.iter().position(|l| l.code) {
+        let code = lines.remove(i);
+        let (c, mid) = (code.rect, code.rect.center().x);
+        let (above, more): (Vec<_>, Vec<_>) = lines.into_iter().partition(|l| l.rect.center().y < c.t);
+        let (below, beside): (Vec<_>, Vec<_>) = more.into_iter().partition(|l| l.rect.center().y > c.b);
+        let (left, right) = beside.into_iter().partition(|l| l.rect.center().x < mid);
+        reading_order(above, out);
+        reading_order(left, out);
+        out.push(vec![code]);
+        reading_order(right, out);
+        return reading_order(below, out);
     }
     let h = median(lines.iter().map(|l| l.rect.h()));
     if let Some(x) = column_gap(&lines, h) {
@@ -227,7 +477,7 @@ pub fn join(lines: &[Line], breaks: bool) -> String {
     let mut rows = vec![];
     reading_order(lines.to_vec(), &mut rows);
     let mut s = String::new();
-    let mut last: Option<(crate::gfx::Rect, bool)> = None;
+    let mut last: Option<(Rect, bool)> = None;
     for r in &rows {
         let mut text = String::new();
         let mut area = r[0].rect;
@@ -236,9 +486,9 @@ pub fn join(lines: &[Line], breaks: bool) -> String {
                 text.push(if l.rect.l - area.r > l.rect.h() * 1.2 { '\t' } else { ' ' });
             }
             area = area.union(&l.rect);
-            text.push_str(l.text.trim());
+            text.push_str(&if l.code { l.text.replace('\n', "\r\n") } else { l.text.trim().to_string() });
         }
-        let cells = text.contains('\t');
+        let cells = r[0].code || text.contains('\t');
         if let Some((p, table)) = last {
             let gap = area.t - p.b;
             if breaks || cells || table {
@@ -274,10 +524,9 @@ fn qr(img: &Image) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::rect;
 
     fn line(text: &str, x: f32, y: f32) -> Line {
-        Line { text: text.into(), rect: rect(x, y, text.len() as f32 * 8.0, 16.0) }
+        Line { text: text.into(), rect: rect(x, y, text.len() as f32 * 8.0, 16.0), code: false }
     }
 
     #[test]
@@ -301,6 +550,21 @@ mod tests {
     fn paragraphs_without_line_breaks() {
         let v = [line("One para-", 0.0, 0.0), line("graph", 0.0, 20.0), line("ends.", 0.0, 40.0), line("Next one", 0.0, 90.0)];
         assert_eq!(join(&v, false), "One paragraph ends.\r\n\r\nNext one");
+    }
+
+    #[test]
+    fn words_with_a_capital_i() {
+        let t = fix_words("lt costs 1 ,200 or $9-99/month. l'll add 5 l of ltem 1 (1'm sure, l think) but not ls lbs it•s 3-10");
+        assert_eq!(t, "It costs 1,200 or $9.99/month. I'll add 5 l of Item 1 (I'm sure, I think) but not Is lbs it's 3-10");
+    }
+
+    #[test]
+    fn the_majority_decides() {
+        let run = |words: &[(&str, f32, f32)]| vec![words.iter().map(|w| Word { text: w.0.into(), rect: rect(w.1, 0.0, w.2, 16.0) }).collect::<Vec<_>>()];
+        let a = run(&[("Ifyou", 0.0, 40.0), ("go-", 50.0, 20.0)]);
+        let b = run(&[("If", 0.0, 12.0), ("you", 16.0, 24.0), ("go.", 50.0, 20.0)]);
+        let v = vote(&[a, b.clone(), b]);
+        assert_eq!(v.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["If you go."]);
     }
 
     #[test]

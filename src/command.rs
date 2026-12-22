@@ -29,13 +29,20 @@ impl Command {
     pub fn num(&self, k: &str) -> Option<f32> {
         self.get(k)?.parse().ok()
     }
-    /// The area from the parameters x, y, width and height.
-    pub fn area(&self) -> Option<Rect> {
-        let (w, h) = (self.num("width")?, self.num("height")?);
-        if w < 1.0 || h < 1.0 {
-            return None;
+    /// The area from the parameters x, y, width and height. The error is a text for the user.
+    pub fn area(&self) -> Result<Option<Rect>, String> {
+        let names = ["x", "y", "width", "height"];
+        if names.iter().all(|k| self.get(k).is_none()) {
+            return Ok(None);
         }
-        Some(rect(self.num("x").unwrap_or(0.0), self.num("y").unwrap_or(0.0), w, h))
+        if let Some(k) = names.iter().find(|k| self.get(k).is_some() && self.num(k).is_none_or(|v| !v.is_finite())) {
+            return Err(format!("The value \"{}\" for {k} is not a number.", self.get(k).unwrap_or_default()));
+        }
+        match (self.num("width"), self.num("height")) {
+            (Some(w), Some(h)) if w >= 1.0 && h >= 1.0 => Ok(Some(rect(self.num("x").unwrap_or(0.0), self.num("y").unwrap_or(0.0), w, h))),
+            (Some(_), Some(_)) => Err("The width and the height must be 1 or more.".into()),
+            _ => Err("An area needs a width and a height.".into()),
+        }
     }
 }
 
@@ -78,8 +85,16 @@ mod tests {
         let c = Command::parse("glint://capture-area?x=10&y=20&width=300&height=200&action=copy");
         assert_eq!(c.name, "capture-area");
         assert_eq!(c.get("action"), Some("copy"));
-        assert_eq!(c.area(), Some(rect(10.0, 20.0, 300.0, 200.0)));
+        assert_eq!(c.area(), Ok(Some(rect(10.0, 20.0, 300.0, 200.0))));
         assert_eq!(Command::parse("record").args.len(), 0);
+    }
+    #[test]
+    fn wrong_areas_give_a_message() {
+        let area = |s: &str| Command::parse(&format!("capture-area?{s}")).area();
+        assert_eq!(area("action=copy"), Ok(None));
+        for s in ["x=abc&y=1&width=20&height=20", "x=1&y=1", "width=0&height=5", "width=nan&height=5"] {
+            assert!(area(s).is_err(), "{s}");
+        }
     }
     #[test]
     fn paths_survive_a_round_trip() {

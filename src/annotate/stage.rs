@@ -4,7 +4,7 @@ use super::background;
 use super::doc::*;
 use super::editor::*;
 use super::picker::checker;
-use super::render::{self, *};
+use super::render::*;
 use crate::gfx::*;
 use crate::settings;
 use crate::ui::{edit, *};
@@ -47,7 +47,9 @@ impl Editor {
         if self.fit {
             let m = 34.0;
             let z = ((r.w() - m * 2.0) * s / p.w).min((r.h() - m * 2.0) * s / p.h);
-            let snapped = if z >= 1.0 { 1.0 } else { z };
+            // With a smaller border, the picture can often have its real size.
+            let tight = ((r.w() - 16.0) * s / p.w).min((r.h() - 16.0) * s / p.h);
+            let snapped = if tight >= 1.0 { 1.0 } else { z };
             self.zoom = snapped.clamp(0.02, 16.0);
             self.pan = pt(p.w / 2.0, p.h / 2.0);
         }
@@ -115,8 +117,14 @@ impl Editor {
                 Shape::Line { .. } | Shape::Arrow { .. } | Shape::Pencil { .. } => {
                     // The object is drawn again above its halo.
                     c.with(scale_translate(k, o.x + off.x * k, o.y + off.y * k), || {
-                        draw_ink(c, obj, Some((HALO, 2.6 / k)));
-                        draw_ink(c, obj, None);
+                        let draw = || {
+                            draw_ink(c, obj, Some((HALO, 2.6 / k)));
+                            draw_ink(c, obj, None);
+                        };
+                        match obj.clip {
+                            Some(r) => c.clip(r, draw),
+                            None => draw(),
+                        }
                     });
                 }
                 Shape::Counter { at, .. } => {
@@ -156,15 +164,12 @@ impl Editor {
 
         let inside = ui.hovering(r);
         // A preview of the next counter follows the pointer.
-        if self.tool == Tool::Counter && inside && matches!(self.gesture, Gesture::None) && self.dropper.is_none() && ui.cursor == Cursor::Cross {
+        if self.tool == Tool::Counter && inside && matches!(self.gesture, Gesture::None) && ui.cursor == Cursor::Cross {
             let n = self.st.doc.start.unwrap_or(self.st.next_number());
             let s = settings::get();
             let at = self.from_screen_raw(ui.i.mouse);
-            let g = Obj { id: 0, shape: Shape::Counter { at, n, style: s.counter_style }, color: s.color, width: self.stroke() };
+            let g = Obj { id: 0, shape: Shape::Counter { at, n, style: s.counter_style }, color: s.color, width: self.stroke(), clip: None };
             c.opacity(0.4, || c.with(scale_translate(k, o.x + off.x * k, o.y + off.y * k), || draw_ink(c, &g, None)));
-        }
-        if self.dropper.is_some() && inside {
-            self.dropper_glass(ui);
         }
         if let Some(p) = self.drop_at {
             let a = to_rect(self.st.doc.area);
@@ -244,25 +249,6 @@ impl Editor {
             if stage.pressed || ui.i.mpressed {
                 ui.m.press_at = ui.i.mouse;
                 self.gesture = Gesture::Pan { pan: self.pan };
-            }
-            return;
-        }
-
-        if let Some(for_side) = self.dropper {
-            if stage.hover {
-                ui.cursor = Cursor::Hidden;
-            }
-            if stage.pressed {
-                let c = self.pixel_at(m);
-                self.dropper = None;
-                if for_side {
-                    let bg = &mut self.st.doc.bg;
-                    if let Some(s) = &mut self.side {
-                        s.picked(bg, c);
-                    }
-                } else {
-                    self.set_color(c);
-                }
             }
             return;
         }
@@ -726,36 +712,6 @@ impl Editor {
             self.end_edit();
             ui.m.focus = None;
         }
-    }
-
-    // --- Color from the image ---
-
-    fn pixel_at(&self, p: Pt) -> Color {
-        let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
-        render::pixel(&self.st, self.st.doc.objs.len(), x, y).alpha(1.0)
-    }
-
-    fn dropper_glass(&self, ui: &mut Ui) {
-        let c = ui.c;
-        let p = self.from_screen_raw(ui.i.mouse);
-        let (px, py) = (p.x.floor(), p.y.floor());
-        let n = 5;
-        let cell = 11.0;
-        let r = cell * (n as f32 + 0.5);
-        let at = ui.i.mouse;
-        c.shadow(Rect::centered(at, r * 2.0, r * 2.0), r, 18.0, 5.0, rgba(0, 0.45));
-        c.clip_round(Rect::centered(at, r * 2.0, r * 2.0), r, || {
-            for y in -n..=n {
-                for x in -n..=n {
-                    let col = self.pixel_at(pt(px + x as f32, py + y as f32));
-                    c.fill(Rect::centered(at + pt(x as f32, y as f32) * cell, cell + 0.4, cell + 0.4), col);
-                }
-            }
-        });
-        let col = self.pixel_at(p);
-        c.stroke_circle(at, r, 3.0, Color::WHITE);
-        c.stroke(Rect::centered(at, cell, cell), 1.5, if col.luma() > 0.5 { Color::BLACK } else { Color::WHITE });
-        crate::ui::glass::hint(ui, at + pt(0.0, r + 22.0), &col.hex(), 1.0);
     }
 }
 

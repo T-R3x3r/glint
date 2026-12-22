@@ -137,7 +137,6 @@ pub struct Editor {
     pub lines: Option<Vec<ocr::Line>>,
     lines_for: u64,
     pub drop_at: Option<Pt>,
-    pub dropper: Option<bool>,
     confirm: bool,
     anchors: [Rect; 4],
     pub paste_shift: f32,
@@ -188,7 +187,6 @@ pub fn open_state(st: State, entry: Entry, origin: Option<PathBuf>, dirty: bool)
         lines: None,
         lines_for: 0,
         drop_at: None,
-        dropper: None,
         confirm: false,
         anchors: [Rect::EMPTY; 4],
         paste_shift: 0.0,
@@ -246,7 +244,6 @@ impl Editor {
         self.tool = t;
         self.sel.clear();
         self.pop = Pop::None;
-        self.dropper = None;
         let name = TOOLS.iter().find(|x| x.tool == t).map_or("arrow", |x| x.name);
         settings::update(|s| s.tool = name.into());
         if t == Tool::Highlight {
@@ -264,7 +261,7 @@ impl Editor {
         let (img, scale, id) = (self.st.base.clone(), self.st.doc.scale, self.entry.id.clone());
         std::thread::spawn(move || {
             util::com_thread();
-            let v = ocr::lines(&img, scale);
+            let v = ocr::lines(&img, scale, false);
             let base = img.id;
             app::post(move || {
                 if let (Some(w), Ok(v)) = (find_open(&id), v) {
@@ -576,8 +573,10 @@ impl Editor {
         let mut round = |ui: &mut Ui, name: &str, b: IconBtn| {
             let r = rect(x, cy - 15.0, 38.0, 30.0);
             x += 45.0;
+            let tip = tool_tip(name);
+            ui.name_next(tip.split('\t').next().unwrap_or(name));
             let o = ui.icon_button(id(name), r, b.bg().size(17.0));
-            ui.tooltip(&o, r, &tool_tip(name));
+            ui.tooltip(&o, r, &tip);
             (o, r)
         };
         if round(ui, "crop", ib("crop", "")).0.clicked {
@@ -620,7 +619,9 @@ impl Editor {
                 _ => 16.5,
             };
             ui.c.icon_w(t.icon, r, size, th.text.mix(Color::WHITE, on), 2.2);
-            ui.tooltip(&o, r, &tool_tip(t.name));
+            let tip = tool_tip(t.name);
+            ui.node(o.id, r, Role::Radio, tip.split('\t').next().unwrap_or(t.name)).on = Some(t.tool == self.tool);
+            ui.tooltip(&o, r, &tip);
             if o.clicked {
                 self.set_tool(t.tool);
             }
@@ -656,7 +657,7 @@ impl Editor {
             ui.c.circle(at, 8.5, c);
             ui.c.stroke_circle(at, 8.0, 1.0, if th.dark { rgba(0xffffff, 0.22) } else { rgba(0, 0.15) });
             if o.pressed {
-                self.pop = if matches!(self.pop, Pop::Color(_)) { Pop::None } else { Pop::Color(ColorPop::new(c, true)) };
+                self.pop = if matches!(self.pop, Pop::Color(_)) { Pop::None } else { Pop::Color(ColorPop::new(c)) };
             }
         }
         if kind == Tool::Text {
@@ -741,10 +742,6 @@ impl Editor {
                         self.set_color(c);
                         true
                     }
-                    Pick::Dropper => {
-                        self.dropper = Some(false);
-                        false
-                    }
                     Pick::Close => false,
                     Pick::None => !esc || typing,
                 }
@@ -762,6 +759,7 @@ impl Editor {
                         let q = rect(r.l + 6.0, r.t + 6.0 + 36.0 * i as f32, 40.0, 36.0);
                         let o = ui.interact(idn("width", i), q);
                         let on = (cur - w).abs() < 0.4;
+                        ui.node(o.id, q, Role::Radio, &format!("Width {}", i + 1)).on = Some(on);
                         ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(o.h).mix(th.accent, on as u32 as f32));
                         let c = q.center();
                         ui.c.line(c + pt(-9.0, 0.0), c + pt(9.0, 0.0), (w * 0.85 + 0.3).min(11.0), if on { Color::WHITE } else { th.text });
@@ -789,7 +787,9 @@ impl Editor {
                     let fw = (b.w() - 26.0) / 2.0;
                     let y = b.t + 28.0;
                     let st = ts(13.0, th.text).center();
+                    ui.name_next("Width");
                     let (cw, s1, _) = ui.text_field(id("rw"), rect(b.l, y, fw, 30.0), w, "", Some(st));
+                    ui.name_next("Height");
                     let (ch, s2, _) = ui.text_field(id("rh"), rect(b.r - fw, y, fw, 30.0), h, "", Some(st));
                     ui.c.icon("link", rect(b.l + fw, y, 26.0, 30.0), 13.0, th.text3);
                     let k = area.w() / area.h().max(1.0);
@@ -833,6 +833,7 @@ impl Editor {
                     for (i, e) in EMOJI.iter().enumerate() {
                         let q = rect(r.l + 6.0 + 32.0 * (i % cols) as f32, r.t + 6.0 + 32.0 * (i / cols) as f32, 32.0, 32.0);
                         let o = ui.interact(idn("emoji", i), q);
+                        ui.node(o.id, q, Role::Button, e);
                         ui.c.fill_round(q, 8.0, th.ctl_hover.alpha(o.h));
                         ui.c.text(e, q, &ts(19.0 + 2.0 * o.h, th.text).font("Segoe UI Emoji").center());
                         if o.clicked {
@@ -885,6 +886,7 @@ impl Editor {
                 let q = rect(r.l + 6.0, r.t + 6.0 + row * i as f32, r.w() - 12.0, row);
                 let o = ui.interact(idn("style", i), q);
                 let on = if kind == Tool::Counter { cur % 4 == i as u32 } else { cur == i as u32 };
+                ui.node(o.id, q, Role::Radio, name).on = Some(on);
                 ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(o.h).mix(th.accent, on as u32 as f32));
                 let fg = if on { Color::WHITE } else { th.text };
                 let ic = rect(q.l + 10.0, q.t, 26.0, q.h());
@@ -936,12 +938,14 @@ impl Editor {
                 ui.c.fill(rect(r.l + 14.0, y + 4.0, r.w() - 28.0, 1.0), th.line);
                 ui.c.text(s, rect(r.l + 16.0, y + 9.0, 120.0, 18.0), &ts(12.0, th.text2));
                 ui.c.text(&format!("{strength:.0}"), rect(r.l + 16.0, y + 9.0, r.w() - 32.0, 18.0), &ts(12.0, th.text2).right());
+                ui.name_next(s);
                 changed = ui.slider(id("strength"), rect(r.l + 14.0, y + 28.0, r.w() - 28.0, 24.0), &mut strength, 0.0, 100.0, 1.0);
             }
             if kind == Tool::Counter {
                 ui.c.fill(rect(r.l + 14.0, y + 4.0, r.w() - 28.0, 1.0), th.line);
                 ui.c.text("Outline", rect(r.l + 16.0, y + 14.0, 120.0, 30.0), &ts(13.0, th.text));
                 let mut light = cur >= 4;
+                ui.name_next("Outline");
                 if ui.toggle(id("counter-light"), rect(r.l + 16.0, y + 14.0, r.w() - 32.0, 30.0), &mut light) {
                     pick = Some(cur % 4 + if light { 4 } else { 0 });
                 }
@@ -950,9 +954,11 @@ impl Editor {
                 let b = rect(q.r - 92.0, q.t, 92.0, 30.0);
                 ui.c.fill_round(b, 15.0, th.ctl);
                 ui.c.text(&counter_label(next, cur), b, &ts(13.0, th.text).w(600).center());
+                ui.name_next("Smaller number");
                 if ui.icon_button(id("num-less"), rect(b.l, b.t, 30.0, 30.0), ib("minus", "").size(13.0)).clicked {
                     number = Some(next.saturating_sub(1));
                 }
+                ui.name_next("Larger number");
                 if ui.icon_button(id("num-more"), rect(b.r - 30.0, b.t, 30.0, 30.0), ib("plus", "").size(13.0)).clicked {
                     number = Some((next + 1).min(9999));
                 }
@@ -986,6 +992,7 @@ impl Editor {
 
         let z = rect(14.0, cy - 14.0, 76.0, 28.0);
         let o = ui.interact(id("zoom"), z);
+        ui.node(o.id, z, Role::Menu, "Zoom").text = format!("{:.0}%", self.zoom * 100.0);
         ui.c.fill_round(z, 14.0, th.ctl.mix(th.ctl_hover, o.h));
         ui.c.text(&format!("{:.0}%", self.zoom * 100.0), Rect { r: z.r - 16.0, ..z }, &ts(13.0, th.text).w(500).center());
         ui.c.icon("chevron-down", rect(z.r - 22.0, z.t, 12.0, 28.0), 11.0, th.text2);
@@ -1340,20 +1347,12 @@ impl Editor {
             self.with_file(ui, |_, p| util::print(&p));
         }
         if ui.key_ch('W', "c") {
-            ui.defer({
-                let h = ui.win;
-                move || {
-                    if let Some(w) = window::get(h) {
-                        if !w.event(Event::Close) {
-                            w.close();
-                        }
-                    }
-                }
-            });
+            let h = ui.win;
+            ui.defer(move || window::ask_to_close(h));
         }
         if ui.key_ch('A', "c") {
             self.tool = Tool::Select;
-            self.sel = self.st.doc.objs.iter().map(|o| o.id).collect();
+            self.sel = self.st.doc.objs.iter().filter(|o| o.in_sight()).map(|o| o.id).collect();
         }
         if ui.key_ch('D', "c") {
             self.duplicate();
@@ -1402,7 +1401,7 @@ impl Editor {
             let step = if ui.key(vk, "") { 1.0 } else if ui.key(vk, "s") { 10.0 } else { continue };
             for id in self.sel.clone() {
                 if let Some(o) = self.st.obj_mut(id) {
-                    o.map(Map::Move(d * step));
+                    *o = o.moved(d * step);
                 }
             }
         }
@@ -1412,8 +1411,7 @@ impl Editor {
             }
         }
         if ui.key(VK_ESCAPE, "") && matches!(self.pop, Pop::None) {
-            if self.dropper.take().is_some() {
-            } else if !self.sel.is_empty() {
+            if !self.sel.is_empty() {
                 self.sel.clear();
             } else {
                 self.tool = Tool::Select;
@@ -1449,7 +1447,7 @@ impl Editor {
             Some(0) => self.paste(),
             Some(1) => {
                 self.tool = Tool::Select;
-                self.sel = self.st.doc.objs.iter().map(|o| o.id).collect();
+                self.sel = self.st.doc.objs.iter().filter(|o| o.in_sight()).map(|o| o.id).collect();
             }
             Some(2) => self.copy(ui, false),
             Some(3) => self.with_file(ui, |_, p| util::print(&p)),
@@ -1510,8 +1508,19 @@ const EMOJI: [&str; 60] = [
 /// A small picture of an arrow style.
 fn arrow_icon(c: &Canvas, r: Rect, style: u32, col: Color, w: f32) {
     let shape = Shape::Arrow { a: pt(r.r - 1.0, r.t + 1.0), b: pt(r.l + 1.0, r.b - 1.0), bend: None, style };
-    let o = Obj { id: 0, shape, color: col, width: if style == 1 { w * 1.15 } else { w } };
+    let o = Obj { id: 0, shape, color: col, width: if style == 1 { w * 1.15 } else { w }, clip: None };
     draw_ink(c, &o, None);
+}
+
+impl Editor {
+    /// The panel with the background settings at the left of the picture.
+    fn background_panel(&mut self, ui: &mut Ui, stage: Rect) {
+        if let Some(mut s) = self.side.take() {
+            let base = self.st.base.clone();
+            s.ui(ui, Rect { l: 0.0, r: stage.l, ..stage }, &mut self.st.doc.bg, Some(&base));
+            self.side = Some(s);
+        }
+    }
 }
 
 impl View for Editor {
@@ -1550,6 +1559,7 @@ impl View for Editor {
         }
         if self.confirm {
             self.stage(ui, stage);
+            self.background_panel(ui, stage);
             self.toolbar(ui);
             self.footer(ui);
             return self.confirm_sheet(ui);
@@ -1557,15 +1567,7 @@ impl View for Editor {
         self.keyboard(ui);
         self.context_picks(ui);
         self.stage(ui, stage);
-        if let Some(mut s) = self.side.take() {
-            let base = self.st.base.clone();
-            s.ui(ui, Rect { l: 0.0, r: side_w, ..stage }, &mut self.st.doc.bg, Some(&base));
-            if s.dropper {
-                s.dropper = false;
-                self.dropper = Some(true);
-            }
-            self.side = Some(s);
-        }
+        self.background_panel(ui, stage);
         self.toolbar(ui);
         self.footer(ui);
         self.popovers(ui);

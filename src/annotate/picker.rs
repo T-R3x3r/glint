@@ -1,7 +1,7 @@
 //! The color popover: a list of standard colors and a complete color picker.
 
 use crate::gfx::*;
-use crate::settings;
+use crate::{app, select, settings};
 use crate::ui::*;
 
 pub const PALETTE: [u32; 10] = [0x000000, 0xff3b3f, 0xff8c00, 0xffdd00, 0x34d14a, 0x2ac8b8, 0x0a7aff, 0x8447ff, 0xff2d55, 0xffffff];
@@ -10,8 +10,6 @@ const NAMES: [&str; 10] = ["Black", "Red", "Orange", "Yellow", "Green", "Teal", 
 pub enum Pick {
     None,
     Color(Color),
-    /// The user wants to take a color from the image.
-    Dropper,
     Close,
 }
 
@@ -22,8 +20,16 @@ pub struct ColorPop {
     last: Color,
     hex: String,
     parts: [String; 4],
-    /// Offers the button that takes a color from the image.
-    pub dropper: bool,
+    from_screen: FromScreen,
+}
+
+/// The steps while the user takes a color from the screen. The popover must not cover the
+/// screen, thus it is invisible from the button press until the end.
+#[derive(PartialEq)]
+enum FromScreen {
+    No,
+    Hidden,
+    Open,
 }
 
 /// Draws the frame of a popover.
@@ -51,7 +57,7 @@ pub fn checker(c: &Canvas, r: Rect, cell: f32, dark: bool) {
 }
 
 impl ColorPop {
-    pub fn new(cur: Color, dropper: bool) -> ColorPop {
+    pub fn new(cur: Color) -> ColorPop {
         let mut p = ColorPop {
             full: false,
             hsv: (0.0, 0.0, 0.0),
@@ -59,14 +65,14 @@ impl ColorPop {
             last: Color::CLEAR,
             hex: String::new(),
             parts: Default::default(),
-            dropper,
+            from_screen: FromScreen::No,
         };
         p.sync(cur);
         p
     }
     /// Opens with the complete picker visible.
-    pub fn full(cur: Color, dropper: bool) -> ColorPop {
-        ColorPop { full: true, ..ColorPop::new(cur, dropper) }
+    pub fn full(cur: Color) -> ColorPop {
+        ColorPop { full: true, ..ColorPop::new(cur) }
     }
 
     fn sync(&mut self, c: Color) {
@@ -95,6 +101,22 @@ impl ColorPop {
         if ui.pressed_outside(r) && !anchor.contains(ui.i.mouse) {
             return Pick::Close;
         }
+        let win = ui.win;
+        match self.from_screen {
+            FromScreen::No => {}
+            FromScreen::Hidden => {
+                self.from_screen = FromScreen::Open;
+                // The window needs a moment to show the frame without the popover.
+                ui.defer(move || app::after(60, move || select::pick_color(win)));
+                return Pick::None;
+            }
+            FromScreen::Open => {
+                let Some(got) = select::picked_color(win) else { return Pick::None };
+                self.from_screen = FromScreen::No;
+                ui.animating = true;
+                return got.map_or(Pick::None, Pick::Color);
+            }
+        }
         ui.popover(r, |ui| {
             ui.block(r);
             panel(ui, r, 16.0);
@@ -103,6 +125,7 @@ impl ColorPop {
             for (i, k) in PALETTE.iter().enumerate() {
                 let c = rgb(*k);
                 let at = pt(r.l + 26.0, r.t + 27.0 + step * i as f32);
+                ui.name_next(NAMES[i]);
                 let o = ui.swatch(idn("pal", i), at, 11.5, c, same(c, cur));
                 if settings::get().color_names {
                     ui.tooltip(&o, Rect::centered(at, 26.0, 26.0), NAMES[i]);
@@ -155,7 +178,7 @@ impl ColorPop {
         ui.c.fill_gradient(sv, 9.0, false, &[(0.0, Color::WHITE), (1.0, Color::WHITE.alpha(0.0))]);
         ui.c.fill_gradient(sv, 9.0, true, &[(0.0, rgba(0, 0.0)), (1.0, rgba(0, 1.0))]);
         let o = ui.interact(id("sv"), sv);
-        if o.held || o.pressed {
+        if o.held {
             let p = sv.clamp_pt(ui.i.mouse);
             self.hsv.1 = (p.x - sv.l) / sv.w();
             self.hsv.2 = 1.0 - (p.y - sv.t) / sv.h();
@@ -173,10 +196,11 @@ impl ColorPop {
         let rainbow: Vec<(f32, Color)> = (0..=6).map(|i| (i as f32 / 6.0, Color::from_hsv(i as f32 / 6.0, 1.0, 1.0))).collect();
         ui.c.fill_gradient(hue, 6.0, false, &rainbow);
         let o = ui.interact(id("hue"), hue.inset2(0.0, -4.0));
-        if o.held || o.pressed {
+        if o.held {
             self.hsv.0 = ((ui.i.mouse.x - hue.l - 6.0) / (hue.w() - 12.0)).clamp(0.0, 0.9999);
             hit = true;
         }
+        hit |= ui.slider_keys(o.id, hue, "Hue", &mut self.hsv.0, 0.0, 0.9999);
         knob(ui, pt(hue.l + 6.0 + (hue.w() - 12.0) * self.hsv.0, hue.center().y), Color::from_hsv(self.hsv.0, 1.0, 1.0));
 
         let al = hue.offset(0.0, 24.0);
@@ -184,10 +208,11 @@ impl ColorPop {
         c.clip_round(al, 6.0, || checker(c, al, 6.0, th.dark));
         ui.c.fill_gradient(al, 6.0, false, &[(0.0, full.alpha(0.0)), (1.0, full)]);
         let o = ui.interact(id("alpha"), al.inset2(0.0, -4.0));
-        if o.held || o.pressed {
+        if o.held {
             self.alpha = (((ui.i.mouse.x - al.l - 6.0) / (al.w() - 12.0)).clamp(0.0, 1.0) * 100.0).round() / 100.0;
             hit = true;
         }
+        hit |= ui.slider_keys(o.id, al, "Alpha", &mut self.alpha, 0.0, 1.0);
         knob(ui, pt(al.l + 6.0 + (al.w() - 12.0) * self.alpha, al.center().y), full);
         let big = pt(b.r - 16.0, (hue.t + al.b) / 2.0);
         ui.c.circle(big, 15.0, full.alpha(self.alpha));
@@ -202,6 +227,7 @@ impl ColorPop {
         let st = ts(13.0, th.text).center();
         let y = al.b + 15.0;
         let hx = rect(b.l, y, b.w() - 44.0, 28.0);
+        ui.name_next("Hex");
         let (changed, _, _) = ui.text_field(id("hex"), hx, &mut self.hex, "", Some(st));
         if changed {
             if let Some(c) = Color::parse_hex(&self.hex) {
@@ -214,13 +240,15 @@ impl ColorPop {
         }
         let small = ts(11.0, th.text2).center();
         ui.c.text("Hex", rect(hx.l, hx.b + 2.0, hx.w(), 15.0), &small);
-        if self.dropper && ui.icon_button(id("dropper"), rect(b.r - 32.0, y - 2.0, 32.0, 32.0), ib("pipette", "Pick a color from the image").size(17.0)).clicked {
-            *out = Pick::Dropper;
+        if ui.icon_button(id("dropper"), rect(b.r - 32.0, y - 2.0, 32.0, 32.0), ib("pipette", "Pick a color from the screen").size(17.0)).clicked {
+            self.from_screen = FromScreen::Hidden;
+            ui.animating = true;
         }
         let y = hx.b + 23.0;
         let w = (b.w() - 24.0) / 4.0;
         for (i, name) in ["R", "G", "B", "Alpha"].iter().enumerate() {
             let f = rect(b.l + (w + 8.0) * i as f32, y, w, 28.0);
+            ui.name_next(["Red", "Green", "Blue", "Alpha"][i]);
             let (changed, _, _) = ui.text_field(idn("part", i), f, &mut self.parts[i], "", Some(st));
             ui.c.text(name, rect(f.l - 4.0, f.b + 2.0, f.w() + 8.0, 15.0), &small);
             if changed {

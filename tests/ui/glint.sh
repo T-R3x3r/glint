@@ -18,6 +18,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -W 2>/dev/null || pwd)"
 G="${G:-$HERE/../../target/release/glint.exe}"
 OUT="${OUT:-$HERE/../../target/ui}"
 export GLINT_DATA_DIR="${GLINT_DATA_DIR:-$OUT/data}"
+# The app does not know the paths of Git Bash.
+OUT="$(cygpath -m "$OUT")"
 export GLINT_HEADLESS=1
 export GLINT_FAKE_SCREEN="${GLINT_FAKE_SCREEN:-$HERE/screen/desk.png}"
 mkdir -p "$OUT" "$GLINT_DATA_DIR"
@@ -25,6 +27,13 @@ mkdir -p "$OUT" "$GLINT_DATA_DIR"
 g() { "$G" "$@"; }
 t() { g "test?$1"; sleep "${2:-0.15}"; }
 quit() { g quit; sleep 0.4; }
+# Ends the processes of the test instance without a warning. The log has their numbers.
+crash() {
+  for p in $(grep -o '\[[0-9]*\]' "$GLINT_DATA_DIR/glint.log" | tr -d '[]' | sort -u); do
+    taskkill //F //FI "PID eq $p" //FI "IMAGENAME eq glint.exe" > /dev/null 2>&1
+  done
+  sleep 0.5
+}
 fresh() {
   quit
   rm -rf "$GLINT_DATA_DIR"
@@ -35,6 +44,8 @@ fresh() {
 await() { for _ in $(seq 1 40); do [ -s "$1" ] && break; sleep 0.1; done; sleep 0.1; }
 wins() { rm -f "$OUT/windows.json"; t "do=windows&out=$OUT/windows.json"; await "$OUT/windows.json"; cat "$OUT/windows.json"; }
 snap() { rm -f "$OUT/$2.png"; t "do=snap&win=${1// /%20}&n=${3:-0}&out=$OUT/$2.png"; await "$OUT/$2.png"; }
+# Lists the controls of a window: controls <window> [file name]
+controls() { rm -f "$OUT/${2:-controls}.json"; t "do=controls&win=${1// /%20}&out=$OUT/${2:-controls}.json"; await "$OUT/${2:-controls}.json"; }
 scene() { rm -f "$OUT/$1.png"; t "do=scene&out=$OUT/$1.png"; await "$OUT/$1.png"; }
 mouse() { t "do=mouse&win=${1// /%20}&ev=$2&x=$3&y=$4&mods=$5" "${6:-0.15}"; }
 move() { mouse "$1" move "$2" "$3"; }

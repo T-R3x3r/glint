@@ -263,6 +263,7 @@ impl Studio {
         let oa = ui.interact(idn("zoom-a", n), Rect { r: r.l + edge, ..r });
         let ob = ui.interact(idn("zoom-b", n), Rect { l: r.r - edge, ..r });
         let o = ui.interact_below(idn("zoom", n), r);
+        ui.node(o.id, r.intersect(&view), Role::Radio, &format!("Zoom {}", n + 1)).on = Some(self.sel == Sel::Zoom(n));
         let h = o.h.max(oa.h).max(ob.h);
         let c = ui.c;
         c.fill_round(r, 7.0, th.accent.mix(th.accent_hover, h * 0.7));
@@ -334,6 +335,7 @@ impl Studio {
         let oa = ui.interact(idn("clip-a", i), Rect { r: r.l + edge, ..r });
         let ob = ui.interact(idn("clip-b", i), Rect { l: r.r - edge, ..r });
         let o = ui.interact_below(idn("clip", i), r);
+        ui.node(o.id, r.intersect(&view), Role::Radio, &format!("Clip {}", i + 1)).on = Some(self.sel == Sel::Clip(i));
         let c = ui.c;
         let th = ui.th;
         let vis = r.intersect(&view.inset(-20.0));

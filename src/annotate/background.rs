@@ -139,21 +139,27 @@ impl Background {
             c.shadow(p.card, max_r, s * 0.16, s * 0.05, rgba(0, 0.42));
             c.shadow(p.card, max_r, s * 0.03, s * 0.008, rgba(0, 0.25));
         }
-        let uniform = p.radii.iter().all(|x| *x == max_r);
-        let body = || {
+        p.clip(c, || {
             if p.content != p.card {
                 c.fill(p.card, edge);
             }
             content();
-        };
+        });
+    }
+}
+
+impl Placement {
+    /// Draws inside the card with its round corners.
+    pub fn clip(&self, c: &Canvas, body: impl FnOnce()) {
+        let max_r = self.radii.iter().copied().fold(0.0, f32::max);
         if max_r <= 0.0 {
-            c.clip(p.card, body);
-        } else if uniform {
-            c.clip_round(p.card, max_r, body);
+            c.clip(self.card, body);
+        } else if self.radii.iter().all(|x| *x == max_r) {
+            c.clip_round(self.card, max_r, body);
         } else {
-            match round_path(c, p.card, p.radii) {
+            match round_path(c, self.card, self.radii) {
                 Some(g) => c.layer(Some(&g), 1.0, body),
-                None => c.clip(p.card, body),
+                None => c.clip(self.card, body),
             }
         }
     }

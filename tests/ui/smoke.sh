@@ -49,6 +49,16 @@ fresh
 g ocr; sleep 1; drag "Glint Selection" 560 850 1800 1140; sleep 1.5
 check "text recognition reads the table" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -q "Tomas Eberle.tEthiopia Guji, 500 g.t€19.50"'
 
+g "ocr?path=$HERE/screen/code.png"; sleep 2.5
+check "text recognition reads code exactly" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "    for word in text.split_whitespace() {\r\n        *map.entry(word).or_insert(0) += 1;"'
+g "capture-area?x=99999&y=0&width=20&height=20"; sleep 0.5
+check "an area outside the screen makes no capture" '[ "$(files png | wc -l)" = 0 ]'
+
+g settings; sleep 1; key Settings Tab; key Settings Tab; controls Settings
+check "the Tab key moves the focus" 'grep -q "\"focus\": *true" "$OUT/controls.json"'
+key Settings Ctrl+W; sleep 0.5
+check "Ctrl+W closes a window" '! wins | grep -q "Settings"'
+
 g capture-area; sleep 1; drag "Glint Selection" 300 300 1500 1100; sleep 1.2
 g annotate-last; sleep 1.2
 key Annotate R; drag Annotate 200 200 400 300; key Annotate Ctrl+Shift+C; sleep 0.5
@@ -68,7 +78,7 @@ check "the video editor opens" 'wins | grep -q "Video Editor"'
 # A recording continues to exist when its process ends without a warning.
 fresh
 g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 3
-taskkill //F //IM glint.exe > /dev/null 2>&1; sleep 0.5
+crash
 g warm; sleep 2.5
 check "an interrupted recording is restored" '[ "$(files mp4 | wc -l)" = 1 ] && wins | grep -q "Glint Quick Access"'
 fresh '{"welcomed":true,"sounds":false,"rec_countdown":true}'

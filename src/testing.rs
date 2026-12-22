@@ -218,6 +218,10 @@ pub fn run(c: &Command) {
             }
             w.invalidate();
         }
+        "controls" => {
+            let list = serde_json::to_string_pretty(&w.controls()).unwrap_or_default();
+            let _ = std::fs::write(c.get("out").unwrap_or("controls.json"), list);
+        }
         "mouse" => {
             let p = pt(c.num("x").unwrap_or(0.0), c.num("y").unwrap_or(0.0));
             let mods = c.get("mods").unwrap_or("").to_string();
@@ -267,7 +271,7 @@ pub fn run(c: &Command) {
             }
         }
         "key" => {
-            let Some((m, vk)) = crate::agent::parse_shortcut(c.get("key").unwrap_or("")) else { return };
+            let Some((m, vk)) = crate::agent::parse_shortcut(&c.get("key").unwrap_or("").replace("Escape", "Esc")) else { return };
             let k = Key {
                 vk,
                 ctrl: m.0 & MOD_CONTROL.0 != 0,

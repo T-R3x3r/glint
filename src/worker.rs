@@ -41,7 +41,7 @@ pub fn main(first: &str) {
         }
     }
     // The screen content is read first. Menus and tooltips are then still visible.
-    if needs_screen(&cmd.name) && cmd.area().is_none() && !settings::get().hide_icons {
+    if needs_screen(&cmd.name) && cmd.area() == Ok(None) && !settings::get().hide_icons {
         EARLY.with(|e| *e.borrow_mut() = Some(select::freeze()));
     }
     std::thread::spawn(|| {
@@ -111,7 +111,6 @@ pub fn run(text: &str) {
     // The hidden window gets no message when the system theme changes.
     app::refresh_theme();
     let action = c.get("action").map(String::from);
-    let req = Request { action: action.clone(), breaks: c.get("linebreaks").map(|v| v != "0"), area: c.area() };
     if record::active() && matches!(c.name.as_str(), "record" | "record-now" | "all-in-one" | "record-stop") {
         record::stop();
         return;
@@ -119,6 +118,18 @@ pub fn run(text: &str) {
     if needs_screen(&c.name) && select::is_open() {
         return;
     }
+    // Only commands for the screen use an area.
+    let area = if needs_screen(&c.name) || c.name == "scrolling" { c.area() } else { Ok(None) };
+    let outside = |r: &crate::gfx::Rect| !r.intersects(&window::virtual_screen());
+    let area = match area {
+        Ok(Some(r)) if outside(&r) => Err("The area is outside the screen.".to_string()),
+        a => a,
+    };
+    let area = match area {
+        Ok(a) => a,
+        Err(m) => return toast::error("The area is not correct", &m),
+    };
+    let req = Request { action: action.clone(), breaks: c.get("linebreaks").map(|v| v != "0"), area, ..Default::default() };
     let frozen = EARLY.with(|e| e.borrow_mut().take());
     if needs_screen(&c.name) && settings::get().hide_icons {
         hide_icons_for_capture();
@@ -224,6 +235,11 @@ pub fn run(text: &str) {
 }
 
 fn capture_rect(r: crate::gfx::Rect, action: Option<String>) {
+    // Parts outside the screen have no picture.
+    let r = r.intersect(&window::virtual_screen());
+    if r.is_empty() {
+        return toast::error("The area could not be captured", "It is outside the screen.");
+    }
     match capture::screen(r, settings::get().shot_cursor) {
         Ok(img) => {
             let scale = window::monitor_at(r.center()).scale;

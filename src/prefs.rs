@@ -180,6 +180,7 @@ fn ctl(r: Rect, w: f32, h: f32) -> Rect {
 }
 fn toggle(ui: &mut Ui, name: &str, r: Rect, title: &str, note: &str, v: &mut bool) -> bool {
     label(ui, r, title, note);
+    ui.name_next(title);
     ui.toggle(id(name), ctl(r, 38.0, 22.0), v)
 }
 /// A value with a menu at the right side of a row.
@@ -191,6 +192,7 @@ fn select(ui: &mut Ui, name: &str, r: Rect, title: &str, note: &str, items: &[&s
     let w = ui.c.measure(text, &st, 0.0).0.min(260.0) + 42.0;
     let b = ctl(r, w, 28.0).offset(6.0, 0.0);
     let o = ui.interact(id(name), b);
+    ui.node(o.id, b, Role::Menu, title).text = text.to_string();
     let a = if ui.enabled { 1.0 } else { 0.4 };
     ui.c.fill_round(b, 7.0, th.ctl_hover.alpha(o.h.max(o.p) * a));
     ui.c.text(text, Rect { l: b.l + 9.0, r: b.r - 28.0, ..b }, &TextStyle { color: th.text.alpha(a), ..st });
@@ -218,6 +220,7 @@ fn slider(ui: &mut Ui, name: &str, r: Rect, title: &str, v: &mut f32, ends: Opti
         b = b.offset(-hw - 8.0, 0.0);
         ui.c.text(lo, Rect { l: b.l - 60.0, r: b.l - 8.0, ..b }, &st.right());
     }
+    ui.name_next(title);
     ui.slider_ticks(id(name), b, v, 0.0, 1.0, 0.01, ticks);
 }
 /// A small button at the right side of a row.
@@ -334,6 +337,7 @@ impl Prefs {
                 let a = if k == 0 { &mut self.s.after_shot } else { &mut self.s.after_rec };
                 let v = [&mut a.overlay, &mut a.copy, &mut a.save, &mut a.edit, &mut a.pin];
                 let v = v.into_iter().nth([0, 1, 2, 3, 3, 4][i]).unwrap();
+                ui.name_next(&format!("{name}, {}", ["screenshot", "recording"][k]));
                 ui.checkbox(idn("after", i * 2 + k), Rect::centered(c, 16.0, 26.0), "", v);
             }
         }
@@ -420,6 +424,7 @@ impl Prefs {
         let x = rect(b.r - 26.0, b.t + 3.0, 22.0, 22.0);
         let ox = (cur.is_some() && !on && ui.hovering(b)).then(|| ui.interact(idn("sc-x", n), x));
         let o = ui.interact_below(idn("sc", n), b);
+        ui.node(o.id, b, Role::Button, name).text = cur.clone().unwrap_or("Not set".into());
         let t = ui.anim(idn("sc-on", n), if on { 1.0 } else { 0.0 }, 24.0);
         let filled = cur.is_some() && !on;
         let base = if filled { if th.dark { rgba(0xffffff, 0.16) } else { Color::WHITE } } else { th.ctl };
@@ -538,7 +543,7 @@ impl Prefs {
         if let Some(n) = select(ui, "qa-side", r[0], "Position on screen", "", &["Left", "Right"], self.s.qa_right as usize) {
             self.s.qa_right = n == 1;
         }
-        toggle(ui, "qa-follow", r[1], "Move to active screen", "The active screen is the screen with the pointer.", &mut self.s.qa_follow_mouse);
+        toggle(ui, "qa-follow", r[1], "Move to active screen", "The active screen is the screen with the cursor.", &mut self.s.qa_follow_mouse);
         slider(ui, "qa-size", r[2], "Overlay size", &mut self.s.qa_size, None, 5);
         f.gap();
         f.head(ui, "Behavior", "");
@@ -600,7 +605,7 @@ impl Prefs {
             let cur = Color::parse_hex(&self.s.wallpaper).unwrap_or(rgb(0x3a6ea5));
             let at = pt(p.r + 34.0, p.t + 18.0);
             if ui.wheel_swatch(id("wall-color"), at, 14.0, false).clicked {
-                self.color = Some(ColorPop::full(cur, false));
+                self.color = Some(ColorPop::full(cur));
                 self.sheet = None;
             }
             ui.c.text("Change the color", rect(at.x + 24.0, at.y - 12.0, 200.0, 24.0), &ts(13.0, ui.th.text2));
@@ -675,7 +680,7 @@ impl Prefs {
         if let Some(n) = select(ui, "timer", r[0], "Self-Timer interval", "", &["3 seconds", "5 seconds", "10 seconds", "15 seconds"], cur) {
             self.s.timer_secs = secs[n];
         }
-        toggle(ui, "shot-cursor", r[1], "Show pointer on screenshots", "For Fullscreen and Self-Timer captures.", &mut self.s.shot_cursor);
+        toggle(ui, "shot-cursor", r[1], "Show cursor on screenshots", "For Fullscreen and Self-Timer captures.", &mut self.s.shot_cursor);
         toggle(ui, "freeze", r[2], "Freeze the screen", "Menus and videos stay still while you select an area.", &mut self.s.freeze);
         f.gap();
 
@@ -688,6 +693,7 @@ impl Prefs {
             let q = rect(r[0].r - 210.0 + 110.0 * i as f32, r[0].t + 14.0, 100.0, 66.0);
             let on = self.s.window_wallpaper == (i == 0);
             let o = ui.interact(idn("win-bg", i), q);
+            ui.node(o.id, q, Role::Radio, name).on = Some(on);
             let c = ui.c;
             c.clip_round(q, 8.0, || {
                 if i == 0 {
@@ -721,7 +727,7 @@ impl Prefs {
         let cm = [("off", "Disabled"), ("on", "Always enabled"), ("key", "While Ctrl is held")];
         let n = select(ui, "cross", r[0], "Crosshair mode", "", &names(&cm), pos(&cm, &self.s.crosshair));
         pick_str(&cm, &mut self.s.crosshair, n);
-        toggle(ui, "magnifier", r[1], "Show magnifier", "Shows the pixels and the color below the pointer.", &mut self.s.magnifier);
+        toggle(ui, "magnifier", r[1], "Show magnifier", "Shows the pixels and the color below the cursor.", &mut self.s.magnifier);
     }
 
     fn recording(&mut self, ui: &mut Ui, f: &mut Flow) {
@@ -734,9 +740,9 @@ impl Prefs {
         toggle(ui, "rec-dnd", r[4], "\"Do Not Disturb\" while recording", "Windows shows no notifications during a recording.", &mut self.s.rec_dnd);
         f.gap();
 
-        f.head(ui, "Pointer", "");
+        f.head(ui, "Cursor", "");
         let r = f.card(ui, &[ROW, ROW]);
-        toggle(ui, "rec-cursor", r[0], "Show pointer", "", &mut self.s.rec_cursor);
+        toggle(ui, "rec-cursor", r[0], "Show cursor", "", &mut self.s.rec_cursor);
         toggle(ui, "rec-clicks", r[1], "Highlight clicks", "", &mut self.s.rec_clicks);
         self.options(ui, "clicks-opt", r[1], Sheet::Clicks);
         f.gap();
@@ -749,9 +755,10 @@ impl Prefs {
 
         f.head(ui, "Video", "");
         let r = f.card(ui, &[ROW, NOTE, ROW]);
-        let fps = [15, 24, 30, 60, 120];
+        let fps = record::FRAME_RATES;
         let cur = fps.iter().position(|s| *s == self.s.rec_fps).unwrap_or(3);
-        if let Some(n) = select(ui, "fps", r[0], "Frame rate", "", &["15 fps", "24 fps", "30 fps", "60 fps", "120 fps"], cur) {
+        let names = fps.map(|n| format!("{n} fps"));
+        if let Some(n) = select(ui, "fps", r[0], "Frame rate", "", &names.each_ref().map(|s| s.as_str()), cur) {
             self.s.rec_fps = fps[n];
         }
         let hs = [0, 2160, 1440, 1080, 720];
@@ -839,6 +846,7 @@ impl Prefs {
             match kind {
                 Sheet::Clicks => {
                     label(ui, row(0), "Color", "");
+                    ui.name_next("Color");
                     let c = pt(row(0).r - 14.0, row(0).center().y);
                     if ui.swatch(id("click-col"), c, 11.0, self.s.click_color, false).clicked {
                         open_color = true;
@@ -873,7 +881,7 @@ impl Prefs {
             }
         });
         if open_color {
-            self.color = Some(ColorPop::new(self.s.click_color, false));
+            self.color = Some(ColorPop::new(self.s.click_color));
         }
         if let Some(mut c) = self.color.take() {
             ui.layer += 1;
@@ -964,7 +972,7 @@ impl Prefs {
         if self.langs.is_none() {
             self.langs = Some(ocr::languages());
         }
-        let r = f.card(ui, &[ROW, ROW, ROW]);
+        let r = f.card(ui, &[ROW, ROW, ROW, NOTE]);
         let mut list = vec![(String::new(), "Automatic (Windows languages)".to_string())];
         list.extend(self.langs.clone().unwrap_or_default());
         let labels: Vec<&str> = list.iter().map(|l| l.1.as_str()).collect();
@@ -974,6 +982,12 @@ impl Prefs {
         }
         toggle(ui, "ocr-lines", r[1], "Keep line breaks", "", &mut self.s.ocr_breaks);
         toggle(ui, "ocr-links", r[2], "Detect links", "", &mut self.s.ocr_links);
+        label(ui, r[3], "More languages", "The recognition uses the languages that are installed in Windows.");
+        if button(ui, "ocr-more", r[3], "Add a Language...", 0.0).clicked {
+            // The list is read again after the user comes back.
+            self.langs = None;
+            util::open_url("ms-settings:regionlanguage");
+        }
         f.gap();
 
         f.head(ui, "All-In-One", "");
@@ -1021,7 +1035,7 @@ impl Prefs {
         let t = "Screenshots and screen recordings for Windows. All files stay on this computer.";
         ui.c.text(t, rect(f.x, f.y, f.w, 20.0), &ts(13.0, th.text2).center());
         f.y += 44.0;
-        let r = f.card(ui, &[ROW, ROW, ROW]);
+        let r = f.card(ui, &[ROW, ROW, ROW, NOTE]);
         label(ui, r[0], "Capture history folder", "");
         if button(ui, "open-hist", r[0], "Open Folder", 0.0).clicked {
             let _ = std::fs::create_dir_all(history::root());
@@ -1037,6 +1051,10 @@ impl Prefs {
             if std::fs::write(&p, include_str!("../THIRD-PARTY.txt")).is_ok() {
                 util::open_path(&p);
             }
+        }
+        label(ui, r[3], "New versions", "Glint never connects to the internet. The web page lists all versions.");
+        if button(ui, "open-rel", r[3], "Open Web Page", 0.0).clicked {
+            util::open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases"));
         }
     }
 
@@ -1080,6 +1098,7 @@ impl Prefs {
                 ui.c.text(name, rect(q.l + 6.0, q.t, 140.0, q.h()), &ts(12.5, th.text2));
                 let k = Rect::centered(pt(q.r - 30.0, q.center().y), 44.0, 22.0);
                 let o = ui.interact(idn("tok", i), k);
+                ui.node(o.id, k, Role::Button, name);
                 ui.c.fill_round(k, 5.0, th.accent.alpha(0.22 + 0.2 * o.h));
                 ui.c.text(tok, k, &ts(12.5, th.accent.mix(th.text, if th.dark { 0.45 } else { 0.0 })).w(600).center());
                 if o.clicked {
@@ -1158,6 +1177,7 @@ impl View for Prefs {
                 // Another window or the agent can change the settings.
                 self.s = (*settings::get()).clone();
                 self.print_free = install::print_screen_free();
+                self.langs = None;
                 w.invalidate();
             }
             _ => {}
@@ -1173,6 +1193,9 @@ impl View for Prefs {
         ui.c.clear(th.bg);
         ui.caption(rect(0.0, 0.0, ui.size.w(), TOP));
 
+        if self.rec.is_none() && ui.key_ch('W', "c") {
+            ui.close = true;
+        }
         self.record_keys(ui);
 
         // --- Side bar ---
@@ -1189,6 +1212,7 @@ impl View for Prefs {
             let y = if last { side.b - 46.0 } else { 70.0 + 36.0 * i as f32 };
             let q = rect(10.0, y, SIDE - 21.0, 34.0);
             let o = ui.interact(idn("page", i), q);
+            ui.node(o.id, q, Role::Radio, p.1).on = Some(self.page == i);
             let on = ui.anim(idn("page-on", i), if self.page == i { 1.0 } else { 0.0 }, 26.0);
             ui.c.fill_round(q, 8.0, th.ctl_hover.alpha((0.45 * o.h).max(on)));
             let k = rect(q.l + 9.0, q.center().y - 11.0, 22.0, 22.0);
@@ -1352,6 +1376,7 @@ impl View for Welcome {
             let card = |ui: &mut Ui, y: f32, name: &str, title: &str, note: &str, v: &mut bool| {
                 let r = rect(cx - 240.0, y + up, 480.0, 62.0);
                 let o = ui.interact(id(name) ^ 9, r);
+                ui.node(o.id, r, Role::Check, title).on = Some(*v);
                 ui.c.fill_round(r, 14.0, white(0.09 + 0.03 * o.h));
                 ui.c.hairline_round(r, 14.0, white(0.12));
                 ui.c.text(title, rect(r.l + 20.0, r.t + 11.0, 380.0, 20.0), &ts(14.5, white(0.97)).w(600));
@@ -1389,6 +1414,7 @@ impl View for Welcome {
         }
         let b = Rect::centered(pt(cx, full.b - 54.0), 220.0, 42.0);
         let o = ui.interact(id("w-next"), b);
+        ui.node(o.id, b, Role::Button, if self.page == 0 { "Continue" } else { "Start Using Glint" });
         ui.c.fill_round(b, 21.0, ui.th.accent.mix(ui.th.accent_hover, o.h));
         ui.c.text(if self.page == 0 { "Continue" } else { "Start Using Glint" }, b, &ts(14.5, Color::WHITE).w(600).center());
         next |= o.clicked || ui.key(VK_RETURN, "");

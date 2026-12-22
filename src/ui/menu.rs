@@ -1,6 +1,7 @@
 //! Popup menus in the style of the app. A menu is a small window that closes when it
 //! loses the focus.
 
+use super::access::Role;
 use super::core::*;
 use super::window::{self, Backdrop, Event, Opts, View, Win};
 use crate::gfx::*;
@@ -112,14 +113,17 @@ impl View for MenuView {
 
     fn ui(&mut self, ui: &mut Ui) {
         let th = ui.th;
-        ui.c.clear(th.popover.alpha(if th.dark { 0.72 } else { 0.8 }));
+        let alpha = if th.dark { 0.72 } else { 0.8 };
+        ui.c.clear(th.popover.alpha(if super::window::has_backdrop() { alpha } else { 1.0 }));
         let mut y = PAD;
         let usable = |i: &MenuItem| !i.disabled && !i.sep;
         let n = self.items.len();
         for (vk, dir) in [(VK_DOWN, 1isize), (VK_UP, -1)] {
             if ui.key(vk, "") {
                 self.key_nav = true;
-                let mut k = self.hot.map_or(if dir > 0 { -1 } else { n as isize }, |h| h as isize);
+                // The first key press starts at the current choice.
+                let from = self.hot.or_else(|| self.items.iter().position(|i| i.checked));
+                let mut k = from.map_or(if dir > 0 { -1 } else { n as isize }, |h| h as isize);
                 for _ in 0..n {
                     k = (k + dir).rem_euclid(n as isize);
                     if usable(&self.items[k as usize]) {
@@ -129,10 +133,17 @@ impl View for MenuView {
                 }
             }
         }
-        let mut pick = None;
-        if ui.key(VK_RETURN, "") {
-            pick = self.hot;
+        // A letter goes to the next entry that starts with it.
+        if let Some(c) = ui.i.text.chars().last().filter(|c| !c.is_whitespace()) {
+            let from = self.hot.map_or(0, |h| h + 1);
+            let starts = |i: &MenuItem| usable(i) && i.label.to_lowercase().starts_with(&c.to_lowercase().to_string());
+            if let Some(k) = (0..n).map(|k| (from + k) % n).find(|k| starts(&self.items[*k])) {
+                self.key_nav = true;
+                self.hot = Some(k);
+            }
         }
+        ui.m.kb = self.hot.map(|h| idn("mi", h));
+        let mut pick = None;
         for (k, it) in self.items.iter().enumerate() {
             let r = rect(PAD, y, ui.size.w() - PAD * 2.0, it.height());
             y += it.height();
@@ -145,6 +156,9 @@ impl View for MenuView {
                 continue;
             }
             let o = ui.interact(idn("mi", k), r);
+            let on = it.checked.then_some(true);
+            let node = ui.node(o.id, r, Role::MenuItem, &it.label);
+            (node.on, node.enabled, node.tab) = (on, !it.disabled, false);
             if o.hover && usable(it) && (!self.key_nav || o.drag != Pt::default() || o.pressed) {
                 self.hot = Some(k);
             } else if !self.key_nav && self.hot == Some(k) && !o.hover {

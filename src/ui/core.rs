@@ -1,5 +1,6 @@
 //! Immediate-mode UI core: input state, per-window memory, hit testing and animation.
 
+use super::access::{Node, Nudge, Role};
 use super::theme::Theme;
 use crate::gfx::*;
 use std::collections::HashMap;
@@ -84,7 +85,6 @@ pub enum Cursor {
     SizeNESW,
     Move,
     Grab,
-    Hidden,
 }
 
 #[derive(Default, Clone)]
@@ -110,10 +110,16 @@ pub struct Mem {
     hot: Option<Id>,
     hot_next: Option<Id>,
     pub focus: Option<Id>,
-    /// The text fields of the last frame and the frame in progress. Tab goes from one to the next
-    /// in the same layer.
-    pub fields: Vec<(u32, Id)>,
-    pub fields_next: Vec<(u32, Id)>,
+    /// The control with the keyboard focus. Text fields use `focus` instead.
+    pub kb: Option<Id>,
+    /// The controls of the last frame and of the frame in progress.
+    pub nodes_last: Vec<Node>,
+    pub(super) nodes: Vec<Node>,
+    pub(super) name_next: String,
+    /// Requests of a screen reader: operate a control, change a slider, replace the text of a field.
+    pub(super) act: Option<Id>,
+    pub(super) nudge: Option<(Id, Nudge)>,
+    pub(super) typed: Option<(Id, String)>,
     /// The field that gets the focus in the next frame.
     pub focus_next: Option<Id>,
     /// The field that selects its complete text when it draws the next time.
@@ -163,6 +169,10 @@ pub struct Ui<'a> {
     pub caret_at: Option<Rect>,
     tip: Option<(String, Rect)>,
     pub win: isize,
+    /// The Tab key goes through all controls and not only through text fields.
+    pub nav: bool,
+    /// The scroll area in progress.
+    pub(super) area: Option<(Id, Rect)>,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -193,9 +203,11 @@ impl<'a> Ui<'a> {
         m.seen.clear();
         m.max_button = None;
         m.overlays = std::mem::take(&mut m.overlays_next);
-        m.fields = std::mem::take(&mut m.fields_next);
+        m.nodes.clear();
+        m.name_next.clear();
         if let Some(f) = m.focus_next.take() {
             m.focus = Some(f);
+            m.kb = None;
             m.select = Some(f);
         }
         m.hot = m.hot_next.take();
@@ -223,6 +235,8 @@ impl<'a> Ui<'a> {
             caret_at: None,
             tip: None,
             win,
+            nav: false,
+            area: None,
         }
     }
 
@@ -236,6 +250,7 @@ impl<'a> Ui<'a> {
             self.m.active = None;
         }
         self.m.last_mouse = self.i.mouse;
+        self.navigate();
     }
 
     pub fn wake_in(&mut self, seconds: f64) {
@@ -308,6 +323,10 @@ impl<'a> Ui<'a> {
                 o.clicked = over;
             }
         }
+        if self.activated(id) {
+            o.pressed = true;
+            o.clicked = true;
+        }
         o.rclicked = over && self.i.rpressed;
         o.h = self.anim(id ^ 0x11, if o.hover { 1.0 } else { 0.0 }, 22.0);
         o.p = self.anim(id ^ 0x22, if o.held && over { 1.0 } else { 0.0 }, 30.0);
@@ -334,6 +353,9 @@ impl<'a> Ui<'a> {
         self.key_ev(vk, mods).is_some()
     }
     pub fn key_ev(&self, vk: VIRTUAL_KEY, mods: &str) -> Option<Key> {
+        if mods.is_empty() && self.key_is_taken(vk) {
+            return None;
+        }
         let (c, s, a) = (mods.contains('c'), mods.contains('s'), mods.contains('a'));
         self.i.keys.iter().copied().find(|k| k.vk == vk.0 && k.ctrl == c && k.shift == s && k.alt == a)
     }
@@ -356,7 +378,12 @@ impl<'a> Ui<'a> {
         (self.i.pressed || self.i.rpressed) && !r.contains(self.i.mouse)
     }
 
+    /// Shows an explanation near a control. The text before a tab character is also the name of
+    /// the control, the text after it is a shortcut.
     pub fn tooltip(&mut self, r: &Resp, at: Rect, text: &str) {
+        if !text.is_empty() && r.id != 0 {
+            self.node(r.id, at, Role::Button, text.split('\t').next().unwrap_or(text));
+        }
         if !r.hover || r.held || text.is_empty() {
             if self.m.tip_hover.is_some_and(|t| t.0 == r.id) && !r.hover {
                 self.m.tip_hover = None;
@@ -379,6 +406,13 @@ impl<'a> Ui<'a> {
                 self.m.tip_hover = Some((r.id, self.now));
                 self.wake_in(0.56);
             }
+        }
+    }
+    /// Shows an explanation without a delay and also during a press.
+    pub fn explain(&mut self, r: &Resp, at: Rect, text: &str) {
+        self.node(r.id, at, Role::Button, text.split('\t').next().unwrap_or(text));
+        if r.hover {
+            self.tip = Some((text.to_string(), at));
         }
     }
     fn draw_tooltip(&mut self) {
@@ -415,6 +449,7 @@ impl<'a> Ui<'a> {
         let hits = std::mem::take(&mut self.m.hit_rects);
         let caps = std::mem::take(&mut self.m.caption_rects);
         let next = std::mem::take(&mut self.m.overlays_next);
+        let nodes = self.m.nodes.len();
         for o in &mut self.m.overlays {
             o.1 = o.1.scale(q);
         }
@@ -440,6 +475,8 @@ impl<'a> Ui<'a> {
             caret_at: None,
             tip: None,
             win: self.win,
+            nav: self.nav,
+            area: self.area.map(|a| (a.0, a.1.scale(q))),
         };
         f(&mut u);
         u.draw_tooltip();
@@ -457,6 +494,10 @@ impl<'a> Ui<'a> {
         }
         if let Some(c) = caret {
             self.caret_at = Some(c.scale(k));
+        }
+        for n in &mut self.m.nodes[nodes..] {
+            n.r = n.r.scale(k);
+            n.area = n.area.map(|a| (a.0, a.1.scale(k)));
         }
         self.m.press_at = press;
         self.m.last_mouse = last;
@@ -486,7 +527,9 @@ impl<'a> Ui<'a> {
         let target = *self.m.scroll.get(&id).unwrap_or(&0.0);
         let cur = self.anim(id ^ 0x5c, target, 26.0);
         let mut content = 0.0;
+        let outer = self.area.replace((id, r));
         self.clipped(r, |ui| content = f(ui, (r.t - cur).round()));
+        self.area = outer;
         let max = (content - r.h()).max(0.0);
         let mut t = target;
         if self.hovering(r) && self.i.wheel.y != 0.0 {

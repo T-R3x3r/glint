@@ -325,23 +325,17 @@ fn glyph(code: u32, size: i32, dark: bool) -> HBITMAP {
             return HBITMAP::default();
         };
         let old = SelectObject(dc, bmp.into());
-        let font = CreateFontW(
-            -size,
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,
-            0,
-            w!("Segoe Fluent Icons"),
-        );
-        let of = SelectObject(dc, font.into());
+        let font = |name| CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, name);
+        let mut used = font(w!("Segoe Fluent Icons"));
+        let of = SelectObject(dc, used.into());
+        // Windows 10 has an older font with the same symbols.
+        let mut name = [0u16; 64];
+        let n = GetTextFaceW(dc, Some(&mut name)).max(1) as usize;
+        if !String::from_utf16_lossy(&name[..n]).starts_with("Segoe Fluent Icons") {
+            let old = std::mem::replace(&mut used, font(w!("Segoe MDL2 Assets")));
+            SelectObject(dc, used.into());
+            let _ = DeleteObject(old.into());
+        }
         SetTextColor(dc, COLORREF(0xffffff));
         SetBkMode(dc, TRANSPARENT);
         let t = [code as u16];
@@ -355,7 +349,7 @@ fn glyph(code: u32, size: i32, dark: bool) -> HBITMAP {
         }
         SelectObject(dc, of);
         SelectObject(dc, old);
-        let _ = DeleteObject(font.into());
+        let _ = DeleteObject(used.into());
         let _ = DeleteDC(dc);
         bmp
     }

@@ -10,7 +10,7 @@ use super::scene::{self, Pics, Scene, Source, Tracks};
 use super::thumbs::Thumbs;
 use super::{fresh_project, render, timeline, Loaded, Order, Then};
 use crate::annotate::picker::{panel, ColorPop, Pick};
-use crate::annotate::side::Side;
+use crate::annotate::side::{Side, PLACES};
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
 use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
@@ -91,7 +91,6 @@ pub struct Studio {
     job: Option<Arc<Job>>,
     confirm: bool,
     /// The next click in the preview takes a color for the background.
-    dropper: bool,
     cam_drag: bool,
     /// An export that starts with the next frame.
     pending: Option<Then>,
@@ -161,7 +160,6 @@ pub(super) fn open(e: Entry, l: Loaded) {
         gif: gif || e.media == Media::Gif,
         job: None,
         confirm: false,
-        dropper: false,
         cam_drag: false,
         pending: None,
         leave: false,
@@ -244,6 +242,7 @@ impl Rows<'_, '_> {
     fn toggle(&mut self, s: &str, v: &mut bool) {
         let r = rect(self.l, self.y, self.w, 26.0);
         self.ui.c.text(s, r, &ts(13.0, self.ui.th.text.alpha(self.alpha())).w(500));
+        self.ui.name_next(s);
         self.ui.toggle(id(s) ^ 0x701, r, v);
         self.y += 38.0;
     }
@@ -258,6 +257,7 @@ impl Rows<'_, '_> {
         let r = rect(self.l, self.y, self.w, 18.0);
         self.ui.c.text(s, r, &ts(12.5, th.text2.alpha(a)).w(500));
         self.ui.c.text(&value, r, &ts(12.5, th.text.alpha(a)).w(500).right());
+        self.ui.name_next(s);
         let hit = self.ui.slider_ticks(id(s) ^ 0x703, rect(self.l, self.y + 21.0, self.w, 24.0), v, min, max, step, ticks);
         self.y += 58.0;
         hit
@@ -506,11 +506,6 @@ impl Studio {
             let mut bg = self.p.bg.clone();
             self.side.ui(ui, r, &mut bg, Some(&self.src.first));
             self.p.bg = bg;
-            if self.side.dropper {
-                self.side.dropper = false;
-                self.dropper = true;
-                self.player.pause();
-            }
             return;
         }
         let th = ui.th;
@@ -551,6 +546,7 @@ impl Studio {
             let r = rect(v.l + (w + 8.0) * n as f32, v.y, w, 54.0);
             let o = v.ui.interact(idn("cursor-style", n), r);
             let on = self.p.cursor_style == n as u32;
+            v.ui.node(o.id, r, Role::Radio, &format!("Cursor style {}", n + 1)).on = Some(on);
             let t = v.ui.anim(idn("cursor-style-on", n), if on { 1.0 } else { 0.0 }, 24.0);
             let (c, th) = (v.ui.c, v.ui.th);
             c.fill_round(r, 9.0, th.ctl.mix(th.ctl_hover, o.h));
@@ -596,7 +592,7 @@ impl Studio {
             let at = pt(v.l + v.w - 10.0, v.y + 10.0);
             let own = !COLORS.iter().any(|k| rgb(*k) == self.p.ripple_color);
             if v.ui.wheel_swatch(id("ripple-wheel"), at, 9.0, own).clicked {
-                self.color = Some((ColorPop::full(self.p.ripple_color, false), Rect::centered(at, 18.0, 18.0)));
+                self.color = Some((ColorPop::full(self.p.ripple_color), Rect::centered(at, 18.0, 18.0)));
             }
             v.y += 36.0;
             let s = format!("{:.0}%", self.p.ripple_size * 100.0);
@@ -621,6 +617,7 @@ impl Studio {
         v.label("Position");
         let names = ["Bottom center", "Bottom left", "Bottom right", "Top center"];
         let sel = (self.p.keys_pos as usize).min(3);
+        v.ui.name_next("Position");
         if let Some(n) = v.ui.dropdown(id("keys-pos"), rect(v.l, v.y, v.w, 28.0), names[sel], &names, Some(sel)) {
             self.p.keys_pos = n as u32;
         }
@@ -671,6 +668,8 @@ impl Studio {
             let r = rect(v.l + (w + 6.0) * n as f32, v.y, w, 42.0);
             let o = v.ui.interact(idn("cam-shape", n), r);
             let on = self.p.cam_shape == *s;
+            let name = ["Circle", "Square", "Rounded square", "Wide", "Vertical"][n];
+            v.ui.node(o.id, r, Role::Radio, name).on = Some(on);
             let (c, th) = (v.ui.c, v.ui.th);
             c.fill_round(r, 9.0, th.ctl.mix(th.ctl_hover, o.h));
             if on {
@@ -693,6 +692,7 @@ impl Studio {
             let q = rect(g.l + 3.0 + 32.0 * cx as f32, g.t + 3.0 + 21.0 * cy as f32, 32.0, 21.0);
             let o = v.ui.interact(idn("cam-pos", i as usize), q);
             let on = self.p.cam_pos == (cx, cy);
+            v.ui.node(o.id, q, Role::Radio, PLACES[i as usize]).on = Some(on);
             if on {
                 v.ui.c.fill_round(q.inset(1.0), 6.0, v.ui.th.accent.alpha(v.alpha()));
             }
@@ -815,7 +815,8 @@ impl Studio {
             self.motion_for = self.p.clone();
         }
         let pl = scene::placement(&self.src, &self.p);
-        let area = if self.big { r } else { r.inset2(28.0, 20.0) };
+        // The symbol for the large preview has its place beside the picture.
+        let area = if self.big { r } else { r.inset2(50.0, 20.0) };
         let mut out = area.fit(pl.w, pl.h);
         // A small video does not grow to a blurred picture.
         let k = out.w() * c.px_scale() / pl.w;
@@ -840,30 +841,12 @@ impl Studio {
             ui.animating = true;
         }
 
-        // The camera picture moves to the nearest of nine places.
-        if self.dropper {
-            let o = ui.interact(id("preview"), out);
-            if o.hover {
-                ui.cursor = Cursor::Cross;
-            }
-            if ui.i.pressed || ui.key(VK_ESCAPE, "") {
-                self.dropper = false;
-                let k = pl.w / out.w();
-                let q = pt((ui.i.mouse.x - out.l) * k, (ui.i.mouse.y - out.t) * k);
-                if o.pressed && pl.content.contains(q) {
-                    let f = &self.src.first;
-                    let x = (q.x - pl.content.l) / pl.content.w() * f.w as f32;
-                    let y = (q.y - pl.content.t) / pl.content.h() * f.h as f32;
-                    self.side.picked(&mut self.p.bg, f.pixel(x as i32, y as i32));
-                }
-            }
-            return;
-        }
         let ex = rect(r.r - 42.0, r.t + 10.0, 32.0, 30.0);
         let (icon, tip) = if self.big { ("minimize-2", "Show the Tools\tF") } else { ("maximize-2", "Large Preview\tF") };
         if ui.icon_button(id("expand"), ex, ib(icon, tip).size(15.0)).clicked {
             self.big = !self.big;
         }
+        // The camera picture moves to the nearest of nine places.
         if self.p.camera && self.src.camera.is_some() {
             let cam = scene::camera_rect(&self.p, out, self.motion.view(t).zoom);
             let o = ui.interact_below(id("camera-drag"), cam);
@@ -904,10 +887,11 @@ impl Studio {
         let secs = self.p.secs();
         let pos = self.player.pos();
         let st = ts(13.0, th.text).w(600);
-        let now = util::clock(pos);
+        // The player is at the start of a frame, which can be a little before the full second.
+        let now = util::clock(pos + 0.02);
         let w = ui.c.measure(&now, &st, 0.0).0;
         ui.c.text(&now, rect(r.l + 22.0, r.t - 2.0, w + 4.0, r.h()), &st);
-        let rest = format!("/ {}", util::clock(secs));
+        let rest = format!("/ {}", util::clock(secs + 0.02));
         ui.c.text(&rest, rect(r.l + 22.0 + w + 6.0, r.t - 2.0, 90.0, r.h()), &ts(13.0, th.text2).w(500));
 
         let m = r.center().x;
@@ -946,6 +930,7 @@ impl Studio {
             self.tl_zoom = (self.tl_zoom + 0.15).min(1.0);
         }
         let sr = rect(x - 26.0 - 6.0 - 96.0, cy - 12.0, 96.0, 24.0);
+        ui.name_next("Timeline zoom");
         ui.slider(id("tl-zoom"), sr, &mut self.tl_zoom, 0.0, 1.0, 0.0);
         if ui.icon_button(id("tl-minus"), rect(sr.l - 32.0, cy - 13.0, 26.0, 26.0), ib("minus", "Reduce the Timeline").size(14.0)).clicked {
             self.tl_zoom = (self.tl_zoom - 0.15).max(0.0);
@@ -988,6 +973,7 @@ impl Studio {
             all.extend(sizes);
             let names: Vec<&str> = all.iter().map(|s| s.0.as_str()).collect();
             let sel = all.iter().position(|s| s.1 == f.height).unwrap_or(0);
+            ui.name_next("Resolution");
             if let Some(n) = ui.dropdown(id("exp-size"), rect(l + 110.0, y, w - 110.0, 28.0), names[sel], &names, Some(sel)) {
                 let v = all[n].1;
                 settings::update(|s| if f.gif { s.exp_gif_height = v } else { s.exp_height = v });
@@ -995,11 +981,16 @@ impl Studio {
             y += 40.0;
 
             label(ui, y, "Frame rate");
-            let list: &[u32] = if f.gif { &[10, 15, 20, 25, 33, 50] } else { &[60, 30, 24] };
+            let list: &[u32] = match f.gif {
+                true => &[10, 15, 20, 25, 33, 50],
+                false if self.src.fps > 90.0 => &[120, 60, 30, 24],
+                false => &[60, 30, 24],
+            };
             let names: Vec<String> = list.iter().map(|n| format!("{n} FPS")).collect();
             let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
             let sel = list.iter().position(|n| *n == f.fps);
             let now = format!("{} FPS", f.fps);
+            ui.name_next("Frame rate");
             if let Some(n) = ui.dropdown(id("exp-fps"), rect(l + 110.0, y, w - 110.0, 28.0), &now, &names, sel) {
                 let v = list[n];
                 settings::update(|s| if f.gif { s.gif_fps = v } else { s.exp_fps = v });
@@ -1008,6 +999,7 @@ impl Studio {
 
             label(ui, y, "Quality");
             let mut q = f.quality as f32;
+            ui.name_next("Quality");
             if ui.slider_ticks(id("exp-quality"), rect(l + 110.0, y + 2.0, w - 110.0, 24.0), &mut q, 30.0, 95.0, 1.0, 5) {
                 settings::update(|s| if f.gif { s.gif_quality = q / 100.0 } else { s.exp_quality = q as u32 });
             }
@@ -1160,13 +1152,17 @@ impl Studio {
                 }
             }
         }
+        if ui.key_ch('W', "c") {
+            let h = ui.win;
+            ui.defer(move || window::ask_to_close(h));
+        }
         if ui.key(VK_HOME, "") {
             self.player.seek(0.0);
         }
         if ui.key(VK_END, "") {
             self.player.seek(self.p.secs());
         }
-        if ui.key(VK_ESCAPE, "") && !self.dropper {
+        if ui.key(VK_ESCAPE, "") {
             if self.big {
                 self.big = false;
             } else {

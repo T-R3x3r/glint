@@ -31,7 +31,6 @@ pub struct Side {
     /// The user changed one of these texts.
     typed: bool,
     /// The color popover asked for a color from the image.
-    pub dropper: bool,
     pub video: bool,
 }
 
@@ -49,17 +48,12 @@ impl Side {
         let thumbs = all.map(|a| (0..n).map(|i| a.crop(rect(i as f32 * S, 0.0, S, S))).collect()).unwrap_or_default();
         let wall = desktop().map(|i| i.fit_within(240, 240));
         let wall_blur = wall.as_ref().map(|w| soft_blur(w, 48));
-        Side { more: false, thumbs, wall, wall_blur, soft: None, pop: None, naming: None, free: false, sides: Default::default(), typed: false, dropper: false, video }
+        Side { more: false, thumbs, wall, wall_blur, soft: None, pop: None, naming: None, free: false, sides: Default::default(), typed: false, video }
     }
 
-    /// Uses a color that the user picked from the image.
-    pub fn picked(&mut self, bg: &mut Background, c: Color) {
-        self.dropper = false;
-        bg.fill = Fill::Color(c);
-    }
-
-    fn tile(&self, ui: &mut Ui, tid: Id, r: Rect, on: bool, draw: impl FnOnce(&Canvas, Rect)) -> Resp {
+    fn tile(&self, ui: &mut Ui, tid: Id, r: Rect, on: bool, name: &str, draw: impl FnOnce(&Canvas, Rect)) -> Resp {
         let o = ui.interact(tid, r);
+        ui.node(tid, r, Role::Radio, name).on = Some(on);
         let t = ui.anim(tid ^ 0x91, if on { 1.0 } else { 0.0 }, 24.0);
         let q = r.inset(2.0 * t - 0.8 * o.h * (1.0 - t));
         let c = ui.c;
@@ -109,6 +103,7 @@ impl Side {
                 let label = sel.map_or("Presets...".to_string(), |i| list[i].name.clone());
                 let f = rect(l, y, w - 34.0, 28.0);
                 let o = ui.interact(id("presets"), f);
+                ui.node(o.id, f, Role::Menu, "Presets").text = label.clone();
                 ui.c.fill_round(f, 7.0, th.ctl.mix(th.ctl_hover, o.h));
                 ui.c.text(&label, Rect { l: f.l + 10.0, r: f.r - 24.0, ..f }, &ts(13.0, th.text).w(600));
                 ui.c.icon("chevron-down", Rect { l: f.r - 24.0, r: f.r - 6.0, ..f }, 13.0, th.text2);
@@ -145,6 +140,7 @@ impl Side {
             let none = rect(l, y, w, 30.0);
             let o = ui.interact(id("bg-none"), none);
             let on = !bg.active();
+            ui.node(o.id, none, Role::Radio, "None").on = Some(on);
             let t = ui.anim(id("bg-none") ^ 0x91, if on { 1.0 } else { 0.0 }, 24.0);
             ui.c.fill_round(none, 7.0, th.ctl.mix(th.ctl_hover, o.h));
             if t > 0.01 {
@@ -160,6 +156,7 @@ impl Side {
             head(ui, y, "Gradients");
             let more = rect(l + w - 92.0, y - 3.0, 92.0, 24.0);
             let o = ui.interact(id("grad-more"), more);
+            ui.node(o.id, more, Role::Button, if self.more { "Show less gradients" } else { "Show more gradients" });
             let col = th.text2.mix(th.text, o.h);
             ui.c.text(if self.more { "Show less" } else { "Show more" }, Rect { r: more.r - 15.0, ..more }, &ts(12.0, col).right());
             ui.c.icon(if self.more { "chevron-up" } else { "chevron-down" }, Rect { l: more.r - 13.0, ..more }, 12.0, col);
@@ -174,7 +171,7 @@ impl Side {
             for i in 0..shown.min(self.thumbs.len()) {
                 let on = bg.fill == Fill::Gradient(i as u32);
                 let q = cell(i, y);
-                if self.tile(ui, idn("grad", i), q, on, |c, q| c.image(&self.thumbs[i], q, 1.0)).clicked {
+                if self.tile(ui, idn("grad", i), q, on, &format!("Gradient {}", i + 1), |c, q| c.image(&self.thumbs[i], q, 1.0)).clicked {
                     pick(bg, Fill::Gradient(i as u32), &fallback);
                 }
             }
@@ -186,7 +183,7 @@ impl Side {
             let own = settings::get().wallpapers.clone();
             let mut i = 0;
             if let Some(img) = &self.wall {
-                if self.tile(ui, id("wall-desk"), cell(0, y), bg.fill == Fill::Desktop, |c, q| c.image_cover(img, q, 0.0, 1.0)).clicked {
+                if self.tile(ui, id("wall-desk"), cell(0, y), bg.fill == Fill::Desktop, "Desktop wallpaper", |c, q| c.image_cover(img, q, 0.0, 1.0)).clicked {
                     pick(bg, Fill::Desktop, &fallback);
                 }
                 i = 1;
@@ -194,7 +191,8 @@ impl Side {
             for (k, path) in own.iter().enumerate() {
                 let f = Fill::Image(path.clone());
                 let on = bg.fill == f;
-                let o = self.tile(ui, idn("wall", k), cell(i, y), on, |c, q| {
+                let name = std::path::Path::new(path).file_stem().unwrap_or_default().to_string_lossy();
+                let o = self.tile(ui, idn("wall", k), cell(i, y), on, &name, |c, q| {
                     if let Some(p) = picture(path) {
                         c.image_cover(&p, q, 0.0, 1.0)
                     }
@@ -240,7 +238,7 @@ impl Side {
             let mut i = 0;
             for (k, (f, img)) in [(Fill::BlurredDesktop, self.wall_blur.as_ref()), (Fill::Blurred, self.soft.as_ref().map(|s| &s.1))].into_iter().enumerate() {
                 let Some(img) = img else { continue };
-                if self.tile(ui, idn("blur", k), cell(i, y), bg.fill == f, |c, q| c.image_cover(img, q, 0.0, 1.0)).clicked {
+                if self.tile(ui, idn("blur", k), cell(i, y), bg.fill == f, ["Blurred wallpaper", "Blurred picture"][k], |c, q| c.image_cover(img, q, 0.0, 1.0)).clicked {
                     pick(bg, f, &fallback);
                 }
                 i += 1;
@@ -270,7 +268,7 @@ impl Side {
                     17 => {
                         let on = cur.is_some_and(|c| c.a > 0.0 && !PLAIN_COLORS.iter().any(|k| rgb(*k) == c));
                         if ui.wheel_swatch(id("plain-wheel"), at, 9.0, on).clicked {
-                            self.pop = Some((ColorPop::full(cur.unwrap_or(rgb(0x0a7aff)), true), Rect::centered(at, 18.0, 18.0)));
+                            self.pop = Some((ColorPop::full(cur.unwrap_or(rgb(0x0a7aff))), Rect::centered(at, 18.0, 18.0)));
                         }
                     }
                     _ => {
@@ -321,6 +319,7 @@ impl Side {
                 let q = rect(g.l + 3.0 + 27.0 * cx as f32, g.t + 3.0 + 19.0 * cy as f32, 27.0, 19.0);
                 let o = ui.interact(idn("align", i as usize), q);
                 let on = bg.align == (cx, cy);
+                ui.node(o.id, q, Role::Radio, PLACES[i as usize]).on = Some(on);
                 if on {
                     ui.c.fill_round(q.inset(1.0), 5.0, th.accent.alpha(a));
                 }
@@ -335,6 +334,7 @@ impl Side {
             let sel = RATIOS.iter().position(|r| r.1 == bg.ratio).filter(|_| !self.free);
             let label = sel.map_or("Custom", |i| names[i]);
             let x = l + half + 18.0;
+            ui.name_next("Ratio or size");
             if let Some(n) = ui.dropdown(id("ratio"), rect(x, y, half, 28.0), label, &names, sel.or(Some(RATIOS.len()))) {
                 self.free = n == RATIOS.len();
                 if self.free {
@@ -356,6 +356,7 @@ impl Side {
                 }
                 for (i, wid) in ids.into_iter().enumerate() {
                     let f = rect(x + (fw + 14.0) * i as f32, y + 35.0, fw, 28.0);
+                    ui.name_next(["Width", "Height"][i]);
                     self.typed |= ui.text_field(wid, f, &mut self.sides[i], "", Some(ts(12.5, th.text).center())).0;
                 }
                 let both = rect(x, y + 35.0, half, 28.0);
@@ -382,10 +383,6 @@ impl Side {
             let cur = if let Fill::Color(c) = bg.fill { c } else { Color::WHITE };
             match p.ui(ui, *at, cur) {
                 Pick::Color(c) => pick(bg, Fill::Color(c), &fallback),
-                Pick::Dropper => {
-                    self.dropper = true;
-                    self.pop = None;
-                }
                 Pick::Close => self.pop = None,
                 Pick::None => {}
             }
@@ -395,6 +392,10 @@ impl Side {
         }
     }
 }
+
+/// The names of the nine places in a 3 × 3 grid.
+pub const PLACES: [&str; 9] =
+    ["Top left", "Top center", "Top right", "Left", "Center", "Right", "Bottom left", "Bottom center", "Bottom right"];
 
 /// Changes the fill. A background without space around the content gets the defaults.
 fn pick(bg: &mut Background, f: Fill, fallback: &Background) {
@@ -414,6 +415,7 @@ fn slider(ui: &mut Ui, label: &str, r: Rect, v: &mut f32, max: f32) {
     ui.c.text(label, rect(r.l, r.t, r.w(), 18.0), &ts(12.5, th.text2.alpha(a)).w(500));
     let sid = id(label) ^ id("side-slider");
     let mut n = (*v * max).round();
+    ui.name_next(label);
     if ui.slider(sid, rect(r.l, r.t + 20.0, r.w(), 20.0), &mut n, 0.0, max, 1.0) {
         *v = n / max;
     }

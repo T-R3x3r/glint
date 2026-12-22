@@ -1,9 +1,10 @@
 [package]
 name = "glint"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "Fast, native screenshots and screen recording for Windows"
 license = "MIT"
+repository = "https://github.com/T-R3x3r/glint"
 rust-version = "1.88"
 build = "build.rs"
 
@@ -14,6 +15,8 @@ png = "0.18"
 image-webp = "0.2"
 gif = "0.14"
 rqrr = { version = "0.10", default-features = false }
+accesskit = "0.25.2"
+accesskit_windows = "0.35.3"
 windows-core = "0.62"
 windows-numerics = "0.3"
 windows-future = "0.3"

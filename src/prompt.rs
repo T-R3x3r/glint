@@ -31,7 +31,7 @@ pub fn rename(e: Entry, copied: bool) {
     let r = Rect::centered(m.work.center(), (420.0 + PAD * 2.0) * m.scale, (150.0 + PAD * 2.0) * m.scale).round();
     let thumb = e.thumb();
     let v = Prompt { e, name, ext, copied, thumb, started: false };
-    let o = Opts { title: "Glint Name".into(), activate: true, exclude: true, ..Opts::popup(r) };
+    let o = Opts { title: "Glint Name".into(), activate: true, exclude: true, nav: true, ..Opts::popup(r) };
     if let Err(e) = window::open(o, Box::new(v)) {
         crate::log!("name window: {e}");
     }
@@ -95,6 +95,7 @@ impl View for Prompt {
         }
         let ew = ui.c.measure(&self.ext, &ts(13.0, th.text2), 0.0).0 + 8.0;
         let f = rect(x, b.t + 22.0, b.r - x - ew, 32.0);
+        ui.name_next("Name");
         let (_, submit, _) = ui.text_field(fid, f, &mut self.name, "", None);
         ui.c.text(&self.ext, rect(f.r + 6.0, f.t, ew, f.h()), &ts(13.0, th.text2));
         let y = b.b - 30.0;

@@ -1,6 +1,7 @@
 //! Windows that show a `View`. Each window draws into a composition swap chain, thus all
 //! windows can have per-pixel transparency.
 
+use super::access::{self, Access, Node, Role};
 use super::core::*;
 use super::{menu, theme};
 use crate::{app, testing};
@@ -81,6 +82,8 @@ pub struct Opts {
     pub min: (i32, i32),
     pub show: bool,
     pub scale: Option<f32>,
+    /// The Tab key goes through all controls of the window.
+    pub nav: bool,
 }
 
 impl Opts {
@@ -99,6 +102,7 @@ impl Opts {
             min: (480, 320),
             show: true,
             scale: None,
+            nav: true,
         }
     }
     pub fn popup(r: Rect) -> Opts {
@@ -116,6 +120,7 @@ impl Opts {
             min: (1, 1),
             show: true,
             scale: None,
+            nav: false,
         }
     }
 }
@@ -147,6 +152,10 @@ pub struct WinCore {
     queued: Cell<bool>,
     /// The pointer position of the last frame.
     framed_at: Cell<Pt>,
+    /// The connection to screen readers.
+    access: RefCell<Option<Access>>,
+    /// The controls that screen readers know, and the control with the focus.
+    told: RefCell<(Vec<Node>, Option<Id>)>,
 }
 
 pub type Win = Rc<WinCore>;
@@ -207,10 +216,24 @@ fn register() {
     });
 }
 
-fn dwm_u32(h: HWND, attr: DWMWINDOWATTRIBUTE, v: u32) {
-    unsafe {
-        let _ = DwmSetWindowAttribute(h, attr, &v as *const u32 as _, 4);
+fn dwm_u32(h: HWND, attr: DWMWINDOWATTRIBUTE, v: u32) -> bool {
+    unsafe { DwmSetWindowAttribute(h, attr, &v as *const u32 as _, 4).is_ok() }
+}
+
+thread_local!(static NO_BACKDROP: Cell<bool> = const { Cell::new(false) });
+
+/// Closes the window as its close button does. The view can ask about changes before.
+pub fn ask_to_close(h: isize) {
+    if let Some(w) = get(h) {
+        if !w.event(Event::Close) {
+            w.close();
+        }
     }
+}
+
+/// Windows 10 cannot blur the desktop behind a window. There the window must be opaque.
+pub fn has_backdrop() -> bool {
+    !NO_BACKDROP.get()
 }
 
 pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
@@ -264,7 +287,7 @@ pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
             let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
             let v = if opts.backdrop == Backdrop::Mica { DWMSBT_MAINWINDOW } else { DWMSBT_TRANSIENTWINDOW };
-            dwm_u32(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, v.0 as u32);
+            NO_BACKDROP.set(!dwm_u32(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, v.0 as u32));
         }
         if opts.click_through {
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
@@ -324,6 +347,9 @@ pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
                 N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
             hidden: Cell::new(false),
+            // Screen readers do not need windows that ignore the mouse.
+            access: RefCell::new((!opts.click_through).then(|| Access::new(hwnd))),
+            told: Default::default(),
             opts: opts.clone(),
         });
         WINDOWS.with(|m| m.borrow_mut().insert(hwnd.0 as isize, win.clone()));
@@ -540,6 +566,7 @@ impl WinCore {
         c.clear(Color::CLEAR);
         let size = rect(0.0, 0.0, pw as f32 / s, ph as f32 / s);
         let mut ui = Ui::new(c, &input, &mut mem, th, size, self.hwnd.0 as isize);
+        ui.nav = self.opts.nav;
         view.ui(&mut ui);
         ui.finish();
         let (anim, wake, cursor, deferred, close, menu_req, caret) =
@@ -547,6 +574,7 @@ impl WinCore {
         *self.caption.borrow_mut() = std::mem::take(&mut mem.caption_rects);
         *self.hits.borrow_mut() = std::mem::take(&mut mem.hit_rects);
         self.max_button.set(mem.max_button);
+        let events = self.tell_reader(&mem);
         drop(mem);
         drop(view);
         drop(target);
@@ -560,6 +588,9 @@ impl WinCore {
                     app::restart_after_device_loss("warm");
                 }
             }
+        }
+        if let Some(e) = events {
+            e.raise();
         }
         if self.cursor.replace(cursor) != cursor && input.inside {
             set_cursor(cursor);
@@ -581,6 +612,20 @@ impl WinCore {
         if close {
             self.close();
         }
+    }
+
+    /// Sends changed controls to screen readers.
+    fn tell_reader(&self, mem: &Mem) -> Option<accesskit_windows::QueuedEvents> {
+        let mut access = self.access.try_borrow_mut().ok()?;
+        let mut told = self.told.try_borrow_mut().ok()?;
+        let focus = mem.focus.or(mem.kb);
+        if told.0 == mem.nodes_last && told.1 == focus {
+            return None;
+        }
+        access.as_mut()?.update(|| {
+            *told = (mem.nodes_last.clone(), focus);
+            access::tree(&self.opts.title, &told.0, focus, self.scale.get())
+        })
     }
 
     fn open_menu(&self, m: MenuRequest) {
@@ -667,6 +712,19 @@ impl WinCore {
         self.frame();
     }
 
+    /// The controls of the last frame, for the interface tests.
+    pub fn controls(&self) -> Vec<serde_json::Value> {
+        let m = self.mem.borrow();
+        let focus = m.focus.or(m.kb);
+        let row = |n: &Node| {
+            serde_json::json!({
+                "role": format!("{:?}", n.role), "name": n.name, "text": n.text, "on": n.on, "range": n.range,
+                "enabled": n.enabled, "focus": focus == Some(n.id), "x": n.r.center().x, "y": n.r.center().y
+            })
+        };
+        m.nodes_last.iter().map(row).collect()
+    }
+
     /// Draws the view into an image with the current state.
     pub fn snapshot(&self) -> Option<Image> {
         let mut view = self.view.try_borrow_mut().ok()?;
@@ -683,6 +741,7 @@ impl WinCore {
         crate::gfx::render_image(w, h, |c| {
             c.set_scale(s);
             let mut ui = Ui::new(c, &input, &mut mem, th, rect(0.0, 0.0, w as f32 / s, h as f32 / s), 0);
+            ui.nav = self.opts.nav;
             view.ui(&mut ui);
             ui.finish();
         })
@@ -706,10 +765,6 @@ pub fn set_cursor(c: super::core::Cursor) {
             C::SizeNWSE => IDC_SIZENWSE,
             C::SizeNESW => IDC_SIZENESW,
             C::Move => IDC_SIZEALL,
-            C::Hidden => {
-                SetCursor(None);
-                return;
-            }
         };
         SetCursor(LoadCursorW(None, name).ok());
     }
@@ -880,9 +935,30 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             zero
         }
         WM_MOUSEACTIVATE if !win.opts.activate && !win.opts.click_focus => Some(LRESULT(MA_NOACTIVATE as isize)),
+        WM_GETOBJECT => {
+            let answer = {
+                let mut a = win.access.try_borrow_mut().ok()?;
+                let tree = match win.mem.try_borrow() {
+                    Ok(m) => access::tree(&win.opts.title, &m.nodes_last, m.focus.or(m.kb), win.scale.get()),
+                    Err(_) => access::tree(&win.opts.title, &[], None, 1.0),
+                };
+                a.as_mut()?.answer(wp, lp, tree)
+            };
+            // The conversion can send messages to this window, thus no borrow is active here.
+            answer.map(Into::into)
+        }
+        access::WM_ACCESS => {
+            win.mem.borrow_mut().take_requests(h.0 as isize);
+            win.frame();
+            zero
+        }
         WM_ACTIVATE => {
             let on = (wp.0 & 0xffff) as u32 != WA_INACTIVE;
             win.input.borrow_mut().focused = on;
+            let events = win.access.try_borrow_mut().ok().and_then(|mut a| a.as_mut()?.focus(on));
+            if let Some(e) = events {
+                e.raise();
+            }
             win.event(if on { Event::Activated } else { Event::Deactivated });
             None
         }
@@ -1072,12 +1148,14 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
 
 /// Minimize, maximize and close buttons in the Windows 11 style. Returns the used width.
 pub fn caption_buttons(ui: &mut Ui, bar: Rect) -> f32 {
-    let (w, h) = (44.0, bar.h().min(40.0));
+    let (w, h) = (44.0, bar.h().min(56.0));
     let zoomed = unsafe { ui.win != 0 && IsZoomed(HWND(ui.win as _)).as_bool() };
     let hwnd = ui.win;
+    let names = ["Minimize", if zoomed { "Restore" } else { "Maximize" }, "Close"];
     for (n, name) in ["min", "max", "close"].iter().enumerate() {
         let r = rect(bar.r - w * (3 - n) as f32, bar.t, w, h);
         let o = ui.interact(id(name) ^ 0xca, r);
+        ui.node(o.id, r, Role::Button, names[n]).tab = false;
         let hot = match n {
             1 if ui.hovering(r) => 1.0,
             1 => 0.0,
@@ -1107,13 +1185,15 @@ pub fn caption_buttons(ui: &mut Ui, bar: Rect) -> f32 {
         if n == 1 {
             ui.m.max_button = Some(r);
         }
-        if o.clicked && n != 1 {
+        // The system handles the mouse for the second button. A screen reader clicks it here.
+        if o.clicked {
             ui.defer(move || unsafe {
                 let h = HWND(hwnd as _);
-                if n == 0 {
-                    let _ = ShowWindow(h, SW_MINIMIZE);
-                } else {
-                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                match n {
+                    2 => _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)),
+                    _ if testing::headless() => {}
+                    0 => _ = ShowWindow(h, SW_MINIMIZE),
+                    _ => _ = ShowWindow(h, if zoomed { SW_RESTORE } else { SW_MAXIMIZE }),
                 }
             });
         }

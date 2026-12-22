@@ -121,6 +121,9 @@ pub fn open_url(u: &str) {
     shell(&HSTRING::from(u), None);
 }
 fn shell(what: &HSTRING, args: Option<&HSTRING>) {
+    if crate::testing::headless() {
+        return crate::log!("test: open {what}");
+    }
     unsafe {
         let a = args.map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr()));
         ShellExecuteW(None, w!("open"), what, a, None, SW_SHOWNORMAL);

@@ -1,5 +1,6 @@
 //! The standard controls: buttons, toggles, sliders, fields and swatches.
 
+use super::access::{Nudge, Role};
 use super::core::*;
 use super::edit;
 use super::menu::MenuItem;
@@ -60,6 +61,10 @@ impl Ui<'_> {
         let col = th.text.mix(Color::WHITE, on).alpha(if b.enabled { 1.0 } else { 0.35 });
         let s = b.size * (1.0 - 0.06 * o.p);
         self.c.icon(b.icon, r, s, col);
+        let on = b.active.then_some(true);
+        let n = self.node(id, r, Role::Button, b.tip.split('\t').next().unwrap_or(""));
+        n.enabled &= b.enabled;
+        n.on = on;
         self.tooltip(&o, r, b.tip);
         o
     }
@@ -69,6 +74,7 @@ impl Ui<'_> {
     }
     pub fn button_icon(&mut self, id: Id, r: Rect, label: &str, icon: Option<&'static str>, kind: Kind) -> Resp {
         let o = self.interact(id, r);
+        self.node(id, r, Role::Button, label);
         let th = self.th;
         let (bg, fg) = match kind {
             Kind::Primary => (th.accent.mix(th.accent_hover, o.h).mix(rgb(0x0062d6), o.p), Color::WHITE),
@@ -97,6 +103,7 @@ impl Ui<'_> {
         if o.clicked && self.enabled {
             *v = !*v;
         }
+        self.node(id, r, Role::Check, "").on = Some(*v);
         let t = self.anim(id ^ 0x44, if *v { 1.0 } else { 0.0 }, 20.0);
         let th = self.th;
         let k = if self.enabled { 1.0 } else { 0.4 };
@@ -114,6 +121,7 @@ impl Ui<'_> {
         if o.clicked && self.enabled {
             *v = !*v;
         }
+        self.node(id, r, Role::Check, label).on = Some(*v);
         let t = self.anim(id ^ 0x44, if *v { 1.0 } else { 0.0 }, 28.0);
         let th = self.th;
         let k = if self.enabled { 1.0 } else { 0.4 };
@@ -138,7 +146,7 @@ impl Ui<'_> {
         let th = self.th;
         let (kw, kh) = (18.0, 14.0);
         let mut changed = false;
-        if (o.held || o.pressed) && self.enabled {
+        if (o.held || (o.pressed && self.i.pressed)) && self.enabled {
             let t = ((self.i.mouse.x - r.l - kw / 2.0) / (r.w() - kw)).clamp(0.0, 1.0);
             let mut n = min + (max - min) * t;
             if step > 0.0 {
@@ -148,6 +156,17 @@ impl Ui<'_> {
             changed = n != *v;
             *v = n;
         }
+        let one = step.max((max - min) / 50.0);
+        let n = match self.slider_nudge(id) {
+            Nudge::Steps(n) => *v + one * n,
+            Nudge::To(n) => n,
+        };
+        if n != *v && self.enabled {
+            let n = if step > 0.0 { (n / step).round() * step } else { n }.clamp(min, max);
+            changed = n != *v;
+            *v = n;
+        }
+        self.node(id, r, Role::Slider, "").range = Some((*v, min, max));
         let t = ((*v - min) / (max - min)).clamp(0.0, 1.0);
         let y = r.center().y;
         let k = if self.enabled { 1.0 } else { 0.4 };
@@ -165,6 +184,20 @@ impl Ui<'_> {
         changed
     }
 
+    /// Adds the keyboard and screen reader functions to a slider with its own look.
+    pub fn slider_keys(&mut self, id: Id, r: Rect, name: &str, v: &mut f32, min: f32, max: f32) -> bool {
+        let n = match self.slider_nudge(id) {
+            Nudge::Steps(n) => *v + (max - min) / 50.0 * n,
+            Nudge::To(n) => n,
+        };
+        let changed = n != *v && self.enabled;
+        if changed {
+            *v = n.clamp(min, max);
+        }
+        self.node(id, r, Role::Slider, name).range = Some((*v, min, max));
+        changed
+    }
+
     pub fn segmented(&mut self, id: Id, r: Rect, items: &[&str], sel: usize) -> Option<usize> {
         let th = self.th;
         let n = items.len().max(1);
@@ -174,6 +207,8 @@ impl Ui<'_> {
         for (i, label) in items.iter().enumerate() {
             let b = rect(r.l + (w + gap) * i as f32, r.t, w, r.h());
             let o = self.interact(id ^ idn("seg", i), b);
+            let n = self.node(o.id, b, Role::Radio, label);
+            (n.on, n.group) = (Some(i == sel), id);
             let t = self.anim(id ^ idn("segon", i), if i == sel { 1.0 } else { 0.0 }, 24.0);
             let base = th.ctl.mix(th.ctl_hover, o.h).mix(th.accent.mix(th.accent_hover, o.h), t);
             self.c.fill_round(b, 7.0, base);
@@ -205,6 +240,7 @@ impl Ui<'_> {
 
     pub fn dropdown(&mut self, id: Id, r: Rect, label: &str, items: &[&str], sel: Option<usize>) -> Option<usize> {
         let o = self.interact(id, r);
+        self.node(id, r, Role::Menu, "").text = label.to_string();
         let th = self.th;
         let k = if self.enabled { 1.0 } else { 0.4 };
         self.c.fill_round(r, 7.0, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p).alpha(k));
@@ -233,9 +269,7 @@ impl Ui<'_> {
             self.m.focus = Some(id);
             edit::select_all(self, id, s);
         }
-        if self.enabled {
-            self.m.fields_next.push((self.layer, id));
-        }
+        self.node(id, r, Role::Field, placeholder).text = s.clone();
         let focus = self.m.focus == Some(id);
         if focus && self.m.select == Some(id) {
             self.m.select = None;
@@ -249,21 +283,19 @@ impl Ui<'_> {
         }
         let inner = r.inset2(9.0, 0.0);
         let (mut changed, mut submit) = (false, false);
+        if let Some((_, t)) = self.m.typed.take_if(|t| t.0 == id) {
+            *s = t;
+            changed = true;
+            self.m.focus_next = Some(id);
+            self.animating = true;
+        }
         if focus {
-            changed = edit::handle_keys(self, id, s, None, false);
+            changed |= edit::handle_keys(self, id, s, None, false);
             if self.key(VK_RETURN, "") {
                 submit = true;
             }
             if self.key(VK_ESCAPE, "") {
                 self.m.focus = None;
-            }
-            let back = self.key(VK_TAB, "s");
-            if back || self.key(VK_TAB, "") {
-                let v: Vec<Id> = self.m.fields.iter().filter(|f| f.0 == self.layer).map(|f| f.1).collect();
-                if let Some(at) = v.iter().position(|f| *f == id) {
-                    self.m.focus_next = Some(v[(at + if back { v.len() - 1 } else { 1 }) % v.len()]);
-                    self.animating = true;
-                }
             }
         }
         let mut st2 = st;
@@ -300,6 +332,8 @@ impl Ui<'_> {
     /// A round color button.
     pub fn swatch(&mut self, id: Id, c: Pt, radius: f32, color: Color, selected: bool) -> Resp {
         let o = self.interact(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0));
+        let named = if self.m.name_next.is_empty() { format!("Color {}", color.hex()) } else { String::new() };
+        self.node(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0), Role::Radio, &named).on = Some(selected);
         let s = self.anim(id ^ 0x66, if selected { 1.0 } else { 0.0 }, 24.0);
         let r = radius * (1.0 + 0.12 * o.h * (1.0 - s) - 0.16 * s);
         if s > 0.01 {
@@ -313,6 +347,7 @@ impl Ui<'_> {
     /// The multicolor button that opens the color picker.
     pub fn wheel_swatch(&mut self, id: Id, c: Pt, radius: f32, selected: bool) -> Resp {
         let o = self.interact(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0));
+        self.node(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0), Role::Button, "More colors");
         color_wheel(self.c, c, radius * (1.0 + 0.1 * o.h));
         if selected {
             self.c.stroke_circle(c, radius + 2.0, 1.8, self.th.accent);

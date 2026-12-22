@@ -2,15 +2,16 @@
 <h1 align="center">Glint</h1>
 <p align="center">Screenshots and screen recording for Windows. Native, fast and local.</p>
 
-<p align="center"><img src="docs/demo.webp" width="860" alt="A recording with automatic zooms, a smooth pointer, keystrokes and a camera"></p>
+<p align="center"><img src="docs/demo.webp" width="860" alt="A recording with automatic zooms, a smooth cursor, keystrokes and a camera"></p>
 
 One key opens the capture bar. One click starts a recording. The result is in the clipboard at
 once, and a small card at the edge of the screen lets you copy, save, drag, pin or edit it.
 
-- **No cloud, no account, no network access.** All files stay on your computer.
+- **No cloud, no account, no network access.** All files stay on your computer. Thus Glint also
+  does not look for new versions: *Settings > About* opens the list of releases.
 - **Light in the background.** The tray process has 1.7 MB of private memory and uses no CPU time.
 - **Instant.** The overlay is on the screen 15 to 40 ms after you press the key.
-- **One file.** `glint.exe` is less than 5 MB and needs no runtime.
+- **One file.** `glint.exe` is less than 6 MB and needs no runtime.
 
 ## What it does
 
@@ -28,7 +29,8 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
 - Scrolling capture in both directions, with a live preview and auto-scroll. Fixed headers
   appear only one time.
 - Text recognition on your computer. Tables keep their columns, so you can paste them into a
-  spreadsheet. QR codes also work.
+  spreadsheet. Code and terminal text keep each sign and the indentation, if the font is
+  installed. QR codes also work.
 - Correct colors on screens in HDR mode. Image files store the resolution of the screen, thus
   other apps show them in their original size.
 
@@ -36,9 +38,9 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
 
 ![The cards after a capture](docs/quick-access.webp)
 
-Each capture appears as a card. Drag it into any app, copy it, save it, pin it above all
+Each capture appears as a card with its size. Drag it into any app, copy it, save it, pin it above all
 windows, share it, or open the editor. The menu of the card turns, flips and scales the
-picture, prints it and reads its text. A long picture can use more than one page. The history
+picture, prints it and copies its text. A long picture can use more than one page. The history
 keeps your last captures and restores them. Deleted captures go to the recycle bin.
 
 ### Annotate
@@ -48,13 +50,14 @@ keeps your last captures and restores them. Deleted captures go to the recycle b
 Arrows, boxes, ellipses, lines, text, counters, pencil, highlighter that snaps to text,
 spotlight, blur and pixelate that cannot be reversed, crop, combined images, and backgrounds
 with padding, shadow, corners, and a ratio or an exact size such as 1200 × 630. Projects stay
-editable. Each tool has a one-letter shortcut that you can change.
+editable. The pipette takes a color from any place on the screen. Each tool has a one-letter
+shortcut that you can change.
 
 ### Record
 
 ![The recording controls](docs/recording.webp)
 
-MP4 with up to 60 frames per second, or GIF. System sound, microphone, camera, highlighted
+MP4 with up to 120 frames per second, or GIF. System sound, microphone, camera, highlighted
 clicks, keystrokes, countdown, pause, restart, and Do Not Disturb during the recording. The
 encoder of your graphics card does the work. The microphone and the system sound can go to
 separate audio tracks.
@@ -66,9 +69,9 @@ failure, the recording is back in the history at the next start.
 
 ![The video editor](docs/video-editor.webp)
 
-*Record in Studio Mode* keeps the screen, the pointer, the camera and both sounds apart. After
+*Record in Studio Mode* keeps the screen, the cursor, the camera and both sounds apart. After
 the recording, the editor opens with a zoom at each click, which stays while you type. You can
-cut, change the zooms, change the size and the style of the pointer, smooth its motion, move
+cut, change the zooms, change the size and the style of the cursor, smooth its motion, move
 the camera, set a background and add motion blur. Click the camera during the recording to show
 it on the full screen. Export as MP4 or GIF, or copy the file directly.
 
@@ -77,6 +80,9 @@ it on the full screen. Export as MP4 or GIF, or copy the file directly.
 Download `glint.exe` from the [releases](../../releases) and start it. The welcome window can
 install it for your user account. No administrator rights are necessary. You can remove it in
 the Windows settings, like any other app.
+
+The file has no signature. At the first start, Windows can show *Windows protected your PC*.
+Select *More info* and then *Run anyway*, or build the program from the source.
 
 Requirements: Windows 11, or Windows 10 version 2004 or later.
 
@@ -99,13 +105,17 @@ These keys operate during a capture:
 | --- | --- |
 | A, F, W, S, T, O, R | The buttons of the All-In-One bar, from left to right |
 | Enter, Ctrl+C | Capture the area, or only copy it |
-| Arrow keys, area selection | Move the pointer by 1 pixel, with Ctrl by 10 pixels |
+| Arrow keys, area selection | Move the cursor by 1 pixel, with Ctrl by 10 pixels |
 | Arrow keys, All-In-One | Move the area by 1 pixel, with Shift by 10 pixels. Ctrl changes the size |
 | Shift | Window: transparent background. Other captures: no background preset |
 | Ctrl | Also copy to the clipboard. While you move an edge: do not snap to windows |
 | Space | Select a window, or move the area while you draw it |
-| Ctrl+C, S, E, P, W, Space, Delete | On a card: copy, save, edit, pin, close, preview, delete. Move the pointer on the card first |
+| Ctrl+C, S, E, P, W, Space, Delete | On a card: copy, save, edit, pin, close, preview, delete. Move the mouse on the card first |
 | Alt + Save on a card | Asks for the folder, or does not ask: the opposite of your setting |
+
+In the settings and the editors, Tab and Shift+Tab go to the next control, the arrow keys change
+it, and Space or Enter operates it. All controls have names for screen readers. Ctrl+W closes the
+window.
 
 ## Commands
 
@@ -135,8 +145,8 @@ You need Rust with the MSVC toolchain and the Windows SDK.
 
 The program is one executable with two roles. The **agent** owns the tray icon and the
 shortcuts and loads no graphics libraries. The **worker** shows all windows. When it has
-nothing to do, it gives its memory back and waits for the next command (about 55 MB reserved,
-2 MB in use). *Keep Glint ready* in the settings turns this off: the worker then ends after one
+nothing to do, it gives its memory back and waits for the next command (55 to 100 MB reserved,
+less than 3 MB in use). *Keep Glint ready* in the settings turns this off: the worker then ends after one
 minute, and the first capture takes about 0.3 s.
 
 | Folder | Content |

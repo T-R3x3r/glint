@@ -8,7 +8,7 @@ use crate::shot::{self, Held, Shot};
 use crate::ui::window::{self, Opts, View, Win};
 use crate::ui::*;
 use crate::{app, countdown, ocr, record, scroll, settings, toast};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::sync::mpsc;
 use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -22,6 +22,8 @@ pub enum Mode {
     Scrolling,
     Record,
     AllInOne,
+    /// The user takes a color from the screen.
+    Color,
 }
 
 #[derive(Clone, Default)]
@@ -31,6 +33,8 @@ pub struct Request {
     pub breaks: Option<bool>,
     /// A preset area in screen pixels.
     pub area: Option<Rect>,
+    /// The window that waits for a color.
+    pub color_for: isize,
 }
 
 /// A copy of the screen that another thread makes. Large screens need up to 100 ms for this.
@@ -41,10 +45,10 @@ pub struct Picture {
 }
 
 impl Picture {
-    fn copy(r: Rect) -> Picture {
+    fn copy(r: Rect, cursor: bool) -> Picture {
         let (tx, from) = mpsc::channel();
         std::thread::spawn(move || {
-            let img = capture::screen(r, settings::get().shot_cursor);
+            let img = capture::screen(r, cursor);
             if let Err(e) = &img {
                 crate::log!("screen capture: {e}");
             }
@@ -82,7 +86,7 @@ pub struct Frozen {
 
 pub fn freeze() -> Frozen {
     let rect = window::virtual_screen();
-    Frozen { img: Picture::copy(rect), rect, windows: capture::windows() }
+    Frozen { img: Picture::copy(rect, settings::get().shot_cursor), rect, windows: capture::windows() }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -201,6 +205,27 @@ pub fn pick_image(f: impl FnOnce(Image) + 'static) {
     open(Mode::Area, Request { action: Some("pick".into()), ..Default::default() }, None);
 }
 
+thread_local! {
+    /// The last result of `pick_color`: the window that asked, and the color.
+    static COLOR: RefCell<Option<(isize, Option<Color>)>> = const { RefCell::new(None) };
+}
+/// Lets the user take a color from the screen. `picked_color` gives the result.
+pub fn pick_color(win: isize) {
+    let rect = window::virtual_screen();
+    let f = Frozen { img: Picture::copy(rect, false), rect, windows: vec![] };
+    COLOR.set(None);
+    if !is_open() {
+        open(Mode::Color, Request { color_for: win, ..Default::default() }, Some(f));
+    }
+    if !is_open() {
+        COLOR.set(Some((win, None)));
+    }
+}
+/// The end of a color selection for this window. The inner value is empty after a cancel.
+pub fn picked_color(win: isize) -> Option<Option<Color>> {
+    COLOR.with(|c| c.borrow_mut().take_if(|c| c.0 == win)).map(|c| c.1)
+}
+
 pub fn is_open() -> bool {
     window::find::<Select>().is_some()
 }
@@ -212,7 +237,7 @@ impl Select {
     }
     /// The overlay shows the running screen and not the frozen picture.
     fn live(&self) -> bool {
-        matches!(self.mode, Mode::Record | Mode::Scrolling) || !settings::get().freeze
+        matches!(self.mode, Mode::Record | Mode::Scrolling) || (self.mode != Mode::Color && !settings::get().freeze)
     }
     fn monitor(&self, p: Pt) -> (Rect, f32) {
         let near = |r: &Rect| r.clamp_pt(p).dist(p);
@@ -334,6 +359,18 @@ impl Select {
         let k = self.monitor(m).1;
         let all = self.all;
         let grip = if self.adjustable() && !self.pick { self.grip(m, k) } else { 0 };
+
+        if self.mode == Mode::Color {
+            ui.cursor = Cursor::Cross;
+            if body.pressed || ui.key(VK_RETURN, "") {
+                if let Some(i) = self.img.wait() {
+                    COLOR.set(Some((self.req.color_for, Some(i.pixel(m.x as i32, m.y as i32).alpha(1.0)))));
+                }
+                self.done = true;
+                ui.close = true;
+            }
+            return;
+        }
 
         if self.pick {
             self.hover = if body.hover || body.held { self.windows.iter().position(|w| w.rect.contains(m)) } else { None };
@@ -554,7 +591,7 @@ impl Select {
             self.done = true;
             ui.close = true;
         }
-        if ui.key(VK_SPACE, "") && self.drag == Drag::None {
+        if ui.key(VK_SPACE, "") && self.drag == Drag::None && self.mode != Mode::Color {
             let first = ui.i.keys.iter().any(|k| k.vk == VK_SPACE.0 && !k.repeat);
             if first {
                 self.pick = !self.pick;
@@ -666,7 +703,8 @@ impl Select {
             self.draw_pick(ui, k);
         } else {
             let s = settings::get();
-            let lines = s.crosshair == "on" || (s.crosshair == "key" && ui.i.ctrl);
+            let color = self.mode == Mode::Color;
+            let lines = !color && (s.crosshair == "on" || (s.crosshair == "key" && ui.i.ctrl));
             let free = !self.adjustable() || self.sel.is_none();
             if lines && free && ui.i.inside {
                 let m = pt(ui.i.mouse.x.floor() + 0.5, ui.i.mouse.y.floor() + 0.5);
@@ -676,7 +714,7 @@ impl Select {
                 }
             }
             let dragging = self.drag != Drag::None;
-            let img = self.img.now().filter(|_| s.magnifier && free && ui.i.inside);
+            let img = self.img.now().filter(|_| (s.magnifier || color) && free && ui.i.inside);
             if let Some(img) = img {
                 self.draw_magnifier(ui, k, img);
             } else if dragging && !matches!(self.drag, Drag::Move(..)) && !self.adjustable() {
@@ -822,6 +860,7 @@ impl Select {
                 self.fields[i] = format!("{}", vals[i] as i32);
             }
             let st = ts(14.0, rgba(0xffffff, 0.95)).w(600).center();
+            ui.name_next(["Width", "Height"][i]);
             let (_, submit, focus) = ui.text_field(wid, r, &mut self.fields[i], "", Some(st));
             if submit || (focus && ui.key(VK_TAB, "")) {
                 changed = self.fields[i].trim().parse::<f32>().ok().map(|v| (i, v));
@@ -1045,6 +1084,7 @@ impl Select {
                 glass::panel(ui.c, b3, 25.0, img.as_ref().map(|i| (i, back)));
                 for (i, (icon, name, key, kd, r)) in rows.into_iter().enumerate() {
                     let o = ui.interact(idn("rec", i), r);
+                    ui.node(o.id, r, Role::Button, name);
                     let hr = r.inset2(4.0, 4.0);
                     ui.c.fill_round(hr, 15.0, rgba(0xffffff, 0.09 * o.h + 0.05 * o.p));
                     ui.c.icon(icon, rect(r.l + 16.0, r.t, 26.0, r.h()), 24.0, Color::WHITE);
@@ -1058,14 +1098,16 @@ impl Select {
                     }
                 }
                 let o = ui.interact(id("studio"), b3);
+                ui.node(o.id, b3, Role::Button, "Record in Studio Mode");
                 ui.c.fill_round(b3.inset(4.0), 21.0, rgba(0xffffff, 0.09 * o.h + 0.05 * o.p));
                 ui.c.icon("f-clapper", rect(b3.l + 16.0, b3.t, 26.0, b3.h()), 22.0, Color::WHITE);
                 ui.c.text("Record in Studio Mode", Rect { l: b3.l + 54.0, ..b3 }, &ts(15.0, rgba(0xffffff, 0.97)).w(600));
                 let q = Rect::centered(pt(b3.r - 27.0, b3.center().y), 20.0, 20.0);
-                ui.c.circle(q.center(), 10.0, rgba(0xffffff, 0.2));
+                // The question mark lies on top of the button and only shows the explanation.
+                let help = ui.interact(id("studio-help"), q.inset(-7.0));
+                ui.c.circle(q.center(), 10.0, rgba(0xffffff, 0.2 + 0.2 * help.h));
                 ui.c.text("?", q, &ts(12.0, rgba(0xffffff, 0.9)).w(700).center());
-                let qo = Resp { hover: o.hover && q.inset(-6.0).contains(ui.i.mouse), ..o };
-                ui.tooltip(&qo, q, "Zooms, smooth cursor, background and cuts after the recording\tShift+Enter");
+                ui.explain(&help, q, "Zooms, smooth cursor, background and cuts after the recording\tShift+Enter");
                 if o.clicked {
                     kind = Some(record::Kind::Studio);
                 }
@@ -1098,10 +1140,9 @@ impl Select {
         ui.tooltip(&o, r, "Recording settings");
         if o.pressed {
             let i = MenuItem::new;
-            let items = vec![
-                MenuItem::header("Frame rate"),
-                i("30 fps").check(s.rec_fps == 30),
-                i("60 fps").check(s.rec_fps == 60),
+            let mut items = vec![MenuItem::header("Frame rate")];
+            items.extend(record::FRAME_RATES.iter().map(|n| i(&format!("{n} fps")).check(s.rec_fps == *n)));
+            items.extend([
                 MenuItem::sep(),
                 i("Show cursor").check(s.rec_cursor),
                 i("Show recording controls").check(s.rec_controls),
@@ -1110,22 +1151,25 @@ impl Select {
                 i("Remember the last selection").check(s.rec_remember),
                 MenuItem::sep(),
                 i("All Recording Settings...").icon("settings"),
-            ];
+            ]);
             ui.open_menu(id("opts"), r, items, 0.0);
         }
+        // The first entry is the header. A line follows the frame rates.
+        let rates = record::FRAME_RATES.len();
         match ui.menu_pick(id("opts")) {
-            Some(1) => settings::update(|s| s.rec_fps = 30),
-            Some(2) => settings::update(|s| s.rec_fps = 60),
-            Some(4) => settings::update(|s| s.rec_cursor = !s.rec_cursor),
-            Some(5) => settings::update(|s| s.rec_controls = !s.rec_controls),
-            Some(6) => settings::update(|s| s.rec_dim = !s.rec_dim),
-            Some(7) => settings::update(|s| s.rec_countdown = !s.rec_countdown),
-            Some(8) => settings::update(|s| s.rec_remember = !s.rec_remember),
-            Some(10) => {
-                ui.close = true;
-                ui.defer(|| crate::prefs::open("recording"));
-            }
-            _ => {}
+            Some(n) if (1..=rates).contains(&n) => settings::update(|s| s.rec_fps = record::FRAME_RATES[n - 1]),
+            Some(n) => match n - rates {
+                2 => settings::update(|s| s.rec_cursor = !s.rec_cursor),
+                3 => settings::update(|s| s.rec_controls = !s.rec_controls),
+                4 => settings::update(|s| s.rec_dim = !s.rec_dim),
+                5 => settings::update(|s| s.rec_countdown = !s.rec_countdown),
+                6 => settings::update(|s| s.rec_remember = !s.rec_remember),
+                _ => {
+                    ui.close = true;
+                    ui.defer(|| crate::prefs::open("recording"));
+                }
+            },
+            None => {}
         }
         // Size.
         let r = top(1.0, 3.0);
@@ -1260,7 +1304,17 @@ impl View for Select {
     fn dark(&self) -> Option<bool> {
         Some(true)
     }
-    fn event(&mut self, _w: &Win, _e: window::Event) -> bool {
+    fn event(&mut self, _w: &Win, e: window::Event) -> bool {
+        if let (window::Event::Destroyed, Mode::Color) = (e, self.mode) {
+            let h = self.req.color_for;
+            COLOR.with(|c| {
+                c.borrow_mut().get_or_insert((h, None));
+            });
+            if let Some(w) = window::get(h) {
+                w.show();
+                w.invalidate();
+            }
+        }
         false
     }
     fn ui(&mut self, ui: &mut Ui) {

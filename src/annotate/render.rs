@@ -660,21 +660,17 @@ pub fn draw_content(c: &Canvas, st: &State, area: Rect) {
     draw_spotlights(c, st, area);
 }
 
-/// Records all objects of the top layer. Counters are always above the other objects.
-fn record_ink(c: &Canvas, st: &State, offset: Pt) -> Option<ID2D1CommandList> {
-    if !st.doc.objs.iter().any(|o| o.is_ink()) {
-        return None;
-    }
+/// Records the objects of the top layer, with one list for each run of objects that have the
+/// same visible part. Counters are always above the other objects.
+fn record_ink(c: &Canvas, st: &State, offset: Pt) -> Vec<(Option<Rect>, ID2D1CommandList)> {
     let is_counter = |o: &Obj| matches!(o.shape, Shape::Counter { .. });
-    c.record(|| {
-        c.with(scale_translate(1.0, offset.x, offset.y), || {
-            for top in [false, true] {
-                for o in st.doc.objs.iter().filter(|o| o.is_ink() && is_counter(o) == top) {
-                    draw_ink(c, o, None);
-                }
-            }
-        })
-    })
+    let mut v: Vec<&Obj> = st.doc.objs.iter().filter(|o| o.is_ink() && o.in_sight()).collect();
+    v.sort_by_key(|o| is_counter(o));
+    let list = |run: &[&Obj]| {
+        let l = c.record(|| c.with(scale_translate(1.0, offset.x, offset.y), || run.iter().for_each(|o| draw_ink(c, o, None))))?;
+        Some((run[0].clip.map(|r| r.offset(offset.x, offset.y)), l))
+    };
+    v.chunk_by(|a, b| a.clip == b.clip).filter_map(list).collect()
 }
 
 pub fn edge_of(st: &State) -> Color {
@@ -698,10 +694,14 @@ pub fn draw(c: &Canvas, st: &State) {
     } else {
         body();
     }
-    if let Some(l) = ink {
+    for (part, l) in ink {
         let s = st.doc.scale;
         let shadow = st.doc.shadows.then_some((2.6 * s, 1.4 * s, rgba(0, 0.34)));
-        c.clip(rect(0.0, 0.0, p.w, p.h), || c.draw_list(&l, shadow));
+        let page = rect(0.0, 0.0, p.w, p.h);
+        match part {
+            Some(r) => c.clip(r.intersect(&page), || p.clip(c, || c.draw_list(&l, shadow))),
+            None => c.clip(page, || c.draw_list(&l, shadow)),
+        }
     }
 }
 

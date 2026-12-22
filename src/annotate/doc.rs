@@ -45,6 +45,11 @@ pub struct Obj {
     pub color: Color,
     /// Stroke width in image pixels.
     pub width: f32,
+    /// The part of the document that shows the object. A crop cuts the marks together with the
+    /// image, and the cut parts must not come back in the space of a background. The limit ends
+    /// when the user moves the object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<Rect>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -343,6 +348,9 @@ impl Obj {
 
     /// True if the point touches the object. `tol` is extra distance in image pixels.
     pub fn hit(&self, p: Pt, tol: f32) -> bool {
+        if self.clip.is_some_and(|c| !c.contains(p)) {
+            return false;
+        }
         let w = self.width / 2.0 + tol;
         match &self.shape {
             Shape::Rect { r, filled } => r.inset(-w).contains(p) && (*filled || !r.inset(w).norm_or_empty().contains(p)),
@@ -372,9 +380,15 @@ impl Obj {
         }
     }
 
+    /// False if a crop removed all parts of the object.
+    pub fn in_sight(&self) -> bool {
+        self.clip.is_none_or(|c| !c.intersect(&self.bounds()).is_empty())
+    }
+
     pub fn map(&mut self, m: Map) {
         let k = m.size();
         self.width *= k;
+        self.clip = self.clip.map(|c| m.rect(c));
         match &mut self.shape {
             Shape::Rect { r, .. }
             | Shape::Ellipse { r, .. }
@@ -412,6 +426,7 @@ impl Obj {
     pub fn moved(&self, d: Pt) -> Obj {
         let mut o = self.clone();
         o.map(Map::Move(d));
+        o.clip = None;
         o
     }
 
@@ -441,7 +456,7 @@ impl Obj {
 
     /// Returns the object after `h` was moved to `p`. `self` is the object before the drag.
     pub fn drag_handle(&self, h: Handle, p: Pt, shift: bool, alt: bool) -> Obj {
-        let mut o = self.clone();
+        let mut o = Obj { clip: None, ..self.clone() };
         match &mut o.shape {
             Shape::Picture { r, .. } => {
                 let k = r.w() / r.h().max(1.0);
@@ -532,16 +547,24 @@ impl State {
     pub fn add(&mut self, shape: Shape, color: Color, width: f32) -> u32 {
         let id = self.doc.next;
         self.doc.next += 1;
-        self.doc.objs.push(Obj { id, shape, color, width });
+        self.doc.objs.push(Obj { id, shape, color, width, clip: None });
         id
     }
     /// The number for the next counter.
     pub fn next_number(&self) -> u32 {
-        let last = self.doc.objs.iter().rev().find_map(|o| match o.shape {
+        let last = self.doc.objs.iter().rev().filter(|o| o.in_sight()).find_map(|o| match o.shape {
             Shape::Counter { n, .. } => Some(n),
             _ => None,
         });
         last.map_or(1, |n| n + 1)
+    }
+    /// Makes `area` the visible part. The marks on the image are cut with it.
+    pub fn crop(&mut self, area: Rect) {
+        self.doc.area = area;
+        self.doc.core = area;
+        for o in self.doc.objs.iter_mut().filter(|o| o.is_ink()) {
+            o.clip = Some(area);
+        }
     }
     pub fn map_all(&mut self, m: Map) {
         self.doc.objs.iter_mut().for_each(|o| o.map(m));
@@ -643,15 +666,33 @@ mod tests {
 
     #[test]
     fn outline_is_hollow() {
-        let o = Obj { id: 1, shape: Shape::Rect { r: rect(0.0, 0.0, 100.0, 100.0), filled: false }, color: Color::BLACK, width: 4.0 };
+        let o = Obj { id: 1, shape: Shape::Rect { r: rect(0.0, 0.0, 100.0, 100.0), filled: false }, color: Color::BLACK, width: 4.0, clip: None };
         assert!(o.hit(pt(1.0, 50.0), 2.0));
         assert!(!o.hit(pt(50.0, 50.0), 2.0));
     }
 
     #[test]
+    fn crop_cuts_the_marks() {
+        let img = Image::new(100, 100, vec![255; 40_000]);
+        let doc = Doc { area: img.rect(), ..Default::default() };
+        let mut st = State { doc, base: img, pics: vec![] };
+        let bar = |l: f32| Shape::Rect { r: rect(l, 10.0, 40.0, 10.0), filled: true };
+        st.add(bar(5.0), Color::BLACK, 4.0);
+        st.add(bar(55.0), Color::BLACK, 4.0);
+        st.crop(rect(0.0, 0.0, 30.0, 100.0));
+        assert!(st.doc.objs[0].hit(pt(20.0, 15.0), 0.0));
+        assert!(!st.doc.objs[0].hit(pt(35.0, 15.0), 0.0));
+        assert!(st.doc.objs[0].in_sight() && !st.doc.objs[1].in_sight());
+        // The complete mark comes back after a move and after a larger crop.
+        assert!(st.doc.objs[0].moved(pt(1.0, 0.0)).hit(pt(40.0, 15.0), 0.0));
+        st.crop(rect(0.0, 0.0, 100.0, 100.0));
+        assert!(st.doc.objs.iter().all(|o| o.in_sight()));
+    }
+
+    #[test]
     fn bend_follows_the_end() {
         let s = Shape::Arrow { a: pt(0.0, 0.0), b: pt(100.0, 0.0), bend: Some(pt(50.0, 20.0)), style: 0 };
-        let o = Obj { id: 1, shape: s, color: Color::BLACK, width: 4.0 };
+        let o = Obj { id: 1, shape: s, color: Color::BLACK, width: 4.0, clip: None };
         let n = o.drag_handle(Handle::End, pt(200.0, 0.0), false, false);
         let Shape::Arrow { bend: Some(m), .. } = n.shape else { panic!() };
         assert!((m.x - 100.0).abs() < 0.01 && (m.y - 40.0).abs() < 0.01);
