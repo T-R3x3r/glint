@@ -302,8 +302,10 @@ impl Side {
             y += 12.0;
 
             // Alignment and ratio
-            head(ui, y, "Alignment");
-            ui.c.text("Ratio / Size", rect(l + half + 18.0, y, half, 18.0), &ts(12.5, th.text2).w(500));
+            let a = if ui.enabled { 1.0 } else { 0.45 };
+            let st = ts(12.5, th.text2.alpha(a)).w(500);
+            ui.c.text("Alignment", rect(l, y, half, 18.0), &st);
+            ui.c.text("Ratio / Size", rect(l + half + 18.0, y, half, 18.0), &st);
             y += 25.0;
             let g = rect(l, y, 87.0, 63.0);
             ui.c.fill_round(g, 7.0, th.ctl);
@@ -313,7 +315,7 @@ impl Side {
                 let o = ui.interact(idn("align", i as usize), q);
                 let on = bg.align == (cx, cy);
                 if on {
-                    ui.c.fill_round(q.inset(1.0), 5.0, th.accent);
+                    ui.c.fill_round(q.inset(1.0), 5.0, th.accent.alpha(a));
                 }
                 let k = Rect::centered(q.center(), 9.0, 6.0);
                 ui.c.fill_round(k, 1.5, if on { Color::WHITE } else { th.text3.mix(th.text, o.h) });
@@ -361,7 +363,7 @@ fn pick(bg: &mut Background, f: Fill, fallback: &Background) {
 fn slider(ui: &mut Ui, label: &str, r: Rect, v: &mut f32, max: f32) {
     let th = ui.th;
     let a = if ui.enabled { 1.0 } else { 0.45 };
-    ui.c.text(label, rect(r.l, r.t, r.w(), 18.0), &ts(12.5, th.text2.alpha(th.text2.a * a)).w(500));
+    ui.c.text(label, rect(r.l, r.t, r.w(), 18.0), &ts(12.5, th.text2.alpha(a)).w(500));
     let sid = id(label) ^ id("side-slider");
     let mut n = (*v * max).round();
     if ui.slider(sid, rect(r.l, r.t + 20.0, r.w(), 20.0), &mut n, 0.0, max, 1.0) {
@@ -371,7 +373,7 @@ fn slider(ui: &mut Ui, label: &str, r: Rect, v: &mut f32, max: f32) {
     let t = ui.anim(sid ^ 0x99, if held { 1.0 } else { 0.0 }, 16.0);
     if t > 0.01 {
         let b = rect(r.r - 34.0, r.t, 34.0, 18.0);
-        ui.c.fill_round(b, 5.0, th.ctl.alpha(th.ctl.a * t));
+        ui.c.fill_round(b, 5.0, th.ctl.alpha(t));
         ui.c.text(&format!("{n:.0}"), b, &ts(12.0, th.text.alpha(t)).center());
     }
 }

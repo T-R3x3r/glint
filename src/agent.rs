@@ -24,8 +24,6 @@ thread_local! {
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     /// Commands of the registered shortcuts. The position is the hotkey id.
     static KEYS: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
-    /// Shortcuts that another app already uses.
-    static BLOCKED: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
     static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -233,7 +231,13 @@ fn register_keys(h: HWND) {
             keys.push(cmd.clone());
         }
     });
-    BLOCKED.with(|b| *b.borrow_mut() = blocked);
+    // The settings window shows a warning next to these shortcuts.
+    let file = app::data_dir().join("blocked.txt");
+    if blocked.is_empty() {
+        let _ = std::fs::remove_file(file);
+    } else {
+        let _ = std::fs::write(file, blocked.join("\n"));
+    }
 }
 
 // --- Menu ---

@@ -575,11 +575,11 @@ impl Editor {
             let o = ui.interact(idn("tool", i), r);
             let on = (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0);
             if o.h > 0.01 && on < 0.5 {
-                ui.c.fill_round(r.inset(1.0), 13.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h));
+                ui.c.fill_round(r.inset(1.0), 13.0, th.ctl_hover.alpha(o.h));
             }
             if i > 0 {
                 let k = 1.0 - (1.0 - (pos - i as f32 + 0.5).abs()).clamp(0.0, 1.0);
-                ui.c.fill(rect(r.l - 0.5, cy - 7.0, 1.0, 14.0), th.line.alpha(th.line.a * k));
+                ui.c.fill(rect(r.l - 0.5, cy - 7.0, 1.0, 14.0), th.line.alpha(k));
             }
             let size = match t.tool {
                 Tool::Select | Tool::Counter | Tool::Spotlight => 17.0,
@@ -729,7 +729,7 @@ impl Editor {
                         let q = rect(r.l + 6.0, r.t + 6.0 + 36.0 * i as f32, 40.0, 36.0);
                         let o = ui.interact(idn("width", i), q);
                         let on = (cur - w).abs() < 0.4;
-                        ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h).mix(th.accent, on as u32 as f32));
+                        ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(o.h).mix(th.accent, on as u32 as f32));
                         let c = q.center();
                         ui.c.line(c + pt(-9.0, 0.0), c + pt(9.0, 0.0), (w * 0.85 + 0.3).min(11.0), if on { Color::WHITE } else { th.text });
                         if o.clicked {
@@ -800,7 +800,7 @@ impl Editor {
                     for (i, e) in EMOJI.iter().enumerate() {
                         let q = rect(r.l + 6.0 + 32.0 * (i % cols) as f32, r.t + 6.0 + 32.0 * (i / cols) as f32, 32.0, 32.0);
                         let o = ui.interact(idn("emoji", i), q);
-                        ui.c.fill_round(q, 8.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h));
+                        ui.c.fill_round(q, 8.0, th.ctl_hover.alpha(o.h));
                         ui.c.text(e, q, &ts(19.0 + 2.0 * o.h, th.text).font("Segoe UI Emoji").center());
                         if o.clicked {
                             pick = Some(*e);
@@ -852,7 +852,7 @@ impl Editor {
                 let q = rect(r.l + 6.0, r.t + 6.0 + row * i as f32, r.w() - 12.0, row);
                 let o = ui.interact(idn("style", i), q);
                 let on = if kind == Tool::Counter { cur % 4 == i as u32 } else { cur == i as u32 };
-                ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h).mix(th.accent, on as u32 as f32));
+                ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(o.h).mix(th.accent, on as u32 as f32));
                 let fg = if on { Color::WHITE } else { th.text };
                 let ic = rect(q.l + 10.0, q.t, 26.0, q.h());
                 match kind {
@@ -980,7 +980,7 @@ impl Editor {
         let (lw, _) = ui.c.measure(&label, &ts(12.5, th.text2), 0.0);
         let r = rect(z.r + 8.0, cy - 14.0, lw + 20.0, 28.0);
         let o = ui.interact(id("dims"), r);
-        ui.c.fill_round(r, 14.0, th.ctl_hover.alpha(th.ctl_hover.a * o.h));
+        ui.c.fill_round(r, 14.0, th.ctl_hover.alpha(o.h));
         ui.c.text(&label, r, &ts(12.5, th.text2.mix(th.text, o.h)).center());
         ui.tooltip(&o, r, "Resize Image");
         if o.pressed {

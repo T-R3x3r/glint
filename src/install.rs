@@ -24,6 +24,11 @@ pub fn is_installed() -> bool {
     std::env::current_exe().is_ok_and(|e| e == target())
 }
 
+/// True when the app uses its own data folder. It must not change the system then.
+pub fn sandboxed() -> bool {
+    std::env::var_os("GLINT_DATA_DIR").is_some()
+}
+
 fn set(key: &str, name: &str, value: &str) {
     let data: Vec<u8> = value.encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()).collect();
     write(key, name, REG_SZ, &data);
@@ -32,6 +37,9 @@ fn set_num(key: &str, name: &str, value: u32) {
     write(key, name, REG_DWORD, &value.to_le_bytes());
 }
 fn write(key: &str, name: &str, kind: REG_VALUE_TYPE, data: &[u8]) {
+    if sandboxed() {
+        return;
+    }
     unsafe {
         let r = RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -59,7 +67,7 @@ pub fn set_autostart(on: bool) {
         if on {
             let exe = std::env::current_exe().unwrap_or_else(|_| target());
             set(RUN, "Glint", &format!("\"{}\" --agent", exe.display()));
-        } else {
+        } else if !sandboxed() {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), w!("Glint"));
         }
     }

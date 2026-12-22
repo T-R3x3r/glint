@@ -986,7 +986,15 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             zero
         }
         WM_KEYUP | WM_SYSKEYUP => {
-            mods(&mut win.input.borrow_mut());
+            {
+                let mut i = win.input.borrow_mut();
+                mods(&mut i);
+                // Windows sends no key-down message for the PrintScreen key.
+                if wp.0 as u16 == VK_SNAPSHOT.0 {
+                    let k = Key { vk: VK_SNAPSHOT.0, ctrl: i.ctrl, shift: i.shift, alt: i.alt, repeat: false };
+                    i.keys.push(k);
+                }
+            }
             win.frame();
             zero
         }
