@@ -43,8 +43,6 @@ struct Card {
     dragging: bool,
     hot: bool,
     idle_since: f64,
-    /// Work in progress: label and part done.
-    progress: Option<(String, f32)>,
 }
 
 fn card_size() -> (f32, f32) {
@@ -111,7 +109,6 @@ pub fn add(e: &Entry, img: &Image, ready: bool) {
         dragging: false,
         hot: false,
         idle_since: 0.0,
-        progress: None,
     };
     let o = Opts { round: true, exclude: true, title: "Glint Quick Access".into(), ..Opts::popup(rect(from.x, from.y, pw, ph)) };
     match window::open(o, Box::new(card)) {
@@ -175,15 +172,10 @@ fn relayout() {
 pub fn ready(id: &str) {
     by_id(id, |c| {
         c.ready = true;
-        c.progress = None;
     });
 }
 pub fn saved(id: &str) {
     by_id(id, |c| c.saved = true);
-}
-/// Shows a progress bar on the card.
-pub fn progress(id: &str, label: &str, t: f32) {
-    by_id(id, |c| c.progress = Some((label.into(), t)));
 }
 /// Replaces the picture and the metadata of a card after an edit.
 pub fn update(e: &Entry, img: &Image) {
@@ -192,7 +184,6 @@ pub fn update(e: &Entry, img: &Image) {
         c.blur = soft_blur(&c.thumb, 48);
         c.e = e.clone();
         c.ready = true;
-        c.progress = None;
     });
 }
 /// Uses new metadata after the user gave the capture another name.
@@ -520,11 +511,10 @@ impl View for Card {
 
         let r = ui.size;
         let c = ui.c;
-        let busy = self.progress.is_some();
-        let hover = ui.i.inside && self.leave.is_none() && !self.dragging && !busy;
+        let hover = ui.i.inside && self.leave.is_none() && !self.dragging;
         self.hotkeys(win, hover && self.ready);
         let show_status = self.status.as_ref().is_some_and(|x| ui.now < x.2);
-        let h = ui.anim(id("hover"), if (hover || busy) && !show_status { 1.0 } else { 0.0 }, 16.0);
+        let h = ui.anim(id("hover"), if hover && !show_status { 1.0 } else { 0.0 }, 16.0);
         let st = ui.anim(id("status"), if show_status { 1.0 } else { 0.0 }, 18.0);
         let veil = h.max(st);
 
@@ -552,15 +542,8 @@ impl View for Card {
         }
 
         let body = ui.interact(id("body"), r);
-        if h > 0.01 && !busy {
+        if h > 0.01 {
             self.buttons(ui, r, h);
-        }
-        if let Some((label, t)) = &self.progress {
-            let mid = r.center();
-            c.text(label, rect(r.l, mid.y - 22.0, r.w(), 20.0), &ts(13.0, rgba(0xffffff, 0.92)).w(600).center());
-            let bar = Rect::centered(pt(mid.x, mid.y + 10.0), r.w() - 56.0, 5.0);
-            c.fill_round(bar, 2.5, rgba(0xffffff, 0.22));
-            c.fill_round(Rect { r: bar.l + bar.w() * t.clamp(0.02, 1.0), ..bar }, 2.5, ui.th.accent);
         }
         if st > 0.01 {
             if let Some((icon, text, _)) = &self.status {
@@ -621,7 +604,7 @@ impl View for Card {
 
         // Automatic closing pauses while the pointer is on the card.
         if s.qa_auto_close && self.leave.is_none() {
-            if hover || busy || self.dragging {
+            if hover || self.dragging {
                 self.idle_since = ui.now;
             }
             let left = self.idle_since + s.qa_auto_secs as f64 - ui.now;

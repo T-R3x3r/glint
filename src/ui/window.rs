@@ -435,11 +435,6 @@ impl WinCore {
         self.sync_mouse();
         self.invalidate();
     }
-    pub fn set_title(&self, s: &str) {
-        unsafe {
-            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(s));
-        }
-    }
     pub fn set_click_through(&self, on: bool) {
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) as u32;
@@ -449,12 +444,6 @@ impl WinCore {
                 let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA);
                 self.alpha.set(255);
             }
-        }
-    }
-    pub fn set_topmost(&self, on: bool) {
-        unsafe {
-            let z = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
-            let _ = SetWindowPos(self.hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
 
@@ -1100,7 +1089,6 @@ pub struct Monitor {
     pub work: Rect,
     pub scale: f32,
     pub primary: bool,
-    pub name: String,
 }
 
 fn fake_monitor() -> Option<Monitor> {
@@ -1112,7 +1100,6 @@ fn fake_monitor() -> Option<Monitor> {
         work: Rect { b: r.b - 48.0 * f.scale, ..r },
         scale: f.scale,
         primary: true,
-        name: "Test".into(),
     })
 }
 
@@ -1141,14 +1128,12 @@ pub fn monitor_info(m: HMONITOR) -> Option<Monitor> {
         }
         let (mut dx, mut dy) = (96, 96);
         let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-        let n = mi.szDevice.iter().position(|c| *c == 0).unwrap_or(32);
         Some(Monitor {
             handle: m,
             rect: f(mi.monitorInfo.rcMonitor),
             work: f(mi.monitorInfo.rcWork),
             scale: dx as f32 / 96.0,
             primary: mi.monitorInfo.dwFlags & 1 != 0,
-            name: String::from_utf16_lossy(&mi.szDevice[..n]),
         })
     }
 }
@@ -1176,7 +1161,6 @@ pub fn monitor_at(p: Pt) -> Monitor {
             work: rect(0.0, 0.0, 1920.0, 1040.0),
             scale: 1.0,
             primary: true,
-            name: String::new(),
         })
     }
 }

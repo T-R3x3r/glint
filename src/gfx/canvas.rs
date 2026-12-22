@@ -743,12 +743,6 @@ pub fn set_f32(e: &ID2D1Effect, prop: u32, v: f32) -> Result<()> {
 pub fn set_u32(e: &ID2D1Effect, prop: u32, v: u32) -> Result<()> {
     unsafe { e.SetValue(prop, D2D1_PROPERTY_TYPE_ENUM, &v.to_ne_bytes()) }
 }
-pub fn set_vec2(e: &ID2D1Effect, prop: u32, v: Vector2) -> Result<()> {
-    let mut b = [0u8; 8];
-    b[..4].copy_from_slice(&v.X.to_ne_bytes());
-    b[4..].copy_from_slice(&v.Y.to_ne_bytes());
-    unsafe { e.SetValue(prop, D2D1_PROPERTY_TYPE_VECTOR2, &b) }
-}
 
 /// Windows 10 does not have the variable Segoe font. Then the classic one is used.
 fn font_or_fallback(g: &Gfx, family: &str) -> String {

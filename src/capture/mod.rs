@@ -3,7 +3,7 @@
 pub mod stream;
 
 use crate::gfx::*;
-use windows::core::{Interface, Result, BOOL, PWSTR};
+use windows::core::{Result, BOOL, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -347,10 +347,3 @@ pub fn set_desktop_icons(show: Option<bool>) {
     }
 }
 
-pub fn hwnd_monitor(h: isize) -> HMONITOR {
-    unsafe { MonitorFromWindow(HWND(h as _), MONITOR_DEFAULTTONEAREST) }
-}
-
-pub fn com_eq(a: &impl Interface, b: &impl Interface) -> bool {
-    a.as_raw() == b.as_raw()
-}

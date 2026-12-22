@@ -4,7 +4,7 @@ use crate::command::Command;
 use crate::history::Media;
 use crate::select::{self, Frozen, Mode, Request};
 use crate::ui::window;
-use crate::{annotate, app, capture, clipboard, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, toast, util};
+use crate::{annotate, app, capture, clipboard, dnd, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, toast, util};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -68,6 +68,9 @@ pub fn main(first: &str) {
         app::schedule_idle_exit();
     });
     std::thread::spawn(|| {
+        // Only a recording that ended without its last steps leaves something to restore here.
+        util::com_thread();
+        dnd::off();
         std::thread::sleep(Duration::from_secs(4));
         history::clean();
     });

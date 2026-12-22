@@ -41,10 +41,6 @@ impl Side {
         Side { more: false, thumbs, wall, wall_blur, soft: None, pop: None, naming: None, dropper: false, video }
     }
 
-    /// True while a popover of the side bar is open.
-    pub fn busy(&self) -> bool {
-        self.pop.is_some() || self.naming.is_some()
-    }
     /// Uses a color that the user picked from the image.
     pub fn picked(&mut self, bg: &mut Background, c: Color) {
         self.dropper = false;

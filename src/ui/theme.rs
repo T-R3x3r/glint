@@ -23,7 +23,6 @@ pub struct Theme {
     pub field: Color,
     pub accent: Color,
     pub accent_hover: Color,
-    pub danger: Color,
     pub knob: Color,
 }
 
@@ -45,7 +44,6 @@ pub static DARK: Theme = Theme {
     field: rgba(0x000000, 0.28),
     accent: rgb(0x0a7aff),
     accent_hover: rgb(0x2b8dff),
-    danger: rgb(0xff453a),
     knob: rgb(0xe9e9ec),
 };
 
@@ -67,7 +65,6 @@ pub static LIGHT: Theme = Theme {
     field: rgb(0xffffff),
     accent: rgb(0x0a7aff),
     accent_hover: rgb(0x2b8dff),
-    danger: rgb(0xe5352b),
     knob: rgb(0xffffff),
 };
 

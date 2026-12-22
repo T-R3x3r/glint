@@ -13,7 +13,7 @@ pub mod paint;
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
 use crate::ui::window;
-use crate::{app, countdown, ipc, settings, shot, toast, util};
+use crate::{app, countdown, dnd, ipc, settings, shot, testing, toast, util};
 use engine::{Config, Done, Shared, DISCARD, PAUSE, RUN, STOP, WAIT};
 use std::cell::RefCell;
 use std::sync::atomic::Ordering;
@@ -135,6 +135,9 @@ pub fn start(area: Rect, kind: Kind) {
     };
     SESSION.with(|s| *s.borrow_mut() = Some(sess));
     ipc::to_agent("recording?on=1&paused=0");
+    if s.rec_dnd && !testing::headless() {
+        quiet(true);
+    }
 
     let sh = shared.clone();
     std::thread::spawn(move || {
@@ -156,6 +159,18 @@ pub fn start(area: Rect, kind: Kind) {
         util::play(util::Sound::Start);
         begin();
     }
+}
+
+/// Changes the "Do Not Disturb" mode on a thread, because the system can answer slowly.
+fn quiet(on: bool) {
+    std::thread::spawn(move || {
+        util::com_thread();
+        if on {
+            dnd::on();
+        } else {
+            dnd::off();
+        }
+    });
 }
 
 fn begin() {
@@ -214,6 +229,7 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
     s.windows = None;
     if !s.again {
         ipc::to_agent("recording?on=0");
+        quiet(false);
     }
     match r {
         Err(m) => {

@@ -7,6 +7,7 @@ mod capture;
 mod clipboard;
 mod command;
 mod countdown;
+mod dnd;
 mod files;
 mod gfx;
 mod history;

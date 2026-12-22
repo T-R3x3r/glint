@@ -92,7 +92,6 @@ pub struct EditState {
     pub caret: usize,
     pub anchor: usize,
     pub blink_at: f64,
-    pub scroll: f32,
 }
 
 #[derive(Default)]
@@ -109,7 +108,6 @@ pub struct Mem {
     pub menu_result: Option<(Id, usize)>,
     pub menu_closed: Option<(Id, Instant)>,
     pub edits: HashMap<Id, EditState>,
-    pub flags: HashMap<Id, bool>,
     tip_hover: Option<(Id, f64)>,
     pub hit_rects: Vec<Rect>,
     pub caption_rects: Vec<Rect>,

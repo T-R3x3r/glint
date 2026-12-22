@@ -167,16 +167,6 @@ impl Rect {
         self.r -= w;
         r
     }
-    pub fn cut_t(&mut self, h: f32) -> Rect {
-        let r = Rect { b: self.t + h, ..*self };
-        self.t += h;
-        r
-    }
-    pub fn cut_b(&mut self, h: f32) -> Rect {
-        let r = Rect { t: self.b - h, ..*self };
-        self.b -= h;
-        r
-    }
     /// The largest rectangle with the aspect ratio `w:h` that fits inside this one.
     pub fn fit(&self, w: f32, h: f32) -> Rect {
         let k = (self.w() / w).min(self.h() / h);

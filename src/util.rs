@@ -10,17 +10,13 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub enum Folder {
     Pictures,
-    Desktop,
     Programs,
-    LocalPrograms,
 }
 
 pub fn known_folder(f: Folder) -> PathBuf {
     let id = match f {
         Folder::Pictures => FOLDERID_Pictures,
-        Folder::Desktop => FOLDERID_Desktop,
         Folder::Programs => FOLDERID_Programs,
-        Folder::LocalPrograms => FOLDERID_UserProgramFiles,
     };
     unsafe {
         match SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) {
@@ -152,21 +148,6 @@ pub fn reveal(p: &Path) {
         if !pidl.is_null() {
             let _ = SHOpenFolderAndSelectItems(pidl, None, 0);
             ILFree(Some(pidl));
-        }
-    }
-}
-
-pub fn recycle(p: &Path) {
-    unsafe {
-        let r = (|| -> windows::core::Result<()> {
-            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-            op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI)?;
-            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None)?;
-            op.DeleteItem(&item, None)?;
-            op.PerformOperations()
-        })();
-        if let Err(e) = r {
-            crate::log!("recycle: {e}");
         }
     }
 }

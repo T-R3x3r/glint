@@ -11,7 +11,6 @@ pub enum Kind {
     Primary,
     Normal,
     Ghost,
-    Danger,
 }
 
 pub struct IconBtn {
@@ -73,7 +72,6 @@ impl Ui<'_> {
         let th = self.th;
         let (bg, fg) = match kind {
             Kind::Primary => (th.accent.mix(th.accent_hover, o.h).mix(rgb(0x0062d6), o.p), Color::WHITE),
-            Kind::Danger => (th.danger.mix(Color::WHITE, o.h * 0.1), Color::WHITE),
             Kind::Normal => (th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), th.text),
             Kind::Ghost => (th.ctl_hover.alpha(o.h).mix(th.ctl_press, o.p), th.text),
         };

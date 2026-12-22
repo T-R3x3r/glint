@@ -343,6 +343,7 @@ impl Stitch {
     }
 
     /// The size of the result.
+    #[cfg(test)]
     pub fn size(&self) -> (u32, u32) {
         let (a, b) = (self.last.w as u32, self.rows() as u32);
         if self.axis == Some(Axis::Horizontal) {

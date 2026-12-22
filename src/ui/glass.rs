@@ -1,7 +1,6 @@
 //! The dark translucent material of toolbars that float above the screen.
 
 use super::core::*;
-use super::theme::{self, Theme};
 use crate::gfx::*;
 
 /// Draws a panel. `behind` is the picture below the panel and its position.
@@ -18,10 +17,6 @@ pub fn panel(c: &Canvas, r: Rect, radius: f32, behind: Option<(&Image, Rect)>) {
     c.hairline_round(r, radius, rgba(0, 0.5));
     let px = 1.0 / c.px_scale();
     c.hairline_round(r.inset(px), radius - px, rgba(0xffffff, 0.13));
-}
-
-pub fn theme() -> &'static Theme {
-    &theme::DARK
 }
 
 /// A light or dark pill button for use above dimmed screen content.

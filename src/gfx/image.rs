@@ -93,15 +93,6 @@ impl Image {
         }
         out
     }
-    pub fn from_rgba(w: u32, h: u32, rgba: &[u8]) -> Image {
-        let mut px = vec![0u8; rgba.len()];
-        for (d, s) in px.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
-            let a = s[3] as u32;
-            let m = |v: u8| ((v as u32 * a + 127) / 255) as u8;
-            d.copy_from_slice(&[m(s[2]), m(s[1]), m(s[0]), s[3]]);
-        }
-        Image::new(w, h, px)
-    }
     /// Clockwise rotation in steps of 90 degrees.
     pub fn rotate(&self, quarter_turns: u32) -> Image {
         let (w, h) = (self.w as usize, self.h as usize);
