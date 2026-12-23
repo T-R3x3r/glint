@@ -99,6 +99,11 @@ impl Background {
     }
 
     pub fn place(&self, w: f32, h: f32) -> Placement {
+        self.place_at(w, h, self.align)
+    }
+
+    /// The same as `place`, but with a different alignment.
+    pub fn place_at(&self, w: f32, h: f32, align: (u32, u32)) -> Placement {
         if !self.active() {
             let r = rect(0.0, 0.0, w, h);
             return Placement { w, h, card: r, content: r, radii: [0.0; 4], shadow: 0.0 };
@@ -121,7 +126,7 @@ impl Background {
             2 => total - size,
             _ => ((total - size) / 2.0).round(),
         };
-        let card = rect(pos(self.align.0, tw, cw), pos(self.align.1, th, ch), cw, ch);
+        let card = rect(pos(align.0, tw, cw), pos(align.1, th, ch), cw, ch);
         let rad = (self.corners * short * CORNER).round();
         // Corners that touch the edge of the output stay square.
         let (l, t, r, b) = (card.l <= 0.0, card.t <= 0.0, card.r >= tw, card.b >= th);

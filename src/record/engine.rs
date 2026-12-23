@@ -350,15 +350,18 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         Kind::Gif => {
             let (tx, rx) = mpsc::sync_channel::<(Option<Image>, f64)>(6);
             let mut w = GifWriter::create(&cfg.file, main.w, main.h, cfg.gif_quality)?;
+            let sh = sh.clone();
             let j = std::thread::spawn(move || {
-                let mut end = 0.0;
+                let mut end = None;
                 for (img, t) in rx {
                     match img {
                         Some(i) => w.push(&i, t)?,
-                        None => end = t,
+                        None => end = Some(t),
                     }
                 }
-                w.finish(end)
+                // A recording that stops with an error sends no end. The last picture then
+                // stays until the time of the error.
+                w.finish(end.unwrap_or_else(|| sh.elapsed.load(Ordering::Relaxed) as f64 / SEC as f64))
             });
             Sink::Gif(tx, j)
         }

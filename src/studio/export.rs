@@ -235,7 +235,7 @@ fn video_size(st: &mut Stage, p: &Project, f: Format, job: &SizeJob, tell: impl 
         let started = Instant::now();
         let mut parts = all[from..(from + count).min(all.len())].to_vec();
         parts.sort();
-        let path = std::env::temp_dir().join(format!("glint-size-{:x}.mp4", crate::util::random()));
+        let path = crate::util::temp_file("mp4");
         let s = Spec { w: st.w, h: st.h, fps: f.fps, channels: 0, tracks: 1, quality: f.quality, live: false };
         let mut m = Mp4::create(&st.g, &path, s).map_err(text)?;
         let mut n = 0;

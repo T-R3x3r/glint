@@ -123,15 +123,35 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
         found = mono::improve(img, found);
     }
     let mut todo: Vec<(Rect, u32)> = unread(img, &found).into_iter().map(|r| (r, 0)).collect();
+    // Lines with letters help to read short words near them.
+    let line_h = median(found.iter().filter(|l| !l.code).map(|l| l.rect.h())).max(8.0);
+    let helps = |l: &&Line| !l.code && l.rect.w() < line_h * 9.0 && l.text.chars().filter(|c| c.is_alphabetic()).count() > 3;
+    let mut known: Vec<Rect> = found.iter().filter(helps).map(|l| l.rect).filter(|r| (line_h * 0.6..line_h * 1.5).contains(&r.h())).collect();
+    let far = |a: &Rect, b: &Rect| (a.center().x - b.center().x).hypot(a.center().y - b.center().y);
     while let Some((r, depth)) = todo.pop() {
         let part = cut(img, r);
-        let read = read(&part, &sizes(&part), None)?;
+        // `unread` adds a margin to the text.
+        let text = r.inset2(line_h * 0.6, line_h * 0.4);
+        let long = text.w() > line_h * 4.0;
+        let mut alone = if long { read(&part, &sizes(&part), None)? } else { vec![] };
+        if alone.is_empty() && !known.is_empty() && text.h() < line_h * 1.6 && text.w() < line_h * 8.0 {
+            let text = Rect { l: r.l, r: r.r, ..text };
+            known.sort_by(|a, b| far(a, &text).total_cmp(&far(b, &text)));
+            let words = between(img, text, &known[..known.len().min(3)], &sizes(&part))?;
+            if !words.is_empty() {
+                found.extend(vote(&[vec![words]]));
+                continue;
+            }
+        }
+        if !long {
+            alone = read(&part, &sizes(&part), None)?;
+        }
         // There are lines that the engine reads only in shorter parts.
-        if read.is_empty() && depth < 4 && r.w() > r.h() * 3.0 {
+        if alone.is_empty() && depth < 4 && r.w() > r.h() * 3.0 {
             let x = r.l + gap(&part);
             todo.extend([(Rect { r: x, ..r }, depth + 1), (Rect { l: x, ..r }, depth + 1)]);
         }
-        found.extend(read.into_iter().map(|l| Line { rect: l.rect.offset(r.l, r.t), ..l }));
+        found.extend(alone.into_iter().map(|l| Line { rect: l.rect.offset(r.l, r.t), ..l }));
     }
     Ok(found)
 }
@@ -171,34 +191,40 @@ fn fill(img: &Image, sizes: &[f32], runs: &mut [Vec<Vec<Word>>]) -> Result<()> {
         if holes.iter().map(|h| h.w()).sum::<f32>() > a.w() * 0.4 {
             continue;
         }
+        // The longest words of the line help to read the short ones.
+        let letters = |w: &Word| w.text.chars().filter(|c| c.is_alphabetic()).count();
+        let mut known: Vec<&Word> = l.iter().filter(|w| letters(w) > 1).collect();
+        known.sort_by_key(|w| std::cmp::Reverse(letters(w)));
+        known.truncate(3);
         for hole in holes {
-            let letters = |w: &&Word| w.text.chars().filter(|c| c.is_alphabetic()).count();
-            let Some(other) = l.iter().max_by_key(letters).filter(|w| letters(w) > 1) else { continue };
-            let gap = (a.h() * 0.3).ceil();
-            let part = |r: Rect| {
-                let r = Rect { l: r.l - 2.0, r: r.r + 2.0, t: a.t - a.h() * 0.2, b: a.b + a.h() * 0.2 };
-                let r = r.intersect(&rect(0.0, 0.0, img.w as f32, img.h as f32));
-                Rect { l: r.l.floor(), t: r.t.floor(), r: r.r.floor(), b: r.b.floor() }
-            };
-            let (h, o) = (part(hole), part(other.rect));
-            let row = beside(img, &[o, h, o], gap as usize);
-            let from = o.w() + gap;
-            for (i, k) in sizes.iter().enumerate() {
-                let found = start(&row, *k)?()?.into_iter().flatten().map(|w| Word { rect: w.rect.offset(h.l - from, h.t), ..w });
-                new.push((i, n, hole, found.filter(|w| (h.l..h.r).contains(&w.rect.center().x)).collect::<Vec<_>>()));
+            let of = |r: Rect| Rect { t: a.t, b: a.b, ..r };
+            // The reading of the complete line is better than a reading of single words.
+            let inside = |w: &&Word| near(w) && w.rect.center().x > hole.l && w.rect.center().x < hole.r;
+            let read = runs.iter().map(|r| r.iter().flatten().filter(inside).cloned().collect::<Vec<Word>>());
+            let read: Vec<Vec<Word>> = read.filter(|v| !v.is_empty()).collect();
+            let mut words = read.first().cloned().unwrap_or_default();
+            if read.len() > 1 {
+                continue;
+            }
+            if words.is_empty() {
+                words = between(img, of(hole), &known.iter().map(|w| of(w.rect)).collect::<Vec<_>>(), sizes)?;
+            }
+            if !words.is_empty() {
+                new.push((n, hole, words));
             }
         }
     }
-    for (i, n, hole, words) in new {
-        let known = runs[i].iter().flatten().any(|w| w.rect.intersects(&hole));
-        if known || words.is_empty() {
-            continue;
-        }
-        if i == 0 {
-            runs[0][n].extend(words);
-            runs[0][n].sort_by(|a, b| a.rect.l.total_cmp(&b.rect.l));
-        } else {
-            runs[i].push(words);
+    for (n, hole, words) in new {
+        for (i, run) in runs.iter_mut().enumerate() {
+            if run.iter().flatten().any(|w| w.rect.intersects(&hole)) {
+                continue;
+            }
+            if i == 0 {
+                run[n].extend(words.clone());
+                run[n].sort_by(|a, b| a.rect.l.total_cmp(&b.rect.l));
+            } else {
+                run.push(words.clone());
+            }
         }
     }
     Ok(())
@@ -222,6 +248,51 @@ fn gap(line: &Image) -> f32 {
         }
     }
     best.1.round()
+}
+
+/// Reads a part of the picture between two copies of a known word. The engine does not see
+/// many short words that are alone. More than one known word and size give the best result.
+fn between(img: &Image, part: Rect, known: &[Rect], sizes: &[f32]) -> Result<Vec<Word>> {
+    let mut found: Vec<(String, usize, Vec<Word>)> = vec![];
+    let all = rect(0.0, 0.0, img.w as f32, img.h as f32);
+    for word in known {
+        let h = part.h().max(word.h());
+        let gap = (h * 0.3).ceil();
+        let rows = (h * 1.4).ceil().min(all.b);
+        let area = |r: Rect| {
+            let t = (r.center().y - rows / 2.0).round().clamp(0.0, all.b - rows);
+            Rect { l: (r.l - 2.0).max(0.0).floor(), t, r: (r.r + 2.0).min(all.r).floor(), b: t + rows }
+        };
+        let (p, w) = (area(part), area(*word));
+        let row = beside(img, &[w, p, w], gap as usize);
+        let from = w.w() + gap;
+        for k in sizes {
+            let words = start(&row, *k)?()?.into_iter().flatten().map(|w| Word { rect: w.rect.offset(p.l - from, p.t), ..w });
+            let mut words: Vec<Word> = words.filter(|w| (p.l..p.r).contains(&w.rect.center().x)).collect();
+            // The edge of another letter can become a point at the end or at the start.
+            let sign = |w: &Word| !w.text.contains(char::is_alphanumeric);
+            while words.len() > 1 && words.last().is_some_and(sign) {
+                words.pop();
+            }
+            while words.len() > 1 && words.first().is_some_and(sign) {
+                words.remove(0);
+            }
+            if words.first().is_none_or(sign) {
+                continue;
+            }
+            let words = refine::line(img, words);
+            let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+            match found.iter_mut().find(|f| f.0 == text) {
+                Some(f) => f.1 += 1,
+                None => found.push((text, 1, words)),
+            }
+        }
+        if found.iter().any(|f| f.1 > 1) {
+            break;
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.1));
+    Ok(found.into_iter().next().map(|f| f.2).unwrap_or_default())
 }
 
 /// Puts parts of the picture with the same height beside each other.
@@ -300,7 +371,7 @@ fn unread(img: &Image, lines: &[Line]) -> Vec<Rect> {
         }
     }
     found.sort_by(|a, b| b.w().total_cmp(&a.w()));
-    found.truncate(6);
+    found.truncate(24);
     found.iter().map(|r| Rect { l: r.l.floor(), t: r.t.floor(), r: r.r.floor(), b: r.b.floor() }).collect()
 }
 
@@ -441,17 +512,6 @@ fn fix_words(text: &str) -> String {
             n.push_str(w);
             continue;
         }
-        // An address has no spaces: "https://example.com/?id=1 &ref=2".
-        let link = |p: &String| p.contains("://") && (w.len() > 1 && w.starts_with(['&', '=', '?', '#', '/']) || p.contains('?') && p.ends_with(['=', '&']));
-        let n = out.len();
-        if n > 1 && w.starts_with('&') && w.contains('=') && out[n - 2].contains("://") && out[n - 2].contains('?') && out[n - 1].len() < 4 {
-            let part = out.pop().unwrap_or_default();
-            out[n - 2].push_str(&part);
-        }
-        if let Some(p) = out.last_mut().filter(|p| link(p)) {
-            p.push_str(w);
-            continue;
-        }
         let number = |p: &String| p.ends_with(|c: char| c.is_ascii_digit());
         let unit = w.trim_end_matches(['.', ',', ';', ':', ')']);
         if out.last().is_some_and(number) && matches!(unit, "oc" | "oC" | "OC" | "0C" | "0c") {
@@ -466,10 +526,13 @@ fn fix_words(text: &str) -> String {
 }
 
 fn fix_word(w: &str, after_number: bool) -> String {
-    // The percent sign can become "0/0".
-    if let Some((n, end)) = w.split_once("0/0") {
-        if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b',') && !end.starts_with(char::is_alphanumeric) {
-            return format!("{n}%{end}");
+    // An address can start with "https]/".
+    for scheme in ["https", "http"] {
+        let Some(rest) = w.strip_prefix(scheme).filter(|r| !r.starts_with("://")) else { continue };
+        let address = rest.trim_start_matches(|c: char| c.is_ascii_punctuation());
+        let sign = &rest[..rest.len() - address.len()];
+        if (1..=3).contains(&sign.len()) && sign.contains('/') && address.contains('.') {
+            return format!("{scheme}://{address}");
         }
     }
     let c: Vec<char> = w.chars().collect();
@@ -703,8 +766,8 @@ mod tests {
     #[test]
     fn words_with_a_capital_i() {
         let t = fix_words("lt costs 1 ,200 or $9-99/month. l'll add 5 l of ltem 1 (1'm sure, l think) but not ls lbs it•s 3-10");
-        assert_eq!(fix_words("70/0 of 1000/0, 2.50/0 at 20 oc, 5 of 10/01"), "7% of 100%, 2.5% at 20 °C, 5 of 10/01");
-        assert_eq!(fix_words("see https://a.com/?id =8Zq 1 &ref= mail & more"), "see https://a.com/?id=8Zq1&ref=mail & more");
+        assert_eq!(fix_words("a score of 10/0 at 20 oc, 5 of 10/01"), "a score of 10/0 at 20 °C, 5 of 10/01");
+        assert_eq!(fix_words("see https]/a.com/x /home/anna and docs #general, http/2"), "see https://a.com/x /home/anna and docs #general, http/2");
         assert_eq!(t, "It costs 1,200 or $9.99/month. I'll add 5 l of Item 1 (I'm sure, I think) but not Is lbs it's 3-10");
     }
 

@@ -182,6 +182,8 @@ pub(super) fn open(e: Entry, l: Loaded) {
         }
     };
     let tab = if src.raw { Tab::Cursor } else { Tab::Background };
+    let mut side = Side::new(true);
+    side.still = src.ev.path.is_empty();
     let st = Studio {
         player: Player::new(src.screen.clone(), src.camera.clone(), p.clone(), redraw.clone()),
         thumbs: Thumbs::new(src.screen.clone(), redraw),
@@ -193,7 +195,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
         saved,
         tracks: Tracks::default(),
         peaks: Default::default(),
-        side: Side::new(true),
+        side,
         samples: Set::samples(),
         tab,
         sel: Sel::None,
@@ -479,7 +481,8 @@ impl Studio {
             self.menu = !self.menu;
         }
         let cp = rect(ex.l - 40.0, cy - 15.0, 32.0, 30.0);
-        if ui.icon_button(id("copy"), cp, ib("copy", "Export and copy the file\tCtrl+C").bg().size(16.0)).clicked {
+        let tip = if self.gif { "Export and copy as GIF\tCtrl+C" } else { "Export and copy as MP4\tCtrl+C" };
+        if ui.icon_button(id("copy"), cp, ib("copy", tip).bg().size(16.0)).clicked {
             self.export(ui, Then::Copy);
         }
 

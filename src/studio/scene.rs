@@ -62,7 +62,9 @@ pub fn bitmap(c: &Canvas, f: &Frame) -> Option<ID2D1Bitmap1> {
 /// The size of the finished video in pixels of the source.
 pub fn placement(src: &Source, p: &Project) -> Placement {
     let (w, h) = p.bg.visible(src.w, src.h);
-    p.bg.place(w, h)
+    // The alignment selects the visible part of a cut video that has no pointer.
+    let align = if p.bg.crop && src.ev.path.is_empty() { (1, 1) } else { p.bg.align };
+    p.bg.place_at(w, h, align)
 }
 
 /// The place of the complete picture. Only the part in the content area is visible.

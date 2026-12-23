@@ -61,7 +61,7 @@ impl Motion {
     pub fn new(p: &Project, ev: &Events, secs: f64, part: (f32, f32), place: impl Fn(f32, f32) -> (f32, f32)) -> Motion {
         let n = (secs * RATE).ceil() as usize + 2;
         let cursor = if ev.path.is_empty() { vec![] } else { pointer(ev, n, p.cursor_smooth) };
-        let pan = follow(&cursor, n, (ev.w.max(1.0), ev.h.max(1.0)), part);
+        let pan = follow(&cursor, n, (ev.w.max(1.0), ev.h.max(1.0)), part, p.bg.align);
         let inside: Vec<(f32, f32)> = cursor.iter().zip(pan.iter().chain(std::iter::repeat(&(0.0, 0.0)))).map(|(c, p)| (c.0 - p.0, c.1 - p.1)).collect();
         let view = if p.zooms.is_empty() { vec![] } else { views(&p.zooms, &inside, n, p.zoom_speed, place) };
         Motion { view, cursor, pan }
@@ -119,28 +119,59 @@ fn pointer(ev: &Events, n: usize, smooth: bool) -> Vec<(f32, f32)> {
     pass(&pass(&raw))
 }
 
-/// Moves the visible part of the source after the pointer. The part stays at its place while
-/// the pointer is in its middle.
-fn follow(cursor: &[(f32, f32)], n: usize, all: (f32, f32), part: (f32, f32)) -> Vec<(f32, f32)> {
-    let room = ((all.0 - part.0) as f64, (all.1 - part.1) as f64);
-    if room.0 < all.0 as f64 * 0.001 && room.1 < all.1 as f64 * 0.001 {
+/// Moves the visible part of the source with the pointer. Without a pointer, the alignment
+/// selects the part.
+fn follow(cursor: &[(f32, f32)], n: usize, all: (f32, f32), part: (f32, f32), align: (u32, u32)) -> Vec<(f32, f32)> {
+    let room = (all.0 - part.0, all.1 - part.1);
+    if room.0 < all.0 * 0.001 && room.1 < all.1 * 0.001 {
         return vec![];
     }
-    let half = (part.0 as f64 / 2.0, part.1 as f64 / 2.0);
-    let Some(first) = cursor.first() else { return vec![((room.0 / 2.0) as f32, (room.1 / 2.0) as f32); n] };
-    let limit = |v: f64, room: f64| v.clamp(0.0, room.max(0.0));
-    let mut goal = (limit(first.0 as f64 - half.0, room.0), limit(first.1 as f64 - half.1, room.1));
-    let (mut x, mut y) = (Spring { x: goal.0, v: 0.0 }, Spring { x: goal.1, v: 0.0 });
-    (0..n)
-        .map(|i| {
-            let c = cursor[i.min(cursor.len() - 1)];
-            let near = |g: f64, c: f64, half: f64| g.clamp(c - half * 1.4, c - half * 0.6);
-            goal = (limit(near(goal.0, c.0 as f64, half.0), room.0), limit(near(goal.1, c.1 as f64, half.1), room.1));
-            x.step(goal.0, 5.0, 1.0 / RATE);
-            y.step(goal.1, 5.0, 1.0 / RATE);
-            (limit(x.x, room.0) as f32, limit(y.x, room.1) as f32)
+    if cursor.is_empty() {
+        return vec![(room.0 * align.0 as f32 / 2.0, room.1 * align.1 as f32 / 2.0); n];
+    }
+    let side = |c: fn(&(f32, f32)) -> f32, room: f32, part: f32| {
+        let list: Vec<f64> = (0..n).map(|i| c(&cursor[i.min(cursor.len() - 1)]) as f64).collect();
+        follow_side(&list, room.max(0.0) as f64, part as f64)
+    };
+    side(|c| c.0, room.0, part.0).into_iter().zip(side(|c| c.1, room.1, part.1)).collect()
+}
+
+/// The movement of the visible part in one direction. The part stays at its place while the
+/// pointer is in its middle. The table is complete before the video plays, thus the part can
+/// start to move before the pointer comes to its edge.
+fn follow_side(cursor: &[f64], room: f64, part: f64) -> Vec<f32> {
+    // Keeps the pointer inside with a margin relative to the size of the part.
+    let keep = |v: f64, c: f64, margin: f64| v.clamp(c - part * (1.0 - margin), c - part * margin).clamp(0.0, room);
+    let mut goal = cursor.first().map_or(0.0, |c| c - part / 2.0);
+    let steps: Vec<f64> = cursor
+        .iter()
+        .map(|c| {
+            goal = keep(goal, *c, 0.3);
+            goal
         })
-        .collect()
+        .collect();
+    let hold = |list: Vec<f64>, margin: f64| -> Vec<f64> { list.iter().zip(cursor).map(|(v, c)| keep(*v, *c, margin)).collect() };
+    let slow = hold(smooth(&steps, 0.25), 0.1);
+    hold(smooth(&slow, 0.08), 0.03).into_iter().map(|v| v as f32).collect()
+}
+
+/// Three passes of a mean over `half` seconds to each side. The result has no delay.
+fn smooth(src: &[f64], half: f64) -> Vec<f64> {
+    let (n, half) = (src.len(), (half * RATE) as usize);
+    let mut list = src.to_vec();
+    for _ in 0..3 {
+        let mut sum = Vec::with_capacity(n + 1);
+        sum.push(0.0);
+        for v in &list {
+            sum.push(sum[sum.len() - 1] + v);
+        }
+        for (i, v) in list.iter_mut().enumerate() {
+            // The window stays symmetric at both ends of the recording.
+            let h = half.min(i).min(n - 1 - i);
+            *v = (sum[i + h + 1] - sum[i - h]) / (2 * h + 1) as f64;
+        }
+    }
+    list
 }
 
 fn views(zooms: &[Zoom], cursor: &[(f32, f32)], n: usize, speed: u32, place: impl Fn(f32, f32) -> (f32, f32)) -> Vec<View> {
@@ -236,6 +267,37 @@ mod tests {
             assert!((0.0..=337.0).contains(&(c.0 - p.0)), "{t} {p:?} {c:?}");
         }
         assert!(m.pan(9.9).0 > 500.0);
+    }
+
+    #[test]
+    fn a_narrow_part_keeps_a_quick_pointer_visible() {
+        // The pointer jumps between the sides of the picture and then stays there.
+        let path = (0..900).map(|i| (i as f32 / 60.0, if (i / 180) % 2 == 0 { 80.0 } else { 900.0 }, 300.0, 0)).collect();
+        let e = Events { w: 1000.0, h: 600.0, path, ..Default::default() };
+        for cursor_smooth in [false, true] {
+            let p = Project { cursor_smooth, ..Default::default() };
+            let m = Motion::new(&p, &e, 15.0, (337.0, 600.0), |x, y| (x / 337.0, y / 600.0));
+            for i in 0..1500 {
+                let t = i as f64 / 100.0;
+                let (p, c) = (m.pan(t), m.cursor(t).unwrap());
+                // The table has fixed steps. Between two steps, a jump has no exact place.
+                let exact = (t * RATE).fract() < 0.01;
+                assert!(!exact || (0.0..=337.0).contains(&(c.0 - p.0)), "{t} {p:?} {c:?}");
+            }
+            // The part rests while the pointer rests.
+            assert!((m.pan(7.3).0 - m.pan(7.7).0).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn the_alignment_selects_the_part_without_a_pointer() {
+        let e = Events { w: 1000.0, h: 600.0, ..Default::default() };
+        for (align, want) in [((0, 1), 0.0), ((1, 1), 331.5), ((2, 0), 663.0)] {
+            let mut p = Project::default();
+            p.bg.align = align;
+            let m = Motion::new(&p, &e, 3.0, (337.0, 600.0), |x, y| (x / 337.0, y / 600.0));
+            assert_eq!(m.pan(1.0), (want, 0.0));
+        }
     }
 
     #[test]

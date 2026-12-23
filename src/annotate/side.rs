@@ -32,6 +32,8 @@ pub struct Side {
     typed: bool,
     /// The color popover asked for a color from the image.
     pub video: bool,
+    /// The video has no pointer that its visible part can follow. The alignment selects this part.
+    pub still: bool,
 }
 
 impl Side {
@@ -48,7 +50,7 @@ impl Side {
         let thumbs = all.map(|a| (0..n).map(|i| a.crop(rect(i as f32 * S, 0.0, S, S))).collect()).unwrap_or_default();
         let wall = desktop().map(|i| i.fit_within(240, 240));
         let wall_blur = wall.as_ref().map(|w| soft_blur(w, 48));
-        Side { more: false, thumbs, wall, wall_blur, soft: None, pop: None, naming: None, free: false, sides: Default::default(), typed: false, video }
+        Side { more: false, thumbs, wall, wall_blur, soft: None, pop: None, naming: None, free: false, sides: Default::default(), typed: false, video, still: false }
     }
 
     fn tile(&self, ui: &mut Ui, tid: Id, r: Rect, on: bool, name: &str, draw: impl FnOnce(&Canvas, Rect)) -> Resp {
@@ -307,11 +309,12 @@ impl Side {
             y += 12.0;
 
             // Alignment and ratio
+            // A video without a background can also have a ratio.
+            let open = ui.enabled || self.video;
+            ui.enabled |= self.still && bg.ratio.is_some();
             let a = if ui.enabled { 1.0 } else { 0.45 };
             let st = |a: f32| ts(12.5, th.text2.alpha(a)).w(500);
             ui.c.text("Alignment", rect(l, y, half, 18.0), &st(a));
-            // A video without a background can also have a ratio.
-            let open = ui.enabled || self.video;
             let ra = if open { 1.0 } else { 0.45 };
             ui.c.text("Ratio / Size", rect(l + half + 18.0, y, half, 18.0), &st(ra));
             y += 25.0;

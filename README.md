@@ -79,7 +79,8 @@ the recording, the editor opens with a zoom at each click, which stays while you
 keystroke display is off, the recording contains only the times of typed keys, not the text. You can
 cut, change the zooms, change the size and the style of the cursor, smooth its motion, move
 the camera, set a background and add motion blur. A ratio such as 9:16 cuts the video, and the
-visible part follows the cursor. Click the camera during the recording to show
+visible part follows the cursor. In a video from another app, *Alignment* selects the visible
+part. Click the camera during the recording to show
 it on the full screen. Export as MP4 or GIF, or copy the file directly.
 The expected file size is visible before the export.
 

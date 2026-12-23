@@ -311,7 +311,7 @@ impl Pcm {
             let Some((stream, _)) = sound.nth(track) else { return Ok(None) };
             r.SetStreamSelection(stream, true)?;
             r.SetCurrentMediaType(stream, None, &pcm_type(2)?)?;
-            let tmp = std::env::temp_dir().join(format!("glint-{:x}.wav", crate::util::random()));
+            let tmp = crate::util::temp_file("wav");
             let io = |e: std::io::Error| windows::core::Error::new(E_FAIL, e.to_string());
             let mut w = Wav::create(&tmp).map_err(io)?;
             let mut at = 0i64;

@@ -53,6 +53,39 @@ pub fn random() -> u64 {
     h.finish()
 }
 
+const TEMP: &str = "glint-tmp-";
+
+/// The path of a new temporary file. The name contains the number of the process.
+pub fn temp_file(ext: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{TEMP}{:x}-{:x}.{ext}", std::process::id(), random()))
+}
+
+/// Removes the temporary files of this process and of processes that do not run any more.
+/// Returns `false` when a file is still in use.
+pub fn clean_temp() -> bool {
+    let mut clean = true;
+    for f in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().to_string();
+        let owner = name.strip_prefix(TEMP).and_then(|n| u32::from_str_radix(n.split('-').next()?, 16).ok());
+        let Some(pid) = owner else { continue };
+        if pid == std::process::id() || !process_runs(pid) {
+            clean &= std::fs::remove_file(f.path()).is_ok();
+        }
+    }
+    clean
+}
+
+fn process_runs(pid: u32) -> bool {
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        // A process that cannot be opened for this user can still exist.
+        let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return GetLastError() == ERROR_ACCESS_DENIED };
+        let runs = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+        let _ = CloseHandle(h);
+        runs
+    }
+}
+
 const MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

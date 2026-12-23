@@ -17,8 +17,9 @@ pub fn line(img: &Image, words: Vec<Word>) -> Vec<Word> {
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.dot(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.end(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.percent(&w), ..w }).collect();
+    let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.zeros(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.case(&w), ..w }).collect();
-    l.spaces(words)
+    l.links(l.spaces(words))
 }
 
 /// The parts of a line that have ink, but where most of the results have no word. `runs` has
@@ -50,9 +51,30 @@ pub fn holes(img: &Image, line: Rect, runs: &[Vec<Rect>]) -> Vec<Rect> {
         let free = (from..end).filter(|x| !word(*x)).count();
         if (end - from) as f32 > h * 0.5 && free * 10 >= (end - from) * 9 {
             found.push(Rect { l: (l.x + from) as f32, r: (l.x + end) as f32, ..line });
+            continue;
+        }
+        // Only a part of an address can be without a word.
+        if (end - from) as f32 > h * 9.0 {
+            let mut start = from;
+            for i in from..=end {
+                if i == end || word(i) {
+                    if (i - start) as f32 > h * 1.2 {
+                        found.push(Rect { l: (l.x + start) as f32, r: (l.x + i) as f32, ..line });
+                    }
+                    start = i + 1;
+                }
+            }
         }
     }
-    found
+    // Words that follow each other are easier to read together.
+    let mut joined: Vec<Rect> = vec![];
+    for r in found {
+        match joined.last_mut().filter(|p| r.l - p.r < h * 0.9 && !(p.r as usize - l.x..r.l as usize - l.x).any(word)) {
+            Some(p) => p.r = r.r,
+            None => joined.push(r),
+        }
+    }
+    joined
 }
 
 /// The ink of a line of text, from 0 to 1.
@@ -183,14 +205,75 @@ impl Ink {
         w.text.clone()
     }
 
+    /// The engine can read "50%" as "500/0". The right circle of the sign is only in the
+    /// lower half, but a zero has the full height.
+    fn zeros(&self, w: &Word) -> String {
+        let Some((n, tail)) = w.text.split_once("0/0") else { return w.text.clone() };
+        let digits = n.bytes().filter(u8::is_ascii_digit).count();
+        let known = n.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b',') && tail.chars().all(|c| matches!(c, '.' | ',' | ';' | ':' | ')'));
+        if !known || !(1..4).contains(&digits) {
+            return w.text.clone();
+        }
+        let cols = self.columns(w.rect);
+        let filled = |x: &usize| self.column(*x, 0, self.base) > 0.35;
+        let (Some(a), Some(mut b)) = (cols.clone().find(filled), cols.rev().find(filled)) else { return w.text.clone() };
+        if !tail.is_empty() {
+            let gaps = self.gaps(a..b + 1);
+            let Some(g) = gaps.iter().rev().nth(tail.len() - 1) else { return w.text.clone() };
+            b = (g.0 - g.1 / 2.0) as usize;
+        }
+        // The first digit gives the height. A slash can be higher and lower than the digits.
+        let first = a..(a + (self.base * 3 / 5).max(2)).min(b);
+        let Some((top, _)) = self.extent(first, 0..self.base) else { return w.text.clone() };
+        let high = self.base as f32 - top;
+        let side = b.saturating_sub((high * 0.2) as usize).max(a)..b + 1;
+        let empty = |from: f32, to: f32| {
+            let mut rows = (top + high * from).round() as usize..(top + high * to).round().max(top + high * from + 1.0) as usize;
+            rows.any(|y| side.clone().all(|x| self.v[y.min(self.h - 1) * self.w + x] < 0.35))
+        };
+        // The sign is also narrower than three characters.
+        let most = high * (digits as f32 * 0.85 + (n.len() - digits) as f32 * 0.35 + 1.75);
+        if high > 4.0 && empty(0.2, 0.42) && !empty(0.62, 0.8) && ((b + 1 - a) as f32) < most {
+            return format!("{n}%{tail}");
+        }
+        w.text.clone()
+    }
+
+    /// Joins the parts of an address that have no space between them in the picture.
+    fn links(&self, words: Vec<Word>) -> Vec<Word> {
+        let filled = |x: &usize| self.column(*x, 0, self.base) > 0.35;
+        let mut out: Vec<Word> = vec![];
+        for w in words {
+            if let Some(p) = out.last_mut().filter(|p| p.text.starts_with("http") && p.text.contains('/')) {
+                let (a, b) = (self.columns(p.rect), self.columns(w.rect));
+                let (end, from) = (a.clone().rev().find(filled), b.clone().find(filled));
+                let high = self.extent(a, 0..self.base).map_or(0.0, |e| e.1 - e.0);
+                if let (Some(end), Some(from)) = (end, from) {
+                    if (from as f32 - end as f32 - 1.0) < high * 0.28 {
+                        p.text.push_str(&w.text);
+                        p.rect = p.rect.union(&w.rect);
+                        continue;
+                    }
+                }
+            }
+            out.push(w);
+        }
+        out
+    }
+
     /// The engine can read "50%" as "5096". The sign is narrower than two digits.
     fn percent(&self, w: &Word) -> String {
         let number = w.text.trim_end_matches(['.', ',', ';', ':', ')']);
         let first = number.trim_start_matches('(');
         let n = first.len();
-        if n < 3 || !first.ends_with("96") || w.text.starts_with('(') || !first.bytes().all(|b| b.is_ascii_digit()) {
+        let lead = first.strip_suffix("96").unwrap_or_default();
+        let digits = lead.bytes().filter(u8::is_ascii_digit).count();
+        let known = lead.starts_with(|c: char| c.is_ascii_digit() || c == '-') && lead.bytes().all(|b| b.is_ascii_digit() || b".-".contains(&b));
+        if !known || digits == 0 || w.text.starts_with('(') {
             return w.text.clone();
         }
+        // The width of the first part in digits.
+        let units = digits as f32 + (lead.len() - digits) as f32 * 0.55;
         let cols = self.columns(w.rect);
         let filled = |x: &usize| self.column(*x, 0, self.base) > 0.35;
         let (Some(a), Some(mut b)) = (cols.clone().find(filled), cols.rev().find(filled)) else { return w.text.clone() };
@@ -205,7 +288,7 @@ impl Ink {
             return w.text.clone();
         }
         let g = gaps[n - 3];
-        let digit = (g.0 - a as f32) / (n - 2) as f32;
+        let digit = (g.0 - a as f32) / units;
         // Digits that touch each other have no gap. Then the width does not agree with the height.
         let high = self.extent(a..b, 0..self.base + 1).map_or(0.0, |e| e.1 - e.0);
         // In some fonts, a 9 is lower than a 6. Both halves of the sign have the same height.
@@ -213,11 +296,12 @@ impl Ink {
         let half = |x: std::ops::Range<usize>| self.extent(x, 0..self.h).unwrap_or_default();
         let (left, right) = (half(g.0 as usize..middle), half(middle..b + 1));
         let level = (left.0 - right.0).abs().max((left.1 - right.1).abs()) < high * 0.12;
-        let usual = n < 5 || n == 5 && first.starts_with("100") && high > 10.0;
+        let usual = digits < 3 || high > 10.0 && (lead == "100" || lead.len() > digits && digits == 3);
         if !usual || !level || !(high * 0.62..high * 0.92).contains(&digit) {
             return w.text.clone();
         }
-        if ((b + 1 - a) as f32) < digit * (n as f32 - 0.25) {
+        // The sign is wider than one digit and narrower than two.
+        if (b as f32 - g.0) > high * 0.95 && ((b + 1 - a) as f32) < digit * (units + 1.75) {
             return format!("{}%{tail}", &number[..n - 2]);
         }
         w.text.clone()
@@ -319,7 +403,7 @@ mod tests {
         crate::util::com_thread();
         for (family, size) in [("Segoe UI", 14.0), ("Segoe UI", 21.0), ("Arial", 16.0), ("Calibri", 20.0)] {
             let st = TextStyle { family, top: true, ..ts(size, Color::parse_hex("222222").unwrap()) };
-            for (right, read) in [("50%", "5096"), ("7%,", "796,"), ("100%", "10096"), ("5096", "5096"), ("2496,", "2496,"), ("10096", "10096"), ("196", "196"), ("4096.", "4096."), ("1196", "1196"), ("7796", "7796")] {
+            for (right, read) in [("50%", "500/0"), ("100%.", "1000/0."), ("10/0", "10/0"), ("20/0,", "20/0,"), ("100/0", "100/0"), ("50%", "5096"), ("7%,", "796,"), ("100%", "10096"), ("5096", "5096"), ("2496,", "2496,"), ("10096", "10096"), ("196", "196"), ("4096.", "4096."), ("1196", "1196"), ("7796", "7796")] {
                 let mut r = rect(0.0, 0.0, 0.0, 0.0);
                 let img = gfx::render_image(300, 50, |c| {
                     c.fill(rect(0.0, 0.0, 300.0, 50.0), Color::WHITE);
