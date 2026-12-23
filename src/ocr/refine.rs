@@ -386,9 +386,9 @@ impl Ink {
             // The foot of a digit such as 1 has no gap beside it.
             let free = |x: usize| self.column(x, 0, self.base) < most * 0.6;
             if most > 0.5 && ((x - from) as f32) < high * 0.35 && from > cols.start && x < cols.end && free(from - 1) && free(x) {
-                // A comma goes below the base line.
-                let below = self.base + 1..(self.base + 1 + (high * 0.25) as usize).min(self.h);
-                let comma = (from..x).any(|x| self.column(x, below.start, below.end) > 0.4);
+                // A comma goes below the digits.
+                let end = |cols: std::ops::Range<usize>| self.extent(cols, 0..self.h).map_or(0.0, |e| e.1);
+                let comma = end(from - 1..x) > end(cols.start..from - 1).min(end(x + 1..cols.end)) + (high * 0.07).max(0.6);
                 found.push(((from + x) as f32 / 2.0, (x - from) as f32 + high * 0.15, comma));
             }
         }
@@ -508,7 +508,7 @@ mod tests {
                 });
                 let found = line(&img.unwrap(), vec![Word { text: read.into(), rect: r }]);
                 // Without a clear gap, the word stays as it is.
-                assert!(found[0].text == right || right.contains('%') && size < 15.0, "{family} {size} {right}: {}", found[0].text);
+                assert!(found[0].text == right || right.contains('%') && size < 15.0, "{family} {size} {right} {read}: {}", found[0].text);
             }
         }
     }
