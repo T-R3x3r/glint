@@ -301,8 +301,17 @@ impl Pcm {
         }
     }
 
+    /// One audio track of a video, if the file has it. An error goes into the log.
+    pub fn track(path: &Path, track: usize) -> Option<Arc<Pcm>> {
+        let r = Pcm::decode(path, track);
+        if let Err(e) = &r {
+            crate::log!("sound track {track}: {e}");
+        }
+        r.ok().flatten().map(Arc::new)
+    }
+
     /// Decodes one audio track of a video. Returns `None` when the file does not have the track.
-    pub fn decode(path: &Path, track: usize) -> Result<Option<Pcm>> {
+    fn decode(path: &Path, track: usize) -> Result<Option<Pcm>> {
         unsafe {
             let r = open_reader(path, &attributes(1)?)?;
             r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;

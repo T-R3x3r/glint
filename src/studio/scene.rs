@@ -63,7 +63,7 @@ pub fn bitmap(c: &Canvas, f: &Frame) -> Option<ID2D1Bitmap1> {
 pub fn placement(src: &Source, p: &Project) -> Placement {
     let (w, h) = p.bg.visible(src.w, src.h);
     // The alignment selects the visible part of a cut video that has no pointer.
-    let align = if p.bg.crop && src.ev.path.is_empty() { (1, 1) } else { p.bg.align };
+    let align = if p.bg.crop && p.bg.ratio.is_some() && src.ev.path.is_empty() { (1, 1) } else { p.bg.align };
     p.bg.place_at(w, h, align)
 }
 

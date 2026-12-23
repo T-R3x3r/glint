@@ -60,15 +60,16 @@ pub fn temp_file(ext: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{TEMP}{:x}-{:x}.{ext}", std::process::id(), random()))
 }
 
-/// Removes the temporary files of this process and of processes that do not run any more.
-/// Returns `false` when a file is still in use.
-pub fn clean_temp() -> bool {
+/// Removes the temporary files of processes that do not run any more. At the end of this
+/// process, its own files are also removed. Returns `false` when a file is still in use.
+pub fn clean_temp(own: bool) -> bool {
     let mut clean = true;
     for f in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
         let name = f.file_name().to_string_lossy().to_string();
         let owner = name.strip_prefix(TEMP).and_then(|n| u32::from_str_radix(n.split('-').next()?, 16).ok());
         let Some(pid) = owner else { continue };
-        if pid == std::process::id() || !process_runs(pid) {
+        let old = if pid == std::process::id() { own } else { !process_runs(pid) };
+        if old {
             clean &= std::fs::remove_file(f.path()).is_ok();
         }
     }

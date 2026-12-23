@@ -122,7 +122,7 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
     if code {
         found = mono::improve(img, found);
     }
-    let mut todo: Vec<(Rect, u32)> = unread(img, &found).into_iter().map(|r| (r, 0)).collect();
+    let mut todo: Vec<(Rect, u32)> = unread(img, &found, false).into_iter().map(|r| (r, 0)).collect();
     // Lines with letters help to read short words near them.
     let line_h = median(found.iter().filter(|l| !l.code).map(|l| l.rect.h())).max(8.0);
     let helps = |l: &&Line| !l.code && l.rect.w() < line_h * 9.0 && l.text.chars().filter(|c| c.is_alphabetic()).count() > 3;
@@ -153,6 +153,7 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
         }
         found.extend(alone.into_iter().map(|l| Line { rect: l.rect.offset(r.l, r.t), ..l }));
     }
+    cells(img, &mut found, line_h, &sizes(img))?;
     Ok(found)
 }
 
@@ -318,9 +319,47 @@ fn cut(img: &Image, r: Rect) -> Image {
     Image::new(w as u32, h as u32, px)
 }
 
+/// The engine does not see a "0" or a dash that is alone in a cell of a table. Without them,
+/// the next cells of the row move to the wrong column.
+fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()> {
+    let near = |a: f32, b: f32| (a - b).abs() < h * 0.35;
+    let mut new = vec![];
+    for r in unread(img, found, true) {
+        let Some(r) = refine::sharp(img, r) else { continue };
+        let row = |l: &Line| near(l.rect.center().y, r.center().y);
+        if new.iter().any(|l: &Line| l.rect.intersects(&r)) {
+            continue;
+        }
+        let column = |l: &Line| near(l.rect.l, r.l) || near(l.rect.r, r.r) || near(l.rect.center().x, r.center().x);
+        let mut column: Vec<&Line> = found.iter().filter(|l| !l.code && !row(l) && column(l)).collect();
+        if column.len() < 2 || new.len() > 60 || !found.iter().any(row) {
+            continue;
+        }
+        let text = if r.h() < h * 0.2 && r.w() > h * 0.3 {
+            if r.w() > h * 0.7 { "\u{2014}" } else { "-" }.to_string()
+        } else if column.iter().any(|l| l.text.contains(|c: char| c.is_ascii_digit())) {
+            // Texts with some letters help the engine more than other numbers.
+            column.sort_by_key(|l| std::cmp::Reverse(l.text.chars().filter(|c| c.is_alphabetic()).count().min(4)));
+            let known: Vec<Rect> = column.iter().take(3).map(|l| l.rect).collect();
+            let words = between(img, r, &known, sizes)?;
+            match words.iter().map(|w| w.text.as_str()).collect::<String>().replace(['O', 'o'], "0") {
+                t if t.len() == 1 && t.as_bytes()[0].is_ascii_digit() => t,
+                _ => continue,
+            }
+        } else {
+            continue;
+        };
+        // The order of the rows needs a rectangle with the height of a line.
+        let (mid, half) = (r.center().y, r.h().max(h) / 2.0);
+        new.push(Line { text, rect: Rect { t: mid - half, b: mid + half, ..r }, code: false });
+    }
+    found.extend(new);
+    Ok(())
+}
+
 /// Sometimes the engine does not see a line at all. This finds areas that have the form of
 /// a line and that no result covers. The engine usually reads them if they are alone.
-fn unread(img: &Image, lines: &[Line]) -> Vec<Rect> {
+fn unread(img: &Image, lines: &[Line], small: bool) -> Vec<Rect> {
     if lines.is_empty() {
         return vec![];
     }
@@ -366,12 +405,15 @@ fn unread(img: &Image, lines: &[Line]) -> Vec<Rect> {
             }
         }
         let r = Rect { l: b.0 as f32 * c, t: b.1 as f32 * c, r: (b.2 + 1) as f32 * c, b: (b.3 + 1) as f32 * c };
-        if n > 5 && r.h() > h * 0.5 && r.h() < h * 5.0 && r.w() > h * 1.2 {
+        let fits = if small { r.w() <= h * 1.2 && r.h() < h * 1.8 } else { n > 5 && r.h() > h * 0.5 && r.h() < h * 5.0 && r.w() > h * 1.2 };
+        if fits {
             found.push(r.inset2(-h * 0.6, -h * 0.4).intersect(&rect(0.0, 0.0, img.w as f32, img.h as f32)));
         }
     }
     found.sort_by(|a, b| b.w().total_cmp(&a.w()));
-    found.truncate(24);
+    if !small {
+        found.truncate(24);
+    }
     found.iter().map(|r| Rect { l: r.l.floor(), t: r.t.floor(), r: r.r.floor(), b: r.b.floor() }).collect()
 }
 
@@ -661,7 +703,13 @@ fn column_gap(lines: &[Line], h: f32) -> Option<f32> {
     }
     gaps.into_iter().find(|x| {
         let (a, b): (Vec<&Line>, Vec<&Line>) = lines.iter().partition(|l| l.rect.center().x < *x);
-        if a.len() < 3 || b.len() < 3 {
+        // Text columns have some rows. A title above the first row of a table is not a column.
+        let rows = |s: &[&Line]| {
+            let mut y: Vec<f32> = s.iter().map(|l| l.rect.center().y).collect();
+            y.sort_by(f32::total_cmp);
+            1 + y.windows(2).filter(|y| y[1] - y[0] > h * 0.4).count()
+        };
+        if rows(&a) < 3 || rows(&b) < 3 {
             return false;
         }
         let long = |s: &[&Line]| median(s.iter().map(|l| l.rect.w())) > h * 11.0;
@@ -739,6 +787,23 @@ mod tests {
         let v = [line("Order", 0.0, 0.0), line("#1", 0.0, 30.0), line("#2", 0.0, 60.0), line("Total", 200.0, 1.0), line("5.00", 200.0, 31.0), line("7.50", 200.0, 60.0)];
         assert_eq!(join(&v, true), "Order\tTotal\r\n#1\t5.00\r\n#2\t7.50");
         assert_eq!(join(&v, false), join(&v, true));
+    }
+
+    #[test]
+    fn a_long_title_is_not_a_column() {
+        let v = [
+            line("Region", 0.0, 0.0),
+            line("Share of all orders", 70.0, 0.0),
+            line("Berlin", 0.0, 34.0),
+            line("48.6%", 130.0, 34.0),
+            line("25%", 250.0, 34.0),
+            line("98%", 350.0, 34.0),
+            line("44%", 450.0, 34.0),
+            line("Munich", 0.0, 70.0),
+            line("12%", 130.0, 70.0),
+            line("9%", 250.0, 70.0),
+        ];
+        assert_eq!(join(&v, true), "Region\tShare of all orders\r\nBerlin\t48.6%\t25%\t98%\t44%\r\nMunich\t12%\t9%");
     }
 
     #[test]

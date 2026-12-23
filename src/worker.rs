@@ -92,7 +92,7 @@ pub fn main(first: &str) {
         record::restore::run();
         std::thread::sleep(Duration::from_secs(4));
         history::clean();
-        util::clean_temp();
+        util::clean_temp(false);
     });
     app::run();
     // The views use thread data. They must end before the system removes that data.
@@ -102,7 +102,7 @@ pub fn main(first: &str) {
     app::run_waiting_jobs();
     // A background thread can still have a temporary file open for a moment.
     for _ in 0..20 {
-        if util::clean_temp() {
+        if util::clean_temp(true) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));

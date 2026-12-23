@@ -243,7 +243,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
         } else if gif {
             Tracks::default()
         } else {
-            let open = |n: usize| Pcm::decode(&src.screen, n).ok().flatten().map(Arc::new);
+            let open = |n: usize| Pcm::track(&src.screen, n);
             Tracks { computer: open(0), mic: open(1) }
         };
         let peaks = [&t.computer, &t.mic].map(|p| p.as_ref().map_or(vec![], |p| p.peaks(50)));

@@ -13,6 +13,17 @@ const SAME: &str = "cosvwxz";
 
 /// Corrects one line of words.
 pub fn line(img: &Image, words: Vec<Word>) -> Vec<Word> {
+    // For a word that is alone, the rectangle of the engine often cuts off a part of the
+    // first letter.
+    if let [w] = &words[..] {
+        let rect = w.rect;
+        let whole = vec![Word { rect: whole(img, rect), ..w.clone() }];
+        return correct(img, whole).into_iter().map(|w| Word { rect, ..w }).collect();
+    }
+    correct(img, words)
+}
+
+fn correct(img: &Image, words: Vec<Word>) -> Vec<Word> {
     let Some(l) = Ink::new(img, super::area(&words)) else { return words };
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.dot(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.end(&w), ..w }).collect();
@@ -75,6 +86,41 @@ pub fn holes(img: &Image, line: Rect, runs: &[Vec<Rect>]) -> Vec<Rect> {
         }
     }
     joined
+}
+
+/// Makes the rectangle of a word larger until no letter is outside. The space between letters
+/// is smaller than the space between a word and an icon.
+fn whole(img: &Image, r: Rect) -> Rect {
+    let far = r.h() * 0.7;
+    let Some(l) = Ink::new(img, Rect { l: r.l - far, t: r.t - far, r: r.r + far, b: r.b }) else { return r };
+    let (cols, rows) = (l.columns(r), l.rows(r));
+    let (mut a, mut b, mut t) = (cols.start, cols.end.max(1), rows.start);
+    let gap = (r.h() * 0.15) as usize;
+    let row = |y: usize, a: usize, b: usize| (a..b).any(|x| l.v[y * l.w + x] > 0.45);
+    loop {
+        // Ink without an end is not a letter.
+        if a == 0 || b >= l.w || t == 0 {
+            return r;
+        }
+        let old = (a, b, t);
+        t -= row(t, a, b) as usize;
+        let filled = |x: &usize| l.column(*x, t, rows.end) > 0.45;
+        a = (a.saturating_sub(gap)..a + 1).find(filled).map_or(a, |x| x.saturating_sub(1));
+        b = (b - 1..(b + gap).min(l.w)).rev().find(filled).map_or(b, |x| x + 2);
+        if old == (a, b, t) {
+            break;
+        }
+    }
+    Rect { l: (l.x + a + 1) as f32, t: (l.y + t + 1) as f32, r: (l.x + b - 1) as f32, b: r.b }
+}
+
+/// The edges of the ink in a part of the picture.
+pub fn sharp(img: &Image, r: Rect) -> Option<Rect> {
+    let l = Ink::new(img, r)?;
+    let rows = l.extent(0..l.w, 0..l.h)?;
+    let cols = |x: &usize| l.column(*x, 0, l.h) > 0.4;
+    let (a, b) = ((0..l.w).find(cols)?, (0..l.w).rev().find(cols)?);
+    Some(Rect { l: (l.x + a) as f32, t: l.y as f32 + rows.0, r: (l.x + b + 1) as f32, b: l.y as f32 + rows.1 })
 }
 
 /// The ink of a line of text, from 0 to 1.
@@ -223,16 +269,17 @@ impl Ink {
             b = (g.0 - g.1 / 2.0) as usize;
         }
         // The first digit gives the height. A slash can be higher and lower than the digits.
-        let first = a..(a + (self.base * 3 / 5).max(2)).min(b);
-        let Some((top, _)) = self.extent(first, 0..self.base) else { return w.text.clone() };
-        let high = self.base as f32 - top;
+        let all = self.extent(a..b, 0..self.h).map_or(0.0, |e| e.1 - e.0);
+        let first = a..(a + (all * 0.6).max(2.0) as usize).min(b);
+        let Some((top, bottom)) = self.extent(first, 0..self.h) else { return w.text.clone() };
+        let high = bottom - top;
         let side = b.saturating_sub((high * 0.2) as usize).max(a)..b + 1;
         let empty = |from: f32, to: f32| {
             let mut rows = (top + high * from).round() as usize..(top + high * to).round().max(top + high * from + 1.0) as usize;
             rows.any(|y| side.clone().all(|x| self.v[y.min(self.h - 1) * self.w + x] < 0.35))
         };
         // The sign is also narrower than three characters.
-        let most = high * (digits as f32 * 0.85 + (n.len() - digits) as f32 * 0.35 + 1.75);
+        let most = high * (digits as f32 * 0.9 + (n.len() - digits) as f32 * 0.35 + 1.85);
         if high > 4.0 && empty(0.2, 0.42) && !empty(0.62, 0.8) && ((b + 1 - a) as f32) < most {
             return format!("{n}%{tail}");
         }
@@ -249,7 +296,9 @@ impl Ink {
                 let (end, from) = (a.clone().rev().find(filled), b.clone().find(filled));
                 let high = self.extent(a, 0..self.base).map_or(0.0, |e| e.1 - e.0);
                 if let (Some(end), Some(from)) = (end, from) {
-                    if (from as f32 - end as f32 - 1.0) < high * 0.28 {
+                    // The signs between the values have more space around them than letters.
+                    let joint = p.text.contains('?') && (w.text.starts_with(['&', '=']) || p.text.ends_with(['&', '=']));
+                    if (from as f32 - end as f32 - 1.0) < high * if joint { 0.4 } else { 0.3 } {
                         p.text.push_str(&w.text);
                         p.rect = p.rect.union(&w.rect);
                         continue;
@@ -283,11 +332,13 @@ impl Ink {
             let Some(g) = gaps.iter().rev().nth(tail.len() - 1) else { return w.text.clone() };
             b = (g.0 - g.1 / 2.0) as usize;
         }
-        // There is a gap after each digit, but no gap in the sign.
-        if gaps.iter().filter(|g| g.0 < b as f32).count() != n - 2 {
+        // There is a gap after each digit, but no gap in the sign. A decimal point can touch
+        // a digit in small text.
+        let count = gaps.iter().filter(|g| g.0 < b as f32).count();
+        if count != n - 2 && !(lead.contains('.') && count > 1 && count == n - 3) {
             return w.text.clone();
         }
-        let g = gaps[n - 3];
+        let g = gaps[count - 1];
         let digit = (g.0 - a as f32) / units;
         // Digits that touch each other have no gap. Then the width does not agree with the height.
         let high = self.extent(a..b, 0..self.base + 1).map_or(0.0, |e| e.1 - e.0);
@@ -296,15 +347,19 @@ impl Ink {
         let half = |x: std::ops::Range<usize>| self.extent(x, 0..self.h).unwrap_or_default();
         let (left, right) = (half(g.0 as usize..middle), half(middle..b + 1));
         let level = (left.0 - right.0).abs().max((left.1 - right.1).abs()) < high * 0.12;
-        let usual = digits < 3 || high > 10.0 && (lead == "100" || lead.len() > digits && digits == 3);
-        if !usual || !level || !(high * 0.62..high * 0.92).contains(&digit) {
+        // The sign is wider than one digit and narrower than two. With more digits in front of
+        // it, only the width of the sign itself is exact enough.
+        let (sign, all) = ((b as f32 - g.0) / high, (b + 1 - a) as f32 / digit - units);
+        let exact = high > 7.5 && (0.94..1.24).contains(&sign) && all < 2.0;
+        let fits = match digits {
+            1 | 2 => exact || count == n - 2 && sign > 0.95 && all < 1.75,
+            3 => exact && (lead == "100" || lead.len() > digits),
+            _ => false,
+        };
+        if !fits || !level || !(high * 0.62..high * 0.92).contains(&digit) {
             return w.text.clone();
         }
-        // The sign is wider than one digit and narrower than two.
-        if (b as f32 - g.0) > high * 0.95 && ((b + 1 - a) as f32) < digit * (units + 1.75) {
-            return format!("{}%{tail}", &number[..n - 2]);
-        }
-        w.text.clone()
+        format!("{}%{tail}", &number[..n - 2])
     }
 
     /// The gaps in the columns: the center and the width. Letters such as g and j can go
