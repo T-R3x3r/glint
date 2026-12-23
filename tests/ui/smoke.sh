@@ -135,6 +135,7 @@ crash
 g warm; sleep 2.5
 check "an interrupted recording is restored" '[ "$(files mp4 | wc -l)" = 1 ] && wins | grep -q "Glint Quick Access"'
 fresh '{"welcomed":true,"sounds":false,"rec_countdown":true}'
+g warm; sleep 1.5
 g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 1; g record-stop; sleep 1.5
 check "a stop during the countdown leaves no window" '! wins | grep -q "title"'
 

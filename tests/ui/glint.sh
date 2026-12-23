@@ -26,10 +26,21 @@ mkdir -p "$OUT" "$GLINT_DATA_DIR"
 
 g() { "$G" "$@"; }
 t() { g "test?$1"; sleep "${2:-0.15}"; }
-quit() { g quit; sleep 0.4; }
-# Ends the processes of the test instance without a warning. The log has their numbers.
+# The process numbers of the test instance. The log has them.
+pids() { grep -o '\[[0-9]*\]' "$GLINT_DATA_DIR/glint.log" 2> /dev/null | tr -d '[]' | sort -u; }
+# Stops the test instance. A process that still ends would keep the data folder in use.
+quit() {
+  g quit; sleep 0.4
+  for p in $(pids); do
+    for _ in $(seq 1 60); do
+      tasklist //FI "PID eq $p" //FI "IMAGENAME eq glint.exe" 2> /dev/null | grep -q glint.exe || break
+      sleep 0.3
+    done
+  done
+}
+# Ends the processes of the test instance without a warning.
 crash() {
-  for p in $(grep -o '\[[0-9]*\]' "$GLINT_DATA_DIR/glint.log" | tr -d '[]' | sort -u); do
+  for p in $(pids); do
     taskkill //F //FI "PID eq $p" //FI "IMAGENAME eq glint.exe" > /dev/null 2>&1
   done
   sleep 0.5
