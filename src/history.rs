@@ -70,7 +70,7 @@ impl Entry {
     pub fn save_meta(&self) {
         let _ = std::fs::create_dir_all(self.dir());
         if let Ok(b) = serde_json::to_vec_pretty(self) {
-            if let Err(e) = std::fs::write(self.dir().join("meta.json"), b) {
+            if let Err(e) = crate::util::write_file(&self.dir().join("meta.json"), &b) {
                 crate::log!("history entry could not be saved: {e}");
                 return;
             }

@@ -103,7 +103,9 @@ pub fn deliver(shot: Shot, action: Option<&str>) {
         pin::open(img.clone(), Some(e.path()), shot.rect);
     }
     let keep = SendBox(app::KeepAlive::new());
+    let busy = app::Write::new();
     std::thread::spawn(move || {
+        let _busy = busy;
         let r = write(e, &img, doc.as_ref());
         app::post(move || {
             let _keep = keep.take();
@@ -137,7 +139,7 @@ fn write(mut e: Entry, img: &Image, doc: Option<&annotate::doc::State>) -> Resul
         }
     }
     if e.file.ends_with(".png") {
-        std::fs::write(e.path(), &png).map_err(|x| x.to_string())?;
+        util::write_file(&e.path(), &png)?;
     }
     if let Some(Err(m)) = doc.map(|st| annotate::project::save(st, &e.doc_path())) {
         crate::log!("document: {m}");
@@ -158,7 +160,7 @@ fn finish(mut e: Entry, img: Image, png: Vec<u8>, todo: AfterCapture) {
     if todo.save {
         match save_copy(&mut e) {
             Ok(p) => {
-                quick::saved(&e.id);
+                quick::saved(&e);
                 if !todo.overlay {
                     toast::show("check", "Screenshot saved", &p.to_string_lossy());
                 }
@@ -183,7 +185,7 @@ pub fn deliver_recording(mut e: Entry, thumb: Image, todo: AfterCapture) {
     if todo.save {
         match save_copy(&mut e) {
             Ok(p) => {
-                quick::saved(&e.id);
+                quick::saved(&e);
                 if !todo.overlay {
                     toast::show("check", "Recording saved", &p.to_string_lossy());
                 }

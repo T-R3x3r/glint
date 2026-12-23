@@ -10,7 +10,9 @@ use crate::gfx::*;
 use crate::record::events::{click_view, keys_view, Events};
 use crate::record::paint::{self, ClickStyle, KeyStyle};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Dxgi::IDXGISurface;
@@ -37,6 +39,28 @@ pub struct Source {
 pub struct Tracks {
     pub computer: Option<Arc<Pcm>>,
     pub mic: Option<Arc<Pcm>>,
+}
+
+/// The sound tracks of a video while a thread loads them.
+#[derive(Clone, Default)]
+pub struct Loading(Arc<(Mutex<Option<Tracks>>, Condvar)>);
+impl Loading {
+    pub fn set(&self, t: Tracks) {
+        *self.0 .0.lock().unwrap() = Some(t);
+        self.0 .1.notify_all();
+    }
+    /// The result is `None` until the tracks are complete.
+    pub fn get(&self) -> Option<Tracks> {
+        self.0 .0.lock().unwrap().clone()
+    }
+    /// Waits until the tracks are complete. The result is `None` after a cancel.
+    pub fn wait(&self, cancel: &AtomicBool) -> Option<Tracks> {
+        let mut t = self.0 .0.lock().unwrap();
+        while t.is_none() && !cancel.load(Ordering::Relaxed) {
+            t = self.0 .1.wait_timeout(t, Duration::from_millis(50)).unwrap().0;
+        }
+        t.clone()
+    }
 }
 
 /// The pictures of one moment.

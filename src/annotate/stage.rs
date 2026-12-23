@@ -593,7 +593,7 @@ impl Editor {
         let u = a.union(&b.inset(-16.0 * self.st.doc.scale)).round();
         if a.union(&b) != a {
             if self.st.doc.fill == Color::WHITE {
-                self.st.doc.fill = background::edge_color(&self.st.base);
+                self.st.doc.fill = edge_of(&self.st);
             }
             self.st.doc.area = u;
             self.st.doc.core = u;

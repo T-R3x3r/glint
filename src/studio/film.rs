@@ -154,6 +154,6 @@ impl Film {
 
 /// The sound of a video file. This can take some seconds for a long video.
 pub fn sound(p: &Path) -> Tracks {
-    let open = |n: usize| Pcm::track(p, n);
+    let open = |n: usize| Pcm::track(p, n).ok().flatten();
     Tracks { computer: open(0), mic: open(1) }
 }

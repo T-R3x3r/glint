@@ -143,8 +143,9 @@ fn create_shortcut(exe: &Path) -> Result<()> {
 
 /// Stops the running app and waits until its files are free.
 fn stop_running() {
-    ipc::to_running_worker("quit");
-    ipc::to_agent("quit");
+    // The changes in open editors go to the history without a question.
+    ipc::to_running_worker("quit?ask=0");
+    ipc::to_agent("quit?ask=0");
     for _ in 0..40 {
         if !ipc::agent_running() && !ipc::worker_running() {
             break;

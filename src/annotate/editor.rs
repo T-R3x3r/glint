@@ -164,9 +164,9 @@ pub fn open_state(st: State, entry: Entry, origin: Option<PathBuf>, dirty: bool)
     let (ow, oh) = st.output_size();
     let (cw, ch) = (ow as f32 / s + 84.0 + side_w, oh as f32 / s + BAR + FOOT + 84.0);
     let (mw, mh) = (m.work.w() / s, m.work.h() / s);
-    let min_w = 1130.0f32.min(mw - 20.0);
+    let (min_w, min_h) = (1130.0f32.min(mw - 20.0), 560.0f32.min(mh - 20.0));
     let w = cw.clamp(min_w, (mw * 0.9).max(min_w)) * s;
-    let h = ch.clamp(560.0f32.min(mh - 20.0), mh * 0.9) * s;
+    let h = ch.clamp(min_h, (mh * 0.9).max(min_h)) * s;
     let r = Rect::centered(m.work.center(), w, h);
     let cascade = window::all().iter().filter(|w| w.is::<Editor>()).count() as f32 * 28.0 * s;
     let r = r.offset(cascade, cascade).clamp_into(&m.work).round();
@@ -211,10 +211,42 @@ pub fn find_open(id: &str) -> Option<Win> {
     window::all().into_iter().find(|w| w.is::<Editor>() && w.with::<Editor, _>(|e| e.entry.id == id).unwrap_or(false))
 }
 
-/// Copies the stored picture of an entry to the clipboard.
-fn put_image(e: &Entry, img: &Image) {
+/// Shows the question about changes in the first editor that has some. The result is false
+/// when no editor has changes.
+pub fn ask_next() -> bool {
+    let changed = |w: &Win| {
+        let test = |e: &mut Editor| {
+            e.end_edit();
+            e.dirty()
+        };
+        w.with::<Editor, _>(test).unwrap_or(false)
+    };
+    let Some(w) = window::all().into_iter().find(changed) else { return false };
+    w.show();
+    window::ask_to_close(w.hwnd.0 as isize);
+    true
+}
+/// Stores the changes of all open editors without a question.
+pub fn keep_all() {
+    for w in window::all() {
+        w.with::<Editor, _>(|e| e.keep());
+    }
+}
+/// Uses the new file name after the user gave the capture another name.
+pub fn renamed(new: &Entry) {
+    if let Some(w) = find_open(&new.id) {
+        w.with::<Editor, _>(|e| (e.entry.file, e.entry.saved) = (new.file.clone(), new.saved.clone()));
+    }
+}
+
+/// Copies the stored picture of an entry to the clipboard. Another app can block the clipboard.
+fn put_image(e: &Entry, img: &Image) -> bool {
     let png = if e.file.ends_with(".png") { std::fs::read(e.path()).ok() } else { None };
-    clipboard::copy_image(img, png, Some(&e.path()));
+    let ok = clipboard::copy_image(img, png, Some(&e.path()));
+    if !ok {
+        toast::error("The clipboard is in use", "Another app blocks the clipboard. The changes are stored in the history.");
+    }
+    ok
 }
 
 impl Editor {
@@ -479,7 +511,11 @@ impl Editor {
                     self.st.pics.len() - 1
                 });
             }
+            let clip = o.clip;
             let id = self.st.add(o.shape, o.color, o.width);
+            if let Some(o) = self.st.obj_mut(id) {
+                o.clip = clip;
+            }
             self.sel.push(id);
         }
     }
@@ -562,6 +598,19 @@ impl Editor {
         };
     }
 
+    /// Applies a change that a card made to the stored capture. It becomes a step in the
+    /// history of the editor, and changes that are not stored yet stay.
+    pub fn follow(&mut self, f: impl Fn(&mut State)) {
+        self.end_edit();
+        self.crop = None;
+        let clean = !self.dirty();
+        f(&mut self.st);
+        if clean {
+            self.saved = self.st.clone();
+        } else {
+            f(&mut self.saved);
+        }
+    }
     pub fn turn(&mut self, n: usize) {
         self.end_edit();
         match n {
@@ -645,7 +694,7 @@ impl Editor {
 
         // The tools
         // The widest set of option chips needs 188 units next to the tools.
-        let step = ((right.r - 12.0 - 188.0 - 14.0 - 4.0 - x) / TOOLS.len() as f32).clamp(28.0, 38.0).floor();
+        let step = ((right.r - 12.0 - 188.0 - 14.0 - 4.0 - x) / TOOLS.len() as f32).clamp(24.0, 38.0).floor();
         let group = rect(x, cy - 16.0, step * TOOLS.len() as f32 + 4.0, 32.0);
         ui.c.fill_round(group, 16.0, th.ctl);
         let sel = TOOLS.iter().position(|t| t.tool == self.tool).unwrap_or(0);
@@ -1202,10 +1251,40 @@ impl Editor {
         });
     }
 
-    /// Stores the document and the final image in the history.
-    fn store(&mut self, img: &Image, then: impl FnOnce(&Entry) + 'static) {
-        self.saved = self.st.clone();
-        self.fresh = false;
+    /// Stores the changes in the current thread.
+    fn keep(&mut self) {
+        self.end_edit();
+        if !self.dirty() {
+            return;
+        }
+        let e = &mut self.entry;
+        // The document has all changes. It comes first, because the picture can fail.
+        let r = std::fs::create_dir_all(e.dir()).map_err(|x| x.to_string());
+        let r = r.and_then(|_| project::save(&self.st, &e.doc_path())).and_then(|_| {
+            let img = render::flatten(&self.st)?;
+            (e.w, e.h) = (img.w, img.h);
+            e.save_meta();
+            e.save_thumb(&img);
+            files::save(&img, &e.path())
+        });
+        match r {
+            Ok(()) => (self.saved, self.fresh) = (self.st.clone(), false),
+            Err(m) => crate::log!("changes of {}: {m}", e.id),
+        }
+    }
+
+    /// Stores the document and the final image in the history, and then runs `then`. With
+    /// `close`, the window disappears immediately. It comes back with its changes if they
+    /// cannot be stored.
+    fn store(&mut self, w: &Win, img: &Image, close: bool, then: impl FnOnce(&Entry) + 'static) {
+        let changed = self.dirty();
+        let before = (std::mem::replace(&mut self.saved, self.st.clone()), std::mem::take(&mut self.fresh));
+        let before = SendBox(before);
+        let h = w.hwnd.0 as isize;
+        if close {
+            let w = w.clone();
+            app::defer(move || w.hide());
+        }
         if settings::get().remember_bg {
             let bg = self.st.doc.bg.clone();
             settings::update(|s| s.last_bg = bg);
@@ -1215,7 +1294,9 @@ impl Editor {
         let (st, e, img) = (self.st.clone(), self.entry.clone(), img.clone());
         let keep = SendBox(app::KeepAlive::new());
         let then = SendBox(then);
+        let write = app::Write::new();
         std::thread::spawn(move || {
+            let _write = write;
             let r = (|| -> Result<(), String> {
                 std::fs::create_dir_all(e.dir()).map_err(|x| x.to_string())?;
                 files::save(&img, &e.path())?;
@@ -1225,14 +1306,27 @@ impl Editor {
             })();
             app::post(move || {
                 let _keep = keep.take();
-                let then = then.take();
+                let (then, before) = (then.take(), before.take());
+                let w = window::get(h);
                 match r {
                     Ok(()) => {
                         e.save_thumb(&img);
-                        quick::update(&e, &img);
+                        quick::update(&e, &img, changed);
                         then(&e);
+                        if let Some(w) = w.filter(|_| close) {
+                            w.close();
+                        }
                     }
-                    Err(m) => toast::error("The changes could not be stored", &m),
+                    Err(m) => {
+                        crate::worker::stay();
+                        if let Some(w) = w {
+                            w.with::<Editor, _>(|e| (e.saved, e.fresh) = before);
+                            if close {
+                                w.show();
+                            }
+                        }
+                        toast::error("The changes could not be stored", &m);
+                    }
                 }
             });
         });
@@ -1245,7 +1339,7 @@ impl Editor {
             let copy = copy && s.after_shot.copy;
             let show = s.after_shot.overlay;
             let pic = img.clone();
-            e.store(&img, move |e| {
+            e.store(w, &img, true, move |e| {
                 if copy {
                     put_image(e, &pic);
                 }
@@ -1253,7 +1347,6 @@ impl Editor {
                     quick::show_entry(e);
                 }
             });
-            w.close();
         });
     }
     /// Makes the selected objects ready for `paste`.
@@ -1265,11 +1358,13 @@ impl Editor {
     /// Other apps get the full picture from the clipboard. An editor inserts the selected objects.
     fn copy_objects(&mut self, ui: &mut Ui) {
         self.keep_objects();
-        self.output(ui, |_, e, img| {
+        self.output(ui, |w, e, img| {
             let img2 = img.clone();
-            e.store(&img, move |e| {
+            e.store(w, &img, false, move |e| {
                 let before = clipboard::sequence();
-                put_image(e, &img2);
+                if !put_image(e, &img2) {
+                    return;
+                }
                 COPIED.with(|c| {
                     let mut c = c.borrow_mut();
                     if c.0 == before {
@@ -1283,30 +1378,26 @@ impl Editor {
     fn copy(&mut self, ui: &mut Ui, close: bool) {
         self.output(ui, move |w, e, img| {
             let img2 = img.clone();
-            e.store(&img, move |e| {
-                put_image(e, &img2);
-                if !close {
+            e.store(w, &img, close, move |e| {
+                if put_image(e, &img2) {
                     toast::show("check", "Copied to clipboard", "");
+                    if close {
+                        quick::close_id(&e.id);
+                    }
                 }
             });
-            if close {
-                w.close();
-                quick::close_id(&e.entry.id);
-                toast::show("check", "Copied to clipboard", "");
-            }
         });
     }
     fn pin(&mut self, ui: &mut Ui) {
         self.output(ui, |w, e, img| {
             let img2 = img.clone();
-            e.store(&img, move |e| pin::open(img2, Some(e.path()), None));
-            w.close();
+            e.store(w, &img, true, move |e| pin::open(img2, Some(e.path()), None));
         });
     }
     /// Stores the changes and then runs `f` with the image file.
     fn with_file(&mut self, ui: &mut Ui, f: impl FnOnce(isize, PathBuf) + 'static) {
         let h = ui.win;
-        self.output(ui, move |_, e, img| e.store(&img, move |e| f(h, e.path())));
+        self.output(ui, move |w, e, img| e.store(w, &img, false, move |e| f(h, e.path())));
     }
     fn drag_out(&mut self, ui: &mut Ui) {
         ui.m.active = None;
@@ -1325,9 +1416,7 @@ impl Editor {
                 let Some(w) = window::get(h) else { return };
                 w.release_mouse();
                 if ok && !alt && settings::get().qa_close_after_drag {
-                    w.with::<Editor, _>(|e| e.store(&img, |_| {}));
-                    w.close();
-                    quick::close_id(&id);
+                    w.with::<Editor, _>(|e| e.store(&w, &img, true, move |_| quick::close_id(&id)));
                 }
             });
         });
@@ -1338,8 +1427,8 @@ impl Editor {
         self.output(ui, move |w, e, img| {
             let h = w.hwnd.0 as isize;
             let (st, mut entry, origin) = (e.st.clone(), e.entry.clone(), e.origin.clone());
-            e.store(&img, |_| {});
-            let w = w.clone();
+            (entry.w, entry.h) = (img.w, img.h);
+            e.store(w, &img, false, |_| {});
             app::defer(move || {
                 let s = settings::get();
                 let dst = if direct {
@@ -1360,10 +1449,18 @@ impl Editor {
                         let dir = dst.parent().unwrap_or(Path::new("")).to_string_lossy().to_string();
                         settings::update(|s| s.last_save_dir = dir);
                         toast::show("check", "Image saved", &dst.to_string_lossy());
+                        // The entry in the history also needs its new picture before this.
+                        app::finish_writes();
                         entry.saved = Some(dst);
                         entry.save_meta();
-                        quick::saved(&entry.id);
-                        w.close();
+                        app::post(move || {
+                            quick::saved(&entry);
+                            // The window stays open if the history could not store the changes.
+                            let w = window::get(h).filter(|w| w.with::<Editor, _>(|e| e.dirty()) == Some(false));
+                            if let Some(w) = w {
+                                w.close();
+                            }
+                        });
                     }
                     Err(m) => toast::error("The image could not be saved", &m),
                 }
@@ -1559,6 +1656,7 @@ impl Editor {
             }
             if ui.button(id("sheet-cancel"), rect(r.r - 210.0, y, 90.0, 32.0), "Cancel", Kind::Normal).clicked || ui.key(VK_ESCAPE, "") {
                 self.confirm = false;
+                crate::worker::stay();
             }
             if ui.button(id("sheet-drop"), rect(r.l + 22.0, y, 112.0, 32.0), "Discard", Kind::Normal).clicked {
                 self.saved = self.st.clone();
@@ -1601,10 +1699,15 @@ impl View for Editor {
         match e {
             Event::Close => {
                 self.end_edit();
-                if self.dirty() && !self.confirm {
-                    self.confirm = true;
-                    return true;
+                // Only the buttons of the question close a window with changes.
+                self.confirm = self.dirty();
+                if self.confirm {
+                    self.crop = None;
                 }
+                self.confirm
+            }
+            Event::Destroyed => {
+                crate::worker::editor_closed();
                 false
             }
             Event::Drop(files, p) => {

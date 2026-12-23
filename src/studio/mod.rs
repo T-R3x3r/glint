@@ -22,9 +22,11 @@ use crate::{app, clipboard, quick, settings, shot, toast, util};
 use decode::Reader;
 use export::{Format, Job};
 use project::{Clip, Project};
-use scene::{Source, Tracks};
+use scene::{Loading, Source};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+pub use editor::{exporting, renamed};
 
 /// Opens a recording from the history.
 pub fn open_entry(e: Entry) {
@@ -57,6 +59,39 @@ pub fn open_file(p: &Path) {
     e.file = p.file_name().unwrap_or_default().to_string_lossy().to_string();
     e.title = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
     load(e, p.to_path_buf());
+}
+
+/// Shows a card for a video or GIF file. The file itself does not change.
+pub fn add_to_overlay(p: &Path) {
+    let mut e = history::create(if is_gif(p) { Media::Gif } else { Media::Video });
+    e.file = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+    e.title = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let (keep, p) = (shot::SendBox(app::KeepAlive::new()), p.to_path_buf());
+    std::thread::spawn(move || {
+        util::com_thread();
+        let r = first_picture(&p).and_then(|x| {
+            std::fs::create_dir_all(e.dir()).map_err(|x| x.to_string())?;
+            if std::fs::hard_link(&p, e.path()).is_err() {
+                std::fs::copy(&p, e.path()).map_err(|x| x.to_string())?;
+            }
+            Ok(x)
+        });
+        app::post(move || {
+            let _keep = keep.take();
+            match r {
+                Ok((img, w, h, secs)) => {
+                    (e.w, e.h, e.secs) = (w, h, secs);
+                    e.save_thumb(&img);
+                    e.save_meta();
+                    quick::add(&e, &img, true);
+                }
+                Err(m) => {
+                    e.delete();
+                    toast::error("The file could not be opened", &m);
+                }
+            }
+        });
+    });
 }
 
 /// Puts a file of the user into the history. A second name for the same data needs no space.
@@ -181,17 +216,18 @@ fn read(e: &Entry, path: &Path) -> Result<Loaded, String> {
     let cam = dir.join("camera.mp4");
     let edge = background::edge_color(&first);
     let src = Source {
-        screen: file,
         camera: (raw && cam.exists()).then_some(cam),
         raw,
         ev,
         w: r.w as f32,
         h: r.h as f32,
         secs: r.secs.max(1.0 / r.fps),
-        fps: r.fps,
+        // The recorder writes a correct value.
+        fps: if raw { r.fps } else { decode::frame_rate(&file).unwrap_or(r.fps) },
         cursors: vec![],
         first,
         edge,
+        screen: file,
     };
     Ok(Loaded { src, gif })
 }
@@ -265,7 +301,7 @@ enum Then {
 struct Order {
     src: Arc<Source>,
     p: Project,
-    tracks: Tracks,
+    tracks: Loading,
     format: Format,
     entry: Entry,
     then: Then,
@@ -280,7 +316,10 @@ fn render(o: Order, job: Arc<Job>, done: impl FnOnce(Result<PathBuf, String>) + 
     let _ = std::fs::create_dir_all(o.entry.dir());
     std::thread::spawn(move || {
         util::com_thread();
-        let run = || export::run(&o.src, &o.p, &o.tracks, o.format, part.clone(), &job);
+        let run = || match o.tracks.wait(&job.cancel) {
+            Some(t) => export::run(&o.src, &o.p, &t, o.format, part.clone(), &job),
+            None => Ok(None),
+        };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
         let r = r.unwrap_or_else(|_| Err("The export stopped because of an internal error.".into()));
         app::post(move || {
@@ -343,7 +382,7 @@ fn finish(o: Order, part: &Path, out: export::Out) -> Result<PathBuf, String> {
     e.save_meta();
     e.save_thumb(&out.thumb);
     if quick::shows(&e.id) {
-        quick::update(&e, &out.thumb);
+        quick::update(&e, &out.thumb, true);
     } else {
         quick::add(&e, &out.thumb, true);
     }

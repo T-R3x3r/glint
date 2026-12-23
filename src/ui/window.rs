@@ -240,8 +240,13 @@ pub fn has_backdrop() -> bool {
     !NO_BACKDROP.get()
 }
 
-pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
+pub fn open(mut opts: Opts, view: Box<dyn View>) -> Result<Win> {
     register();
+    if opts.kind == Kind::App {
+        // The complete window must fit on a small screen.
+        let (r, room) = (opts.rect, monitor_at(opts.rect.center()).work);
+        opts.rect = rect(r.l, r.t, r.w().min(room.w()), r.h().min(room.h())).clamp_into(&room);
+    }
     let r = opts.rect.round();
     let (style, mut ex) = match opts.kind {
         Kind::App => (WS_OVERLAPPEDWINDOW, WS_EX_APPWINDOW),
@@ -398,7 +403,7 @@ impl WinCore {
         }
         unsafe {
             if self.opts.activate {
-                let _ = ShowWindow(self.hwnd, SW_SHOW);
+                let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
                 app::force_foreground(self.hwnd);
             } else {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -557,6 +562,9 @@ impl WinCore {
             Ok(t) => t,
             Err(e) => {
                 crate::log!("window surface: {e}");
+                // The editors store their changes before the restart.
+                drop(mem);
+                drop(view);
                 if gfx().lost() {
                     app::restart_after_device_loss("warm");
                 }
@@ -607,9 +615,10 @@ impl WinCore {
         if self.cursor.replace(cursor) != cursor && input.inside {
             set_cursor(cursor);
         }
-        if anim {
+        if anim || input.acted() {
             self.invalidate();
-        } else if let Some(w) = wake {
+        }
+        if let Some(w) = wake.filter(|_| !anim) {
             unsafe { SetTimer(Some(self.hwnd), TIMER_WAKE, (w * 1000.0).ceil().max(1.0) as u32, None) };
         }
         if let Some(r) = caret {
@@ -920,7 +929,10 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         WM_GETMINMAXINFO => {
             let p = &mut *(lp.0 as *mut MINMAXINFO);
             let s = win.scale.get();
-            p.ptMinTrackSize = POINT { x: (win.opts.min.0 as f32 * s) as i32, y: (win.opts.min.1 as f32 * s) as i32 };
+            // The complete window must fit on a small screen.
+            let room = monitor_at(win.screen_rect().center()).work;
+            let min = |v: i32, room: f32| (v as f32 * s).min(room) as i32;
+            p.ptMinTrackSize = POINT { x: min(win.opts.min.0, room.w()), y: min(win.opts.min.1, room.h()) };
             zero
         }
         WM_SIZE => {

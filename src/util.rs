@@ -148,6 +148,28 @@ pub fn unique_path(p: &Path) -> PathBuf {
     (2..).map(|n| p.with_file_name(format!("{stem} ({n}){ext}"))).find(|q| !q.exists()).unwrap()
 }
 
+/// Writes a complete file or keeps the old one. A full disk must not destroy the old content.
+pub fn write_file(p: &Path, data: &[u8]) -> Result<(), String> {
+    let mut name = p.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{:x}-tmp", random()));
+    let tmp = p.with_file_name(name);
+    let r = std::fs::write(&tmp, data).and_then(|_| {
+        std::fs::rename(&tmp, p).or_else(|e| {
+            // Some programs permit changes of a file that they show, but no replacement. The
+            // disk has enough space for the data here.
+            if !p.is_file() {
+                return Err(e);
+            }
+            std::fs::remove_file(&tmp)?;
+            std::fs::write(p, data)
+        })
+    });
+    r.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
 pub fn open_path(p: &Path) {
     shell(&HSTRING::from(p.as_os_str()), None);
 }

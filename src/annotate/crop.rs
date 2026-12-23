@@ -134,6 +134,7 @@ impl Editor {
         let mut st = self.st.clone();
         st.doc.area = c.r.union(&c.view);
         // Parts that an earlier crop removed are visible, because this crop can restore them.
+        st.doc.cut = None;
         st.doc.objs.iter_mut().for_each(|o| o.clip = None);
         let content = c.r;
         let cv = ui.c;

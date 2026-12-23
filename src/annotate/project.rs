@@ -19,8 +19,7 @@ pub fn save(st: &State, path: &Path) -> Result<(), String> {
     for p in &st.pics {
         block(&files::encode_png(p)?);
     }
-    let tmp = path.with_extension("glint-tmp");
-    std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| e.to_string())
+    crate::util::write_file(path, &out)
 }
 
 pub fn load(path: &Path) -> Result<State, String> {

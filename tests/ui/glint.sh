@@ -30,7 +30,7 @@ t() { g "test?$1"; sleep "${2:-0.15}"; }
 pids() { grep -o '\[[0-9]*\]' "$GLINT_DATA_DIR/glint.log" 2> /dev/null | tr -d '[]' | sort -u; }
 # Stops the test instance. A process that still ends would keep the data folder in use.
 quit() {
-  g quit; sleep 0.4
+  g "quit?ask=0"; sleep 0.4
   for p in $(pids); do
     for _ in $(seq 1 60); do
       tasklist //FI "PID eq $p" //FI "IMAGENAME eq glint.exe" 2> /dev/null | grep -q glint.exe || break

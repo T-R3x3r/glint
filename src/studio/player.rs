@@ -1,7 +1,7 @@
 //! Playback of the preview: one thread decodes pictures and one thread plays the sound.
 
 use super::decode::{Frame, Reader};
-use super::project::Project;
+use super::project::{Clip, Project};
 use super::scene::Tracks;
 use crate::gfx::*;
 use crate::record::audio::{soft_clip, stereo_float};
@@ -20,8 +20,13 @@ pub fn mix(p: &Project, tr: &Tracks, from: i64, out: &mut [f32]) {
     let rate = RATE as f64;
     let n = (out.len() / 2) as i64;
     let mut start = 0i64;
-    for c in &p.clips {
-        let (a, len) = ((c.a * rate) as i64, (c.len() * rate) as i64);
+    let at = |t: f64| (t * rate).round() as i64;
+    for (k, c) in p.clips.iter().enumerate() {
+        let (a, len) = (at(c.a), at(c.b) - at(c.a));
+        // The sound continues without a change where nothing was removed.
+        let joined = |n: Option<&Clip>, edge: f64, f: fn(&Clip) -> f64| n.is_some_and(|n| at(f(n)) == at(edge));
+        let before = c.a <= 0.0 || joined(k.checked_sub(1).and_then(|k| p.clips.get(k)), c.a, |n| n.b);
+        let after = joined(p.clips.get(k + 1), c.b, |n| n.a);
         let (x, y) = (from.max(start), (from + n).min(start + len));
         if x < y {
             let part = &mut out[((x - from) * 2) as usize..((y - from) * 2) as usize];
@@ -34,7 +39,7 @@ pub fn mix(p: &Project, tr: &Tracks, from: i64, out: &mut [f32]) {
             const F: i64 = RATE as i64 / 250;
             for (i, s) in part.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let i = x - start + i as i64;
-                let e = i.min(len - 1 - i);
+                let e = if before { F } else { i }.min(if after { F } else { len - 1 - i });
                 if e < F {
                     let k = e as f32 / F as f32;
                     s[0] *= k;
@@ -301,7 +306,6 @@ mod tests {
     use super::*;
     use crate::record::audio::Wav;
     use crate::studio::decode::Pcm;
-    use crate::studio::project::Clip;
 
     #[test]
     fn cuts_apply_to_the_sound() {
@@ -321,6 +325,10 @@ mod tests {
         assert!((at(1.5) - 0.2).abs() < 1e-3);
         assert_eq!(at(2.5), 0.0);
         assert!(at(1.0) < 0.01);
+        // A cut that removes nothing does not change the sound.
+        let p = Project { clips: vec![Clip { a: 0.0, b: 0.5 }, Clip { a: 0.5, b: 1.0 }], ..Default::default() };
+        mix(&p, &tr, 0, &mut out);
+        assert!((0..60).all(|i| (out[(RATE as usize / 2 - 30 + i) * 2] - 0.1).abs() < 1e-3));
         drop(tr);
         let _ = std::fs::remove_file(f);
     }

@@ -22,7 +22,12 @@ pub fn open_entry(e: Entry, img: Option<Image>) {
         return w.show();
     }
     match load_state(&e, img) {
-        Ok((st, _)) => editor::open_state(st, e, None, false),
+        Ok((mut st, edited)) => {
+            if !edited {
+                st.doc.bg = editor::remembered_background();
+            }
+            editor::open_state(st, e, None, false)
+        }
         Err(m) => toast::error("The screenshot could not be opened", &m),
     }
 }
@@ -44,9 +49,7 @@ fn load_state(e: &Entry, img: Option<Image>) -> Result<(State, bool), String> {
         Some(i) => i,
         None => files::load(&e.path())?,
     };
-    let mut st = State::new(img, e.scale.max(1.0));
-    st.doc.bg = editor::remembered_background();
-    Ok((st, false))
+    Ok((State::new(img, e.scale.max(1.0)), false))
 }
 
 /// Opens an image that is not a file, for example from the clipboard.
@@ -98,8 +101,8 @@ fn guess_scale(img: &Image) -> f32 {
     m.scale.max((img.w.max(img.h) as f32 / 2200.0).min(4.0)).max(1.0)
 }
 
-/// Changes a capture of the history without a window.
-pub fn change_entry(mut e: Entry, f: impl FnOnce(&mut State)) {
+/// Changes a capture of the history without a window. An open editor follows the change.
+pub fn change_entry(mut e: Entry, f: impl Fn(&mut State)) {
     let r = (|| -> Result<Image, String> {
         let (mut st, edited) = load_state(&e, None)?;
         f(&mut st);
@@ -114,7 +117,15 @@ pub fn change_entry(mut e: Entry, f: impl FnOnce(&mut State)) {
         Ok(img)
     })();
     match r {
-        Ok(img) => quick::update(&e, &img),
+        Ok(img) => {
+            quick::update(&e, &img, true);
+            if let Some(w) = editor::find_open(&e.id) {
+                w.with::<editor::Editor, _>(|x| {
+                    x.follow(&f);
+                    x.entry.scale = e.scale;
+                });
+            }
+        }
         Err(m) => toast::error("The screenshot could not be changed", &m),
     }
 }

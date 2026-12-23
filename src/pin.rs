@@ -5,7 +5,7 @@ use crate::history;
 use crate::ui::window::{self, Opts, View, Win};
 use crate::ui::*;
 use crate::{annotate, app, clipboard, files, settings, shot, toast, util};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 struct Pin {
@@ -55,6 +55,16 @@ pub fn open(img: Image, path: Option<PathBuf>, at: Option<Rect>) {
     }
 }
 
+/// Uses the new path after the user gave the capture another name.
+pub fn renamed(old: &Path, new: &Path) {
+    each(|w| {
+        w.with::<Pin, _>(|p| {
+            if p.path.as_deref() == Some(old) {
+                p.path = Some(new.to_path_buf());
+            }
+        });
+    });
+}
 fn each(f: impl Fn(&Win)) {
     for w in window::all().iter().filter(|w| w.is::<Pin>()) {
         f(w);
@@ -81,7 +91,9 @@ pub fn count() -> usize {
 impl Pin {
     /// Changes the size. The point `anchor` (0 to 1 in both directions) keeps its place.
     fn resize(&mut self, win: isize, zoom: f32, anchor: Pt) {
-        let z = zoom.clamp(24.0 / self.img.w.min(self.img.h) as f32, 6.0);
+        // A very thin picture needs a larger scale before the user can see it.
+        let min = 24.0 / self.img.w.min(self.img.h) as f32;
+        let z = zoom.clamp(min, min.max(6.0));
         self.zoom = z;
         let (w, h) = ((self.img.w as f32 * z).round(), (self.img.h as f32 * z).round());
         app::defer(move || {

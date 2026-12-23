@@ -1,7 +1,7 @@
 //! The timeline: ruler, zoom track, clips with pictures, cuts and the playhead.
 
 use super::editor::{Drag, Sel, Studio, Trim};
-use super::project::{Project, Zoom};
+use super::project::{Project, Zoom, MIN_ZOOM};
 use crate::gfx::*;
 use crate::ui::*;
 use crate::util;
@@ -15,7 +15,6 @@ const TRACK_H: f32 = 28.0;
 const CLIP_T: f32 = 98.0;
 const CLIP_H: f32 = 60.0;
 const MIN_CLIP: f64 = 0.2;
-const MIN_ZOOM: f64 = 0.5;
 
 /// The step between two labels of the ruler in seconds.
 fn ruler_step(px: f32) -> f64 {
@@ -105,6 +104,7 @@ impl Studio {
         if !ui.i.down {
             self.drag = Drag::None;
             self.trim = None;
+            self.p.separate_zooms();
             self.glide = Some((t.px, self.scroll));
             if self.tl_zoom > 0.0 {
                 // The user selected this scale. It stays for the new length.
@@ -510,6 +510,12 @@ impl Studio {
         if secs - self.p.clips[n - 1].b > 0.05 {
             list.push((self.p.secs(), secs - self.p.clips[n - 1].b, n));
         }
+        let st = ts(11.5, ui.th.text2).w(600);
+        let place = |t: f64, i: usize, w: f32| {
+            let side = if i == 0 { 0.5 } else if i == n { -0.5 } else { 0.0 };
+            Rect::centered(pt(ax.x(t) + w * side, r.t + CLIP_T + CLIP_H + 17.0), w, 21.0)
+        };
+        let mut chips: Vec<(Rect, String, f64, usize)> = vec![];
         for (t, gone, i) in list {
             let s = if gone < 0.05 {
                 String::new()
@@ -518,24 +524,36 @@ impl Studio {
             } else {
                 util::clock(gone)
             };
-            let st = ts(11.5, ui.th.text2).w(600);
             let w = if s.is_empty() { 26.0 } else { ui.c.measure(&s, &st, 0.0).0 + 32.0 };
-            let q = Rect::centered(pt(ax.x(t), r.t + CLIP_T + CLIP_H + 17.0), w, 21.0);
-            let q = if i == 0 {
-                q.offset(w / 2.0, 0.0)
-            } else if i == n {
-                q.offset(-w / 2.0, 0.0)
-            } else {
-                q
-            };
+            chips.push((place(t, i, w), s, t, i));
+        }
+        // Chips of cuts that are near each other show only the symbol. When this is not
+        // sufficient, a larger scale of the timeline shows the others.
+        let near = |a: &Rect, b: &Rect| a.r + 2.0 > b.l;
+        let full: Vec<Rect> = chips.iter().map(|c| c.0).collect();
+        let mut end = f32::MIN;
+        for (k, (q, s, t, i)) in chips.into_iter().enumerate() {
+            let tight = k > 0 && near(&full[k - 1], &q) || k + 1 < full.len() && near(&q, &full[k + 1]);
+            let q = if tight { place(t, i, 26.0) } else { q };
+            if q.l < end + 2.0 {
+                continue;
+            }
+            end = q.r;
             if q.r < r.l || q.l > r.r {
                 continue;
             }
+            let tip = match (s.is_empty(), tight) {
+                (true, _) => "Join the clips".to_string(),
+                (_, true) => format!("Bring this part back ({s})"),
+                _ => "Bring this part back".to_string(),
+            };
             let o = ui.interact(idn("cut", i), q);
             ui.c.fill_round(q, 6.0, ui.th.ctl.mix(ui.th.ctl_hover, o.h));
             ui.c.icon("scissors", rect(q.l + 6.0, q.t, 14.0, q.h()), 12.0, ui.th.text2.mix(ui.th.text, o.h));
-            ui.c.text(&s, Rect { l: q.l + 23.0, ..q }, &st);
-            ui.tooltip(&o, q, if gone < 0.05 { "Join the clips" } else { "Bring this part back" });
+            if !tight {
+                ui.c.text(&s, Rect { l: q.l + 23.0, ..q }, &st);
+            }
+            ui.tooltip(&o, q, &tip);
             if o.clicked {
                 self.sel = Sel::None;
                 if i == 0 {
@@ -546,6 +564,7 @@ impl Studio {
                     self.p.clips[i - 1].b = self.p.clips[i].b;
                     self.p.clips.remove(i);
                 }
+                self.p.separate_zooms();
                 return;
             }
         }

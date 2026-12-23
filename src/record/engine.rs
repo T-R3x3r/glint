@@ -634,7 +634,8 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         }
     }
 
-    if sh.cmd() == DISCARD {
+    // A second press of the shortcut can come before the first picture. There is nothing to store.
+    if sh.cmd() == DISCARD || thumb.is_none() && base < SEC {
         ev.dir = None;
         if let Sink::Gif(tx, j) = sink {
             drop(tx);

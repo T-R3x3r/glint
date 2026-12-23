@@ -5,7 +5,7 @@ use crate::history::Media;
 use crate::select::{self, Frozen, Mode, Request};
 use crate::ui::window;
 use crate::{annotate, app, capture, clipboard, dnd, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, testing, toast, util};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::core::HSTRING;
@@ -71,6 +71,8 @@ pub fn main(first: &str) {
     app::set_hook(|_, msg, wp, _| {
         if msg == WM_ENDSESSION && wp.0 != 0 {
             record::stop_for_shutdown();
+            annotate::editor::keep_all();
+            app::finish_writes();
         }
         None
     });
@@ -120,7 +122,10 @@ pub fn run(text: &str) {
     app::refresh_theme();
     let action = c.get("action").map(String::from);
     if record::active() && matches!(c.name.as_str(), "record" | "record-now" | "all-in-one" | "record-stop") {
-        record::stop();
+        // A recording that already stops cannot stop again. The command is then for the next one.
+        if c.name == "record-stop" || !record::wait_for_end(text) {
+            record::stop();
+        }
         return;
     }
     if needs_screen(&c.name) && select::is_open() {
@@ -240,8 +245,7 @@ pub fn run(text: &str) {
         }
         "warm" => {}
         "test" => crate::testing::run(&c),
-        "quit" if record::active() => record::stop_and_quit(),
-        "quit" => app::quit(),
+        "quit" => quit(c.get("ask") != Some("0")),
         other => {
             crate::log!("unknown command: {other}");
             let text = match crate::command::similar(other) {
@@ -251,6 +255,43 @@ pub fn run(text: &str) {
             toast::show_long("circle-help", &format!("Glint has no command \"{other}\""), &text);
         }
     }
+}
+
+thread_local! {
+    /// The program ends when no editor has changes.
+    static LEAVING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Ends the program. With `ask`, open editors show their question about changes first.
+/// Otherwise the changes go to the history without a question.
+pub fn quit(ask: bool) {
+    if record::active() {
+        return record::stop_and_quit(ask);
+    }
+    if ask {
+        if let Some(w) = studio::exporting() {
+            w.show();
+            return toast::show_long("clock", "An export is still running", "Wait for its end or cancel it, and then quit Glint.");
+        }
+        LEAVING.set(true);
+        if annotate::editor::ask_next() {
+            return;
+        }
+    } else {
+        annotate::editor::keep_all();
+    }
+    ipc::to_agent("worker-quits");
+    app::quit();
+}
+/// Continues to quit after the user answered the question of an editor.
+pub fn editor_closed() {
+    if LEAVING.get() {
+        app::defer(|| quit(true));
+    }
+}
+/// The user does not want to quit now.
+pub fn stay() {
+    LEAVING.set(false);
 }
 
 fn capture_rect(r: crate::gfx::Rect, action: Option<String>) {
@@ -279,12 +320,21 @@ pub fn open_file(p: PathBuf) {
 }
 
 fn add_to_overlay(p: &Path) {
+    if util::is_video(p) || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif")) {
+        return studio::add_to_overlay(p);
+    }
     let r = (|| -> Result<(), String> {
         let img = crate::files::load(p)?;
         let mut e = history::create(Media::Image);
         e.file = p.file_name().ok_or("no file name")?.to_string_lossy().to_string();
         (e.w, e.h) = (img.w, img.h);
-        std::fs::copy(p, e.path()).map_err(|x| x.to_string())?;
+        if crate::files::can_write(p) {
+            std::fs::copy(p, e.path()).map_err(|x| x.to_string())?;
+        } else {
+            // The editor must be able to store the picture again under this name.
+            e.file = Path::new(&e.file).with_extension("png").to_string_lossy().to_string();
+            crate::files::save(&img, &e.path())?;
+        }
         e.save_thumb(&img);
         e.save_meta();
         quick::add(&e, &img, true);

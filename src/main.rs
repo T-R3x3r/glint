@@ -46,9 +46,10 @@ fn main() -> ExitCode {
         "" => agent::main(false),
         "--agent" => agent::main(true),
         "--worker" => worker::main(args.get(1).map_or("warm", |s| s.as_str())),
-        "quit" => {
-            ipc::to_running_worker("quit");
-            ipc::to_agent("quit");
+        _ if command::Command::parse(first).name == "quit" => {
+            if !ipc::to_agent(first) {
+                ipc::to_running_worker(first);
+            }
         }
         "--help" | "-h" | "-?" | "/?" | "help" => util::tell(&command::help()),
         "--version" | "-v" => util::tell(&format!("Glint {}\n", env!("CARGO_PKG_VERSION"))),

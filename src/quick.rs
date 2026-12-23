@@ -33,7 +33,10 @@ struct Card {
     thumb: Image,
     blur: Image,
     ready: bool,
+    /// The card shows its last version in the folder for exports.
     saved: bool,
+    /// The saved file is older than the last change.
+    outdated: bool,
     fresh: bool,
     pos: Pt,
     target: Pt,
@@ -109,6 +112,7 @@ pub fn add(e: &Entry, img: &Image, ready: bool) {
         blur,
         ready,
         saved: false,
+        outdated: false,
         fresh: true,
         pos: from,
         target,
@@ -186,12 +190,19 @@ pub fn ready(id: &str) {
         c.ready = true;
     });
 }
-pub fn saved(id: &str) {
-    by_id(id, |c| c.saved = true);
-}
-/// Replaces the picture and the metadata of a card after an edit.
-pub fn update(e: &Entry, img: &Image) {
+pub fn saved(e: &Entry) {
     by_id(&e.id, |c| {
+        c.e.saved = e.saved.clone();
+        (c.saved, c.outdated) = (true, false);
+    });
+}
+/// Replaces the picture and the metadata of a card after an edit. An earlier saved file does
+/// not contain a `changed` picture.
+pub fn update(e: &Entry, img: &Image, changed: bool) {
+    by_id(&e.id, |c| {
+        if changed {
+            (c.saved, c.outdated) = (false, true);
+        }
         c.thumb = fit_thumb(img, c.thumb.w, c.thumb.h);
         c.blur = soft_blur(&c.thumb, 48);
         c.e = e.clone();
@@ -221,7 +232,7 @@ pub fn close_all() {
 pub fn save_all() {
     for h in order() {
         with(h, |c| {
-            if c.save(false) {
+            if c.saved || c.save(false) {
                 c.leave = Some(Leave::Slide);
             }
         });
@@ -348,7 +359,7 @@ impl Card {
         // `other` uses the opposite of the save behavior in the settings.
         match shot::save_copy_to(&mut self.e, settings::get().qa_ask_dest != other) {
             Ok(_) => {
-                self.saved = true;
+                (self.saved, self.outdated) = (true, false);
                 true
             }
             Err(m) => {
@@ -465,7 +476,7 @@ impl Card {
                         Ok(()) => {
                             e.saved = Some(d);
                             e.save_meta();
-                            saved(&e.id);
+                            saved(&e);
                         }
                         Err(m) => toast::error("The file could not be saved", &m),
                     }
@@ -474,7 +485,7 @@ impl Card {
             Act::SaveAll => ui.defer(save_all),
             Act::Look => ui.defer(move || crate::look::open(&p)),
             Act::Reveal => {
-                let p = self.e.saved.clone().filter(|p| p.exists()).unwrap_or(p);
+                let p = self.e.saved.clone().filter(|p| p.exists() && !self.outdated).unwrap_or(p);
                 ui.defer(move || util::reveal(&p));
             }
             Act::OpenWith => ui.defer(move || util::open_with(&p)),

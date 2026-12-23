@@ -18,6 +18,9 @@ impl Clip {
     }
 }
 
+/// The smallest length of a zoom in seconds.
+pub const MIN_ZOOM: f64 = 0.5;
+
 /// An enlarged part of the video. Times are seconds in the source.
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
@@ -133,7 +136,7 @@ impl Project {
             let _ = std::fs::create_dir_all(d);
         }
         if let Ok(b) = serde_json::to_vec_pretty(self) {
-            let _ = std::fs::write(file, b);
+            let _ = crate::util::write_file(file, &b);
         }
     }
     /// True when the clips fit to a source with this length.
@@ -189,6 +192,27 @@ impl Project {
         true
     }
 
+    /// Corrects zooms that cover each other. This occurs when a part of the source comes back
+    /// that contains a zoom and a newer zoom goes across the cut.
+    pub fn separate_zooms(&mut self) {
+        self.zooms.sort_by(|a, b| a.a.total_cmp(&b.a));
+        let mut v: Vec<Zoom> = vec![];
+        for mut z in self.zooms.drain(..) {
+            if let Some(last) = v.last_mut().filter(|l| l.b > z.a) {
+                if z.a - last.a >= MIN_ZOOM {
+                    last.b = z.a;
+                } else {
+                    z.a = last.b;
+                    if z.b - z.a < MIN_ZOOM {
+                        continue;
+                    }
+                }
+            }
+            v.push(z);
+        }
+        self.zooms = v;
+    }
+
     /// Adds a zoom for each group of clicks.
     pub fn zoom_to_clicks(&mut self, ev: &Events, secs: f64) {
         let mut v: Vec<Zoom> = vec![];
@@ -214,6 +238,20 @@ impl Project {
 mod tests {
     use super::*;
     use crate::record::events::Click;
+
+    #[test]
+    fn zooms_do_not_cover_each_other() {
+        let z = |a: f64, b: f64| Zoom { a, b, ..Default::default() };
+        let run = |v: Vec<Zoom>| {
+            let mut p = Project { zooms: v, ..Default::default() };
+            p.separate_zooms();
+            p.zooms.iter().map(|z| (z.a, z.b)).collect::<Vec<_>>()
+        };
+        assert_eq!(run(vec![z(5.0, 8.0), z(3.0, 9.5)]), [(3.0, 5.0), (5.0, 8.0)]);
+        assert_eq!(run(vec![z(3.0, 6.0), z(3.1, 9.0)]), [(3.0, 6.0), (6.0, 9.0)]);
+        assert_eq!(run(vec![z(3.0, 6.0), z(3.1, 5.0)]), [(3.0, 6.0)]);
+        assert_eq!(run(vec![z(1.0, 2.0), z(2.0, 2.1), z(4.0, 4.1)]), [(1.0, 2.0), (2.0, 2.1), (4.0, 4.1)]);
+    }
 
     #[test]
     fn cuts_change_the_time() {

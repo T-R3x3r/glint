@@ -251,7 +251,32 @@ pub fn trim_memory() {
     }
 }
 
+static WRITES: AtomicU32 = AtomicU32::new(0);
+
+/// A thread writes a file of the user. The process does not end before the file is complete.
+pub struct Write(());
+impl Write {
+    pub fn new() -> Write {
+        WRITES.fetch_add(1, Ordering::AcqRel);
+        Write(())
+    }
+}
+impl Drop for Write {
+    fn drop(&mut self) {
+        WRITES.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+/// Waits for the threads that write files of the user.
+pub fn finish_writes() {
+    let t = std::time::Instant::now();
+    while WRITES.load(Ordering::Acquire) > 0 && t.elapsed().as_secs() < 10 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Ends the message loop. The jobs that wait in the queue still run.
 pub fn quit() {
+    finish_writes();
     unsafe { PostQuitMessage(0) }
 }
 
@@ -259,6 +284,7 @@ pub fn quit() {
 /// replaces this one and runs `cmd`.
 pub fn restart_after_device_loss(cmd: &str) -> ! {
     crate::log!("graphics device lost");
+    crate::annotate::editor::keep_all();
     crate::ipc::spawn(&["--worker", cmd]);
     std::process::exit(4);
 }

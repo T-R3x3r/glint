@@ -1,10 +1,10 @@
 //! A small window that asks for the name of a new capture.
 
 use crate::gfx::*;
-use crate::history::{Entry, Media};
+use crate::history::{self, Entry, Media};
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
-use crate::{app, clipboard, files, quick, toast, util};
+use crate::{annotate, app, clipboard, files, pin, quick, studio, toast, util};
 use std::path::Path;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -38,12 +38,15 @@ pub fn rename(e: Entry, copied: bool) {
 }
 
 /// Gives the media file of an entry a new name.
-fn apply(mut e: Entry, file: String, copied: bool) {
+fn apply(e: Entry, file: String, copied: bool) {
+    // Other windows can change the capture while the user types.
+    let mut e = history::load(&e.id).unwrap_or(e);
     if file == e.file {
         return;
     }
     let to = util::unique_path(&e.dir().join(&file));
-    if let Err(m) = std::fs::rename(e.path(), &to) {
+    let from = e.path();
+    if let Err(m) = std::fs::rename(&from, &to) {
         return toast::error("The name could not be changed", &m.to_string());
     }
     e.file = to.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -55,6 +58,9 @@ fn apply(mut e: Entry, file: String, copied: bool) {
     }
     e.save_meta();
     quick::renamed(&e);
+    annotate::editor::renamed(&e);
+    studio::renamed(&e);
+    pin::renamed(&from, &to);
     if copied {
         match files::load(&e.path()) {
             Ok(img) if e.media == Media::Image => clipboard::copy_image(&img, None, Some(&e.path())),

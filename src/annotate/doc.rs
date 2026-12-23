@@ -69,6 +69,10 @@ pub struct Doc {
     pub area: Rect,
     /// The visible part without the pictures that were added later.
     pub core: Rect,
+    /// The part of the base image that the last crop kept. The rest stays hidden when the
+    /// visible area becomes larger again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cut: Option<Rect>,
     /// The color of the area that the base image does not cover.
     pub fill: Color,
     pub objs: Vec<Obj>,
@@ -88,6 +92,7 @@ impl Default for Doc {
         Doc {
             area: Rect::EMPTY,
             core: Rect::EMPTY,
+            cut: None,
             fill: Color::WHITE,
             objs: vec![],
             bg: Background::default(),
@@ -314,14 +319,16 @@ impl Obj {
         !matches!(self.shape, Shape::Redact { .. } | Shape::Spotlight { .. } | Shape::Picture { .. } | Shape::Highlight { .. })
     }
 
+    /// The part of a rectangle that the clip of the object keeps.
+    fn kept(&self, r: &Rect) -> Rect {
+        self.clip.map_or(*r, |c| c.intersect(r))
+    }
+
     /// The rectangle with resize handles, for shapes that have one.
     pub fn frame(&self) -> Option<Rect> {
         match &self.shape {
-            Shape::Rect { r, .. }
-            | Shape::Ellipse { r, .. }
-            | Shape::Redact { r, .. }
-            | Shape::Spotlight { r, .. }
-            | Shape::Picture { r, .. } => Some(*r),
+            Shape::Rect { r, .. } | Shape::Ellipse { r, .. } | Shape::Redact { r, .. } | Shape::Spotlight { r, .. } => Some(*r),
+            Shape::Picture { r, .. } => Some(self.kept(r)),
             Shape::Text { area, .. } => Some(*area),
             _ => None,
         }
@@ -337,7 +344,8 @@ impl Obj {
                     r.inset(-w)
                 }
             }
-            Shape::Redact { r, .. } | Shape::Spotlight { r, .. } | Shape::Picture { r, .. } => *r,
+            Shape::Redact { r, .. } | Shape::Spotlight { r, .. } => *r,
+            Shape::Picture { r, .. } => self.kept(r),
             Shape::Line { a, b, bend } => bounds_of(&sample(*a, *b, *bend, 12)).inset(-w),
             Shape::Arrow { a, b, bend, .. } => bounds_of(&sample(*a, *b, *bend, 12)).inset(-w * 3.0),
             Shape::Text { area, .. } => *area,
@@ -437,7 +445,9 @@ impl Obj {
     pub fn moved(&self, d: Pt) -> Obj {
         let mut o = self.clone();
         o.map(Map::Move(d));
-        o.clip = None;
+        if !matches!(o.shape, Shape::Picture { .. }) {
+            o.clip = None;
+        }
         o
     }
 
@@ -446,8 +456,11 @@ impl Obj {
             Shape::Rect { r, .. }
             | Shape::Ellipse { r, .. }
             | Shape::Redact { r, .. }
-            | Shape::Spotlight { r, .. }
-            | Shape::Picture { r, .. } => CORNERS.iter().map(|h| (*h, handle_pos(r, *h))).collect(),
+            | Shape::Spotlight { r, .. } => CORNERS.iter().map(|h| (*h, handle_pos(r, *h))).collect(),
+            Shape::Picture { r, .. } => {
+                let r = self.kept(r);
+                CORNERS.iter().map(|h| (*h, handle_pos(&r, *h))).collect()
+            }
             Shape::Line { a, b, bend } | Shape::Arrow { a, b, bend, .. } => {
                 let m = bend.unwrap_or(a.lerp(*b, 0.5));
                 vec![(Handle::Start, *a), (Handle::End, *b), (Handle::Bend, m)]
@@ -470,8 +483,13 @@ impl Obj {
         let mut o = Obj { clip: None, ..self.clone() };
         match &mut o.shape {
             Shape::Picture { r, .. } => {
-                let k = r.w() / r.h().max(1.0);
-                *r = resize_rect(*r, h, p, if shift { None } else { Some(k) }, alt);
+                // The user holds the part that a crop kept. The hidden part follows it.
+                let a = self.kept(r);
+                let b = resize_rect(a, h, p, if shift { None } else { Some(a.w() / a.h().max(1.0)) }, alt);
+                let (kx, ky) = (b.w() / a.w().max(1.0), b.h() / a.h().max(1.0));
+                let follow = |p: Pt| pt(b.l + (p.x - a.l) * kx, b.t + (p.y - a.t) * ky);
+                *r = Rect::from_pts(follow(r.tl()), follow(r.br()));
+                o.clip = self.clip.map(|_| b);
             }
             Shape::Rect { r, .. } | Shape::Ellipse { r, .. } | Shape::Redact { r, .. } | Shape::Spotlight { r, .. } => {
                 *r = resize_rect(*r, h, p, if shift { Some(1.0) } else { None }, alt);
@@ -574,24 +592,27 @@ impl State {
     pub fn crop(&mut self, area: Rect) {
         self.doc.area = area;
         self.doc.core = area;
-        for o in self.doc.objs.iter_mut().filter(|o| o.is_ink()) {
+        self.doc.cut = Some(area).filter(|a| a.union(&self.base.rect()) != *a);
+        for o in self.doc.objs.iter_mut().filter(|o| !matches!(o.shape, Shape::Spotlight { .. })) {
             o.clip = Some(area);
         }
+    }
+    /// The part of the base image that no crop removed.
+    pub fn base_part(&self) -> Rect {
+        let r = self.base.rect();
+        self.doc.cut.map_or(r, |c| c.intersect(&r))
     }
     pub fn map_all(&mut self, m: Map) {
         self.doc.objs.iter_mut().for_each(|o| o.map(m));
         self.doc.area = m.rect(self.doc.area);
         self.doc.core = m.rect(self.doc.core);
+        self.doc.cut = self.doc.cut.map(|c| m.rect(c));
     }
-    /// Makes the visible area as large as the image and all added pictures.
+    /// Makes the visible area as large as the image and all added pictures. Parts that a crop
+    /// removed do not count.
     pub fn fit_area(&mut self) {
-        let mut a = self.doc.core;
-        for o in &self.doc.objs {
-            if let Shape::Picture { r, .. } = &o.shape {
-                a = a.union(r);
-            }
-        }
-        self.doc.area = a.round();
+        let pics = self.doc.objs.iter().filter(|o| matches!(o.shape, Shape::Picture { .. }) && o.in_sight());
+        self.doc.area = pics.fold(self.doc.core, |a, o| a.union(&o.bounds())).round();
     }
     /// Rotates the image and everything on it clockwise.
     pub fn turn(&mut self, q: u32) {
@@ -619,6 +640,7 @@ impl State {
         self.map_all(m);
         self.doc.area = self.doc.area.round();
         self.doc.core = self.doc.core.round();
+        self.doc.cut = self.doc.cut.map(|c| c.round());
     }
     /// Adds a picture next to the visible area and enlarges the area.
     pub fn append(&mut self, img: Image, below: bool) -> u32 {
@@ -699,6 +721,37 @@ mod tests {
         assert!(st.doc.objs[0].moved(pt(1.0, 0.0)).hit(pt(40.0, 15.0), 0.0));
         st.crop(rect(0.0, 0.0, 100.0, 100.0));
         assert!(st.doc.objs.iter().all(|o| o.in_sight()));
+    }
+
+    #[test]
+    fn a_crop_of_added_pictures_stays() {
+        let img = |w: u32, h: u32| Image::new(w, h, vec![255; (w * h * 4) as usize]);
+        let base = img(100, 100);
+        let mut st = State { doc: Doc { area: base.rect(), core: base.rect(), ..Default::default() }, base, pics: vec![] };
+        let a = st.append(img(100, 100), true);
+        assert_eq!(st.doc.area, rect(0.0, 0.0, 100.0, 200.0));
+        st.crop(rect(20.0, 0.0, 80.0, 150.0));
+        st.fit_area();
+        assert_eq!(st.doc.area, rect(20.0, 0.0, 80.0, 150.0));
+        assert_eq!(st.base_part(), rect(20.0, 0.0, 80.0, 100.0));
+        // Another picture makes the area larger only for itself.
+        let b = st.append(img(80, 40), true);
+        st.fit_area();
+        assert_eq!(st.doc.area, rect(20.0, 0.0, 80.0, 190.0));
+        st.doc.objs.retain(|o| o.id != b);
+        st.fit_area();
+        assert_eq!(st.doc.area, rect(20.0, 0.0, 80.0, 150.0));
+        // A moved picture has the size that the crop gave it.
+        let o = st.obj(a).unwrap().moved(pt(0.0, 30.0));
+        assert_eq!(o.bounds(), rect(20.0, 130.0, 80.0, 50.0));
+        let o = o.drag_handle(Handle::Br, pt(180.0, 230.0), false, false);
+        assert_eq!(o.bounds(), rect(20.0, 130.0, 160.0, 100.0));
+        let Shape::Picture { r, .. } = o.shape else { panic!() };
+        assert_eq!(r, rect(-20.0, 130.0, 200.0, 200.0));
+        // A larger crop brings all parts back.
+        st.crop(rect(0.0, 0.0, 100.0, 200.0));
+        assert_eq!(st.obj(a).unwrap().bounds(), rect(0.0, 100.0, 100.0, 100.0));
+        assert_eq!(st.base_part(), st.base.rect());
     }
 
     #[test]

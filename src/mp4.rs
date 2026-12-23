@@ -114,32 +114,76 @@ fn head(f: &mut (impl Read + Seek), at: u64, len: u64) -> Result<([u8; 4], u64)>
     Ok((h[4..8].try_into().unwrap(), size))
 }
 
+/// The complete `moov` box of a file. Files of other types have none.
+fn index(path: &Path) -> Result<Vec<u8>> {
+    let mut f = File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut at = 0;
+    while at + 8 <= len {
+        let (kind, size) = head(&mut f, at, len)?;
+        if at == 0 && !matches!(&kind, b"ftyp" | b"moov" | b"mdat" | b"free" | b"wide" | b"skip") {
+            break;
+        }
+        if &kind == b"moov" && at + size <= len {
+            let mut b = vec![0; size as usize];
+            f.seek(SeekFrom::Start(at))?;
+            f.read_exact(&mut b)?;
+            return Ok(b);
+        }
+        at += size.max(8);
+    }
+    Err(bad("the file has no index"))
+}
+
+/// The type of a track, such as `vide` or `soun`.
+fn handler(trak: &[u8]) -> Option<&[u8]> {
+    child(child(trak, b"mdia")?, b"hdlr")?.get(16..20)
+}
+
 /// Tells if the video has a sound track.
 pub fn has_sound(path: &Path) -> bool {
-    let find = || -> Result<bool> {
-        let mut f = File::open(path)?;
-        let len = f.metadata()?.len();
-        let mut at = 0;
-        while at + 8 <= len {
-            let (kind, size) = head(&mut f, at, len)?;
-            if &kind == b"moov" && at + size <= len {
-                let mut b = vec![0; size as usize];
-                f.seek(SeekFrom::Start(at))?;
-                f.read_exact(&mut b)?;
-                let sound = |t: &[u8]| child(t, b"mdia").and_then(|m| child(m, b"hdlr")).is_some_and(|h| h.get(16..20) == Some(b"soun"));
-                return Ok(boxes(b.get(8..).unwrap_or_default()).iter().any(|(k, t)| *k == b"trak" && sound(t)));
-            }
-            at += size.max(8);
+    let sound = |b: Vec<u8>| boxes(&b[8..]).iter().any(|(k, t)| *k == b"trak" && handler(t) == Some(b"soun"));
+    index(path).is_ok_and(sound)
+}
+
+/// The seconds from the time of a sample in the file to its time in the movie, for each
+/// track of the type `kind`. The edit list of a track can hide its first samples or delay
+/// all samples.
+pub fn shifts(path: &Path, kind: &[u8; 4]) -> Vec<f64> {
+    let Ok(moov) = index(path) else { return vec![] };
+    let movie = child(&moov, b"mvhd").and_then(scale).unwrap_or(1.0);
+    let tracks = boxes(&moov[8..]).into_iter().filter(|(k, t)| *k == b"trak" && handler(t) == Some(kind));
+    tracks.map(|(_, t)| shift(t, movie).unwrap_or(0.0)).collect()
+}
+/// The time units for each second from a `mvhd` or `mdhd` box.
+fn scale(b: &[u8]) -> Option<f64> {
+    let v = u32_at(b, if *b.get(8)? == 1 { 28 } else { 20 }).ok()?;
+    (v > 0).then_some(v as f64)
+}
+fn shift(trak: &[u8], movie: f64) -> Option<f64> {
+    let list = child(child(trak, b"edts")?, b"elst")?;
+    let units = scale(child(child(trak, b"mdia")?, b"mdhd")?)?;
+    let long = *list.get(8)? == 1;
+    let mut delay = 0.0;
+    for n in 0..u32_at(list, 12).ok()?.min(64) as usize {
+        let (dur, from) = if long {
+            (u64_at(list, 16 + n * 20).ok()?, u64_at(list, 24 + n * 20).ok()? as i64)
+        } else {
+            (u32_at(list, 16 + n * 12).ok()? as u64, u32_at(list, 20 + n * 12).ok()? as i32 as i64)
+        };
+        // An entry without a position in the track is a pause.
+        if from >= 0 {
+            return Some(delay - from as f64 / units);
         }
-        Ok(false)
-    };
-    find().unwrap_or(false)
+        delay += dur as f64 / movie;
+    }
+    None
 }
 
 /// The sizes of all pictures of a video that consists of fragments.
 pub fn picture_sizes(path: &Path) -> Result<Vec<u32>> {
     let s = Source::read(path, 0)?.ok_or_else(|| bad("the file has no fragments"))?;
-    let t = s.tracks.iter().find(|t| child(&t.trak, b"mdia").and_then(|m| child(m, b"hdlr")).is_some_and(|h| h.get(16..20) == Some(b"vide")));
+    let t = s.tracks.iter().find(|t| handler(&t.trak) == Some(b"vide"));
     Ok(t.ok_or_else(|| bad("no video track"))?.chunks.iter().flat_map(|c| &c.samples).map(|s| s.size).collect())
 }
 
@@ -528,6 +572,21 @@ mod tests {
     fn full(kind: &[u8; 4], words: &[u32]) -> Vec<u8> {
         let b: Vec<u8> = words.iter().flat_map(|w| w.to_be_bytes()).collect();
         make(kind, &[&b])
+    }
+
+    #[test]
+    fn edit_lists_move_the_samples() {
+        let track = |list: &[u32]| {
+            let mdhd = full(b"mdhd", &[0, 0, 0, 1000, 0, 0]);
+            make(b"trak", &[&make(b"edts", &[&full(b"elst", list)]), &make(b"mdia", &[&mdhd])])
+        };
+        // The first 2.5 seconds of the track are hidden.
+        assert_eq!(shift(&track(&[0, 1, 6000, 2500, 0x10000]), 600.0), Some(-2.5));
+        // A pause of one second comes before the samples.
+        assert_eq!(shift(&track(&[0, 2, 600, u32::MAX, 0x10000, 6000, 0, 0x10000]), 600.0), Some(1.0));
+        // Positions with 64 bits.
+        assert_eq!(shift(&track(&[1 << 24, 1, 0, 6000, 0, 500, 0x10000]), 600.0), Some(-0.5));
+        assert_eq!(shift(&track(&[0, 0]), 600.0), None);
     }
 
     /// A file with one track and two fragments with three samples each.

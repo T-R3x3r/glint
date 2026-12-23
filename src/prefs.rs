@@ -48,6 +48,8 @@ struct Prefs {
     naming: Option<String>,
     /// The other values of the name dialog before it opened: UTC, scale and next number.
     before_naming: (bool, bool, u32),
+    /// The text of the field for the next number. It can be empty while the user types.
+    number: Option<String>,
     sheet: Option<(Sheet, Rect)>,
     color: Option<ColorPop>,
     color_at: Rect,
@@ -79,6 +81,7 @@ pub fn open(page: &str) {
         search: String::new(),
         naming: None,
         before_naming: Default::default(),
+        number: None,
         sheet: None,
         color: None,
         color_at: Rect::EMPTY,
@@ -936,6 +939,7 @@ impl Prefs {
         if button(ui, "name-edit", r[1], "Customize...", 0.0).clicked {
             self.naming = Some(self.s.name_format.clone());
             self.before_naming = (self.s.name_utc, self.s.name_scale, self.s.name_counter);
+            self.number = None;
             ui.m.focus = Some(id("name-field"));
             edit::select_all(ui, id("name-field"), "");
         }
@@ -1019,6 +1023,7 @@ impl Prefs {
             ui.defer(move || {
                 if util::confirm(h, "Reset all settings", "Set all settings to their default values?") {
                     change(h, |s| *s = Settings { welcomed: true, presets: s.presets.clone(), wallpapers: s.wallpapers.clone(), ..Settings::default() });
+                    install::set_autostart(settings::get().launch_at_login);
                 }
             });
         }
@@ -1117,10 +1122,12 @@ impl Prefs {
             ui.checkbox(id("name-utc"), rect(b.l, y, 200.0, 24.0), "Use UTC time zone", &mut self.s.name_utc);
             if text.contains("%i") {
                 ui.c.text("Next number", rect(b.r - 180.0, y, 90.0, 24.0), &ts(12.5, th.text2).right());
-                let mut n = self.s.name_counter.to_string();
+                let mut n = self.number.take().unwrap_or_else(|| self.s.name_counter.to_string());
                 if ui.text_field(id("name-num"), rect(b.r - 80.0, y - 2.0, 80.0, 28.0), &mut n, "1", None).0 {
-                    self.s.name_counter = n.trim().parse().unwrap_or(1);
+                    n = n.chars().filter(char::is_ascii_digit).take(9).collect();
+                    self.s.name_counter = n.parse().unwrap_or(1);
                 }
+                self.number = Some(n);
             }
             let label = "Add the scale of the screen to screenshots, such as @2x";
             ui.checkbox(id("name-scale"), rect(b.l, y + 28.0, b.w(), 24.0), label, &mut self.s.name_scale);
@@ -1356,31 +1363,33 @@ impl View for Welcome {
         let white = |a: f32| rgba(0xffffff, a);
         let cx = full.center().x;
         let t = ui.anim_from(idn("welcome-in", self.page), 0.0, 1.0, 7.0);
+        // The content moves up on a screen that is too low for the full height.
         let up = (1.0 - t) * 14.0;
+        let lift = (560.0 - full.h()).clamp(0.0, 60.0);
         c.opacity(t, || {
             if self.page == 0 {
                 if let Some(i) = &self.logo {
-                    c.image(i, rect(cx - 58.0, 64.0 + up, 116.0, 116.0), 1.0);
+                    c.image(i, rect(cx - 58.0, 64.0 - lift + up, 116.0, 116.0), 1.0);
                 }
-                c.text("Welcome to Glint", rect(0.0, 194.0 + up, full.w(), 40.0), &ts(30.0, white(1.0)).w(700).center());
+                c.text("Welcome to Glint", rect(0.0, 194.0 - lift + up, full.w(), 40.0), &ts(30.0, white(1.0)).w(700).center());
                 let s = "Capture, record, mark and paste. Fast, and all on your computer.";
-                c.text(s, rect(0.0, 236.0 + up, full.w(), 24.0), &ts(14.5, white(0.72)).center());
+                c.text(s, rect(0.0, 236.0 - lift + up, full.w(), 24.0), &ts(14.5, white(0.72)).center());
                 let list = [
                     ("scan", "One key for all captures", "Area, window, scrolling page, text or video."),
                     ("f-video", "Record with one click", "The file is in the clipboard when you stop."),
                     ("pencil", "Edit at once", "Arrows, blur, zooms and backgrounds are one click away."),
                 ];
                 for (i, (icon, a, b)) in list.iter().enumerate() {
-                    let r = rect(cx - 200.0, 290.0 + up * (1.0 + i as f32 * 0.6) + 58.0 * i as f32, 400.0, 48.0);
+                    let r = rect(cx - 200.0, 290.0 - lift + up * (1.0 + i as f32 * 0.6) + 58.0 * i as f32, 400.0, 48.0);
                     c.fill_round(rect(r.l, r.t + 3.0, 42.0, 42.0), 12.0, white(0.12));
                     c.icon(icon, rect(r.l, r.t + 3.0, 42.0, 42.0), 21.0, white(0.95));
                     c.text(a, rect(r.l + 58.0, r.t + 4.0, 340.0, 20.0), &ts(14.0, white(0.96)).w(600));
                     c.text(b, rect(r.l + 58.0, r.t + 24.0, 340.0, 20.0), &ts(13.0, white(0.62)));
                 }
             } else {
-                c.text("Set up Glint", rect(0.0, 84.0 + up, full.w(), 40.0), &ts(26.0, white(1.0)).w(700).center());
+                c.text("Set up Glint", rect(0.0, 84.0 - lift + up, full.w(), 40.0), &ts(26.0, white(1.0)).w(700).center());
                 let s = "You can change your answers later in Settings.";
-                c.text(s, rect(0.0, 122.0 + up, full.w(), 24.0), &ts(14.0, white(0.7)).center());
+                c.text(s, rect(0.0, 122.0 - lift + up, full.w(), 24.0), &ts(14.0, white(0.7)).center());
             }
         });
         let mut next = false;
@@ -1402,7 +1411,7 @@ impl View for Welcome {
                     *v = !*v;
                 }
             };
-            let y = if self.install.is_some() { 160.0 } else { 186.0 };
+            let y = if self.install.is_some() { 160.0 } else { 186.0 } - lift;
             card(ui, y, "w-print", "Use the PrintScreen key", "It opens Glint in place of the Snipping Tool.", &mut self.print);
             card(ui, y + 70.0, "w-login", "Start with Windows", "Glint waits in the tray and uses almost no memory.", &mut self.login);
             if let Some(v) = &mut self.install {
@@ -1412,7 +1421,7 @@ impl View for Welcome {
             let show = [("all-in-one", "All-In-One"), ("capture-area", "Capture Area"), ("record", "Record Screen"), ("ocr", "Capture Text")];
             for (i, (cmd, name)) in show.iter().enumerate() {
                 let x = cx - 240.0 + 244.0 * (i % 2) as f32;
-                let y = 392.0 + 34.0 * (i / 2) as f32 + up;
+                let y = 392.0 - lift + 34.0 * (i / 2) as f32 + up;
                 ui.c.text(name, rect(x + 4.0, y, 130.0, 26.0), &ts(13.0, white(0.72)));
                 let mut k = keys.get(*cmd).cloned().unwrap_or_default();
                 if k == "PrintScreen" && !self.print {

@@ -6,7 +6,7 @@ use super::export::{self, output_size, Format, Job, Last, SizeJob};
 use super::motion::Motion;
 use super::player::Player;
 use super::project::{Clip, Project, Zoom};
-use super::scene::{self, Pics, Scene, Source, Tracks};
+use super::scene::{self, Loading, Pics, Scene, Source, Tracks};
 use super::thumbs::Thumbs;
 use super::{fresh_project, render, timeline, Loaded, Order, Then};
 use crate::annotate::picker::{panel, ColorPop, Pick};
@@ -77,7 +77,7 @@ pub struct Studio {
     /// The settings of the media file in the history.
     saved: Project,
     pub player: Player,
-    tracks: Tracks,
+    tracks: Loading,
     /// The loudness of the computer sound and of the microphone, 50 values for each second.
     pub peaks: [Vec<f32>; 2],
     motion: Motion,
@@ -159,6 +159,17 @@ pub fn find_open(id: &str) -> Option<Win> {
     window::all().into_iter().find(|w| w.is::<Studio>() && w.with::<Studio, _>(|e| e.entry.id == id).unwrap_or(false))
 }
 
+/// Uses the new file name after the user gave the recording another name.
+pub fn renamed(new: &Entry) {
+    if let Some(w) = find_open(&new.id) {
+        w.with::<Studio, _>(|s| (s.entry.file, s.entry.saved) = (new.file.clone(), new.saved.clone()));
+    }
+}
+/// The window with a running export.
+pub fn exporting() -> Option<Win> {
+    window::all().into_iter().find(|w| w.with::<Studio, _>(|s| s.job.is_some()) == Some(true))
+}
+
 pub(super) fn open(e: Entry, l: Loaded) {
     let Loaded { mut src, gif } = l;
     let dir = e.studio_dir();
@@ -184,6 +195,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
     let tab = if src.raw { Tab::Cursor } else { Tab::Background };
     let mut side = Side::new(true);
     side.still = src.ev.path.is_empty();
+    let tracks = Loading::default();
     let st = Studio {
         player: Player::new(src.screen.clone(), src.camera.clone(), p.clone(), redraw.clone()),
         thumbs: Thumbs::new(src.screen.clone(), redraw),
@@ -193,7 +205,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
         undo: vec![],
         redo: vec![],
         saved,
-        tracks: Tracks::default(),
+        tracks: tracks.clone(),
         peaks: Default::default(),
         side,
         samples: Set::samples(),
@@ -237,21 +249,27 @@ pub(super) fn open(e: Entry, l: Loaded) {
     // The sound of a long video takes some time to decode.
     std::thread::spawn(move || {
         util::com_thread();
-        let open = |n: &str| Pcm::open(&dir.join(n)).ok().map(Arc::new);
-        let t = if src.raw {
-            Tracks { computer: open("computer.wav"), mic: open("mic.wav") }
-        } else if gif {
-            Tracks::default()
-        } else {
-            let open = |n: usize| Pcm::track(&src.screen, n);
-            Tracks { computer: open(0), mic: open(1) }
+        let open = |file: &str, n: usize| {
+            let p = dir.join(file);
+            match (src.raw, gif) {
+                (true, _) if p.exists() => Pcm::open(&p).map(|t| Some(Arc::new(t))),
+                (false, false) => Pcm::track(&src.screen, n),
+                _ => Ok(None),
+            }
         };
+        let both = [open("computer.wav", 0), open("mic.wav", 1)];
+        let error = both.iter().find_map(|t| t.as_ref().err()).map(|e| e.message());
+        let [computer, mic] = both.map(|t| t.ok().flatten());
+        let t = Tracks { computer, mic };
         let peaks = [&t.computer, &t.mic].map(|p| p.as_ref().map_or(vec![], |p| p.peaks(50)));
+        tracks.set(t.clone());
         app::post(move || {
             let Some(w) = window::get(h) else { return };
+            if let Some(m) = error {
+                toast::error("The sound of the video could not be read", &format!("The video plays and exports without it. {m}"));
+            }
             w.with::<Studio, _>(|s| {
-                s.player.set_tracks(t.clone());
-                s.tracks = t;
+                s.player.set_tracks(t);
                 s.peaks = peaks;
             });
             w.invalidate();
@@ -677,15 +695,18 @@ impl Studio {
     fn audio_panel(&mut self, v: &mut Rows) {
         v.head("Audio");
         let mut any = false;
+        let Some(t) = self.tracks.get() else {
+            return v.note("The sound is loading...");
+        };
         // A video file does not tell what its tracks contain.
-        let names = match (self.src.raw, self.tracks.mic.is_some()) {
+        let names = match (self.src.raw, t.mic.is_some()) {
             (true, _) => ["Computer audio", "Microphone"],
             (false, true) => ["Track 1", "Track 2"],
             (false, false) => ["Volume", ""],
         };
         let tracks = [
-            (self.tracks.computer.is_some(), names[0], &mut self.p.vol_computer),
-            (self.tracks.mic.is_some(), names[1], &mut self.p.vol_mic),
+            (t.computer.is_some(), names[0], &mut self.p.vol_computer),
+            (t.mic.is_some(), names[1], &mut self.p.vol_mic),
         ];
         for (on, name, vol) in tracks {
             if !on {
@@ -1103,8 +1124,8 @@ impl Studio {
         if s.job.is_none() {
             // A slider changes the format many times before it stops.
             ui.animating = true;
-            if ui.now - s.from > 0.2 {
-                s.job = Some(measure(self.src.clone(), s.p.clone(), self.tracks.clone(), f, ui.win));
+            if let Some(t) = self.tracks.get().filter(|_| ui.now - s.from > 0.2) {
+                s.job = Some(measure(self.src.clone(), s.p.clone(), t, f, ui.win));
             }
         }
         s.job.as_ref().map(|j| j.bytes.load(Ordering::Relaxed)).filter(|n| *n > 0)

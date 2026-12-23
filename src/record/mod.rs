@@ -49,8 +49,10 @@ struct Session {
     /// Starts a new recording of the same area after this one was discarded.
     again: bool,
     ending: bool,
-    /// The program ends after the recording is stored.
-    quit: bool,
+    /// A command that arrived while the last data was written. It runs after the end.
+    next: Option<String>,
+    /// The program ends after the recording. The value tells if editors ask about changes.
+    quit: Option<bool>,
     _keep: app::KeepAlive,
 }
 
@@ -139,7 +141,8 @@ pub fn start(area: Rect, kind: Kind) {
         windows: Some(windows),
         again: false,
         ending: false,
-        quit: false,
+        next: None,
+        quit: None,
         _keep: app::KeepAlive::new(),
     };
     SESSION.with(|s| *s.borrow_mut() = Some(sess));
@@ -214,6 +217,18 @@ fn end(cmd: u8) {
     countdown::cancel();
 }
 
+/// Keeps a command until the running recording is stored. Returns false when the recording did
+/// not get its end yet.
+pub fn wait_for_end(command: &str) -> bool {
+    with(|s| {
+        let wait = s.ending && !s.again && s.quit.is_none();
+        if wait {
+            s.next = Some(command.to_string());
+        }
+        s.ending
+    }) == Some(true)
+}
+
 pub fn stop() {
     // A recording that did not start has no content.
     let ready = with(|s| s.shared.cmd.load(Ordering::Relaxed) != WAIT) == Some(true);
@@ -223,8 +238,8 @@ pub fn discard() {
     end(DISCARD);
 }
 /// Stops and stores the recording. The program ends after that.
-pub fn stop_and_quit() {
-    with(|s| s.quit = true);
+pub fn stop_and_quit(ask: bool) {
+    with(|s| s.quit = Some(ask));
     stop();
 }
 
@@ -232,7 +247,7 @@ pub fn stop_and_quit() {
 /// return, so this function waits for the recording thread.
 pub fn stop_for_shutdown() {
     let Some(sh) = with(|s| s.shared.clone()) else { return };
-    stop_and_quit();
+    stop_and_quit(false);
     let t = std::time::Instant::now();
     while !sh.ended.load(Ordering::Acquire) && t.elapsed().as_millis() < 4500 {
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -294,7 +309,7 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
     }
     let Some(mut s) = SESSION.with(|x| x.borrow_mut().take()) else { return };
     s.windows = None;
-    let again = s.again && !s.quit && matches!(r, Ok(None));
+    let again = s.again && s.quit.is_none() && matches!(r, Ok(None));
     if !again {
         ipc::to_agent("recording?on=0");
         quiet(false);
@@ -304,7 +319,7 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
             crate::log!("recording: {m}");
             let discard = s.shared.cmd.load(Ordering::Relaxed) == DISCARD;
             // Without this, the next start of the program restores the recording.
-            if discard || !s.quit {
+            if discard || s.quit.is_none() {
                 rescue(s.entry.clone(), m, discard);
             }
         }
@@ -322,7 +337,7 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
             e.save_meta();
             e.save_thumb(&d.thumb);
             let mut todo = shot::steps(None, true);
-            if s.quit {
+            if s.quit.is_some() {
                 (todo.overlay, todo.edit) = (false, false);
             } else if s.kind == Kind::Studio {
                 todo.edit = true;
@@ -331,7 +346,9 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
             shot::deliver_recording(e, d.thumb, todo);
         }
     }
-    if s.quit {
-        app::quit();
+    if let Some(ask) = s.quit {
+        crate::worker::quit(ask);
+    } else if let Some(c) = s.next {
+        app::defer(move || crate::worker::run(&c));
     }
 }

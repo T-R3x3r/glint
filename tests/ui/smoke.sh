@@ -125,6 +125,22 @@ controls Annotate; A=$(grep -c '"name"' "$OUT/controls.json"); click Annotate $(
 controls Annotate; B=$(grep -c '"name"' "$OUT/controls.json")
 check "the arrow of an option button opens the options" '[ "$B" -gt "$((A + 5))" ]'
 
+# The end of the program with changes in an editor.
+fresh
+g "capture-area?x=100&y=100&width=1200&height=800&action=annotate"; sleep 1.8
+key Annotate R; drag Annotate 200 200 400 300; g quit; sleep 0.8
+controls Annotate
+check "Quit asks about changes in an editor" 'grep -q "\"name\": \"Discard\"" "$OUT/controls.json"'
+click Annotate $(at Annotate Cancel); sleep 0.4; g "quit?ask=0"; sleep 1.5
+check "a forced end stores the changes" 'ls "$GLINT_DATA_DIR"/History/*/edit.glint > /dev/null 2>&1'
+
+# A screen with a large scale has little space for the windows.
+cp "$HERE/screen/desk.png" "$OUT/low.png"; echo '{"scale":3,"windows":[]}' > "$OUT/low.png.json"
+DESK=$GLINT_FAKE_SCREEN; quit; export GLINT_FAKE_SCREEN="$OUT/low.png"; fresh
+g "capture-area?x=100&y=100&width=1200&height=800&action=annotate"; sleep 1.8
+check "the editor opens on a screen with little space" 'wins | grep -q "Annotate"'
+quit; export GLINT_FAKE_SCREEN="$DESK"
+
 # An error stops the recording, but the file stays.
 fresh
 g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 2.5; t "do=rec-fail"; sleep 2

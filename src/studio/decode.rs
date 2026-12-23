@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use windows::core::{Interface, Result, GUID, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Direct2D::ID2D1Multithread;
+use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Memory::*;
+use windows_numerics::Matrix3x2;
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 
@@ -37,6 +38,54 @@ fn seek(r: &IMFSourceReader, t: f64) -> Result<()> {
     let v = PROPVARIANT::from((t.max(0.0) * SEC as f64) as i64);
     unsafe { r.SetCurrentPosition(&GUID::zeroed(), &v) }
 }
+
+/// The frame rates that are usual for videos.
+const RATES: [f64; 18] = [10.0, 12.0, 15.0, 20.0, 24.0, 25.0, 30.0, 48.0, 50.0, 60.0, 72.0, 75.0, 90.0, 100.0, 120.0, 144.0, 165.0, 240.0];
+
+/// The highest frame rate in a list of start times. The header of a file can have a wrong
+/// value, and it has only the mean of a rate that changes.
+fn highest_rate(times: &mut [f64]) -> Option<f64> {
+    times.sort_by(f64::total_cmp);
+    // Files can round each time to a millisecond. A longer part gives an exact result.
+    let n = (times.len().checked_sub(1)?).min(15);
+    let least = times.windows(n + 1).map(|w| w[n] - w[0]).fold(f64::MAX, f64::min);
+    let rate = n as f64 / least;
+    if n == 0 || !(1.0..=250.0).contains(&rate) {
+        return None;
+    }
+    let near = RATES.iter().copied().min_by(|a, b| (a - rate).abs().total_cmp(&(b - rate).abs()))?;
+    Some(if (near / rate - 1.0).abs() < 0.03 { near } else { rate })
+}
+
+/// Measures the frame rate of a video with the times of its pictures. It does not decode them.
+pub fn frame_rate(path: &Path) -> Option<f64> {
+    let r = open_reader(path, &attributes(1).ok()?).ok()?;
+    unsafe {
+        r.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false).ok()?;
+        r.SetStreamSelection(VIDEO, true).ok()?;
+        let secs = duration(&r);
+        let mut best: Option<f64> = None;
+        for part in [0.0, 0.3, 0.6] {
+            if part > 0.0 && (secs < 20.0 || seek(&r, secs * part).is_err()) {
+                break;
+            }
+            let mut times = vec![];
+            while times.len() < 600 {
+                let (mut flags, mut time, mut s) = (0u32, 0i64, None);
+                r.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut s)).ok()?;
+                if s.is_some() {
+                    times.push(time as f64 / SEC as f64);
+                }
+                if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
+                    break;
+                }
+            }
+            best = best.into_iter().chain(highest_rate(&mut times)).reduce(f64::max);
+        }
+        best
+    }
+}
+
 /// The length of a file in seconds.
 fn duration(r: &IMFSourceReader) -> f64 {
     let v = unsafe { r.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) };
@@ -49,6 +98,11 @@ pub struct Reader {
     lock: ID2D1Multithread,
     r: IMFSourceReader,
     conv: Converter,
+    /// The visible size before the rotation.
+    size: (u32, u32),
+    turn: Option<Turn>,
+    /// The seconds from the time in the file to the time in the movie.
+    shift: f64,
     pub w: u32,
     pub h: u32,
     pub secs: f64,
@@ -72,6 +126,38 @@ fn set_colors(conv: &Converter, t: &IMFMediaType, w: u32, h: u32) {
         };
         let full = t.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).is_ok_and(|n| n == MFNominalRange_0_255.0 as u32);
         conv.source_colors(old, full);
+    }
+}
+
+/// Turns the pictures of a camera that was not upright.
+struct Turn {
+    c: Canvas,
+    tex: ID3D11Texture2D,
+    bmp: ID2D1Bitmap1,
+    /// The rotation to the right in steps of 90 degrees.
+    steps: u32,
+}
+impl Turn {
+    fn new(g: &Gfx, w: u32, h: u32, steps: u32) -> Result<Turn> {
+        let c = Canvas::new(g)?;
+        let tex = texture(g, w, h, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)?;
+        let bmp = c.surface_bitmap(&tex.cast()?, false)?;
+        Ok(Turn { c, tex, bmp, steps })
+    }
+    /// Draws the picture in `tex` to `dst`.
+    fn run(&self, dst: &ID3D11Texture2D) -> Result<()> {
+        let c = &self.c;
+        let s = unsafe { self.bmp.GetSize() };
+        let (w, h) = (s.width, s.height);
+        let (m11, m12, m31, m32) = match self.steps {
+            1 => (0.0, 1.0, h, 0.0),
+            2 => (-1.0, 0.0, w, h),
+            _ => (0.0, -1.0, 0.0, w),
+        };
+        let m = Matrix3x2 { M11: m11, M12: m12, M21: -m12, M22: m11, M31: m31, M32: m32 };
+        c.begin(&c.surface_bitmap(&dst.cast()?, true)?, 1.0);
+        c.with(m, || unsafe { c.dc.DrawBitmap(&self.bmp, None, 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None) });
+        c.end()
     }
 }
 
@@ -115,11 +201,20 @@ impl Reader {
             conv.source_rect(w, h);
             set_colors(&conv, &t, w, h);
             let secs = duration(&r);
+            let steps = r.GetNativeMediaType(VIDEO, 0)?.GetUINT32(&MF_MT_VIDEO_ROTATION).unwrap_or(0) / 90 % 4;
+            let size = (w, h);
+            let turn = if steps > 0 { Some(Turn::new(g, w, h, steps)?) } else { None };
+            if steps % 2 == 1 {
+                (w, h) = (h, w);
+            }
             Ok(Reader {
                 g: g.clone(),
                 lock: g.factory.cast()?,
                 r,
                 conv,
+                size,
+                turn,
+                shift: crate::mp4::shifts(path, b"vide").first().copied().unwrap_or(0.0),
                 w,
                 h,
                 secs,
@@ -142,11 +237,11 @@ impl Reader {
                 if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
                     let t = self.r.GetCurrentMediaType(VIDEO)?;
                     self.lock.Enter();
-                    set_colors(&self.conv, &t, self.w, self.h);
+                    set_colors(&self.conv, &t, self.size.0, self.size.1);
                     self.lock.Leave();
                 }
                 if let Some(s) = s {
-                    return Ok(Some((time as f64 / SEC as f64, s)));
+                    return Ok(Some((time as f64 / SEC as f64 + self.shift, s)));
                 }
                 if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                     self.end = true;
@@ -161,7 +256,8 @@ impl Reader {
     pub fn at(&mut self, t: f64) -> Result<Option<Frame>> {
         // A jump behind the last picture is an error for the source reader.
         let last = if self.secs > 0.0 { (self.secs - 0.5 / self.fps).max(0.0) } else { f64::MAX };
-        let t = t.clamp(0.0, last) + 1e-4;
+        // Some files round the start of each picture to a millisecond.
+        let t = t.clamp(0.0, last) + 6e-4;
         let restart = match &self.cur {
             Some((c, _)) => t < *c || (t > *c + 1.6 && !self.end),
             None => true,
@@ -171,7 +267,7 @@ impl Reader {
             self.next = None;
             self.out = None;
             self.end = false;
-            seek(&self.r, t)?;
+            seek(&self.r, t - self.shift)?;
         }
         let mut moved = restart;
         loop {
@@ -204,6 +300,7 @@ impl Reader {
                     t
                 }
             };
+            let dst = self.turn.as_ref().map_or(&*tex, |t| &t.tex);
             let buf = s.GetBufferByIndex(0)?;
             // Direct2D uses the same device on the UI thread.
             self.lock.Enter();
@@ -212,12 +309,15 @@ impl Reader {
                     let mut p = std::ptr::null_mut();
                     b.GetResource(&ID3D11Texture2D::IID, &mut p)?;
                     let src = ID3D11Texture2D::from_raw(p);
-                    self.conv.run(&src, b.GetSubresourceIndex()?, &tex, 0)
+                    self.conv.run(&src, b.GetSubresourceIndex()?, dst, 0)
                 })(),
-                Err(_) => self.upload(s, &tex),
+                Err(_) => self.upload(s, dst),
             };
             self.lock.Leave();
             r?;
+            if let Some(t) = &self.turn {
+                t.run(&tex)?;
+            }
             Ok(Frame { tex, time, w: self.w, h: self.h })
         }
     }
@@ -301,13 +401,13 @@ impl Pcm {
         }
     }
 
-    /// One audio track of a video, if the file has it. An error goes into the log.
-    pub fn track(path: &Path, track: usize) -> Option<Arc<Pcm>> {
+    /// One audio track of a video, if the file has it.
+    pub fn track(path: &Path, track: usize) -> Result<Option<Arc<Pcm>>> {
         let r = Pcm::decode(path, track);
         if let Err(e) = &r {
             crate::log!("sound track {track}: {e}");
         }
-        r.ok().flatten().map(Arc::new)
+        Ok(r?.map(Arc::new))
     }
 
     /// Decodes one audio track of a video. Returns `None` when the file does not have the track.
@@ -323,6 +423,8 @@ impl Pcm {
             let tmp = crate::util::temp_file("wav");
             let io = |e: std::io::Error| windows::core::Error::new(E_FAIL, e.to_string());
             let mut w = Wav::create(&tmp).map_err(io)?;
+            let shift = crate::mp4::shifts(path, b"soun").get(track).copied().unwrap_or(0.0);
+            let shift = (shift * RATE as f64).round() as i64;
             let mut at = 0i64;
             loop {
                 let (mut flags, mut time, mut s) = (0u32, 0i64, None);
@@ -332,8 +434,10 @@ impl Pcm {
                 }
                 let Some(s) = s else { continue };
                 // Sound that starts late or has a gap must keep its time.
-                let gap = time * RATE as i64 / SEC - at;
-                if gap > RATE as i64 / 20 {
+                let gap = time * RATE as i64 / SEC + shift - at;
+                // The samples before the start of the movie are not a part of it.
+                let skip = if at == 0 { (-gap).max(0) as usize * 2 } else { 0 };
+                if gap > RATE as i64 / 20 || (at == 0 && gap > 0) {
                     w.write_i16(&vec![0; gap as usize * 2]).map_err(io)?;
                     at += gap;
                 }
@@ -341,10 +445,11 @@ impl Pcm {
                 let (mut p, mut n) = (std::ptr::null_mut(), 0u32);
                 b.Lock(&mut p, None, Some(&mut n))?;
                 let pcm = std::slice::from_raw_parts(p as *const i16, n as usize / 2);
+                let pcm = &pcm[skip.min(pcm.len())..];
                 let r = w.write_i16(pcm).map_err(io);
                 b.Unlock()?;
                 r?;
-                at += n as i64 / 4;
+                at += pcm.len() as i64 / 2;
             }
             w.finish().map_err(io)?;
             let mut p = Pcm::open(&tmp)?;
@@ -384,5 +489,24 @@ impl Drop for Pcm {
         if let Some(p) = &self.remove {
             let _ = std::fs::remove_file(p);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_rates_from_times() {
+        let at = |fps: f64, n: usize| (0..n).map(|i| (i as f64 / fps * 1000.0).round() / 1000.0).collect::<Vec<_>>();
+        for fps in [24.0, 25.0, 30.0, 50.0, 60.0, 120.0] {
+            assert_eq!(highest_rate(&mut at(fps, 90)), Some(fps));
+        }
+        // A part with fewer pictures does not lower the rate.
+        let mut mixed = at(10.0, 20);
+        mixed.extend(at(60.0, 40).iter().map(|t| t + 2.0));
+        assert_eq!(highest_rate(&mut mixed), Some(60.0));
+        assert_eq!(highest_rate(&mut [0.0]), None);
+        assert_eq!(highest_rate(&mut []), None);
     }
 }

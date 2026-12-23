@@ -438,7 +438,7 @@ pub fn pixel(st: &State, z: usize, x: i32, y: i32) -> Color {
     let p = pt(x as f32 + 0.5, y as f32 + 0.5);
     for o in st.doc.objs[..z.min(st.doc.objs.len())].iter().rev() {
         if let Shape::Picture { r, img } = &o.shape {
-            if r.contains(p) {
+            if r.contains(p) && o.clip.is_none_or(|c| c.contains(p)) {
                 if let Some(i) = st.pics.get(*img) {
                     let c = i.pixel(((p.x - r.l) / r.w() * i.w as f32) as i32, ((p.y - r.t) / r.h() * i.h as f32) as i32);
                     if c.a > 0.5 {
@@ -448,7 +448,7 @@ pub fn pixel(st: &State, z: usize, x: i32, y: i32) -> Color {
             }
         }
     }
-    if x >= 0 && y >= 0 && x < st.base.w as i32 && y < st.base.h as i32 {
+    if st.base_part().contains(p) {
         st.base.pixel(x, y)
     } else {
         st.doc.fill
@@ -540,10 +540,12 @@ fn draw_redact(c: &Canvas, st: &State, z: usize, o: &Obj) {
     };
     let mut ids = vec![st.base.id, *seed as u64, z as u64];
     let mut nums = vec![r.l, r.t, r.r, r.b, cell, *mode as u32 as f32];
+    nums.extend(st.doc.cut.iter().flat_map(|c| [c.l, c.t, c.r, c.b]));
     for q in &st.doc.objs[..z] {
         if let Shape::Picture { r: pr, img } = &q.shape {
             if pr.intersects(&r) {
                 nums.extend([pr.l, pr.t, pr.r, pr.b]);
+                nums.extend(q.clip.iter().flat_map(|c| [c.l, c.t, c.r, c.b]));
                 ids.push(st.pics.get(*img).map_or(0, |i| i.id));
             }
         }
@@ -667,29 +669,36 @@ pub fn page(st: &State) -> Rect {
 /// The image, pictures, redactions, spotlights and highlights inside `area`.
 pub fn draw_content(c: &Canvas, st: &State, area: Rect) {
     let base = st.base.rect();
-    if !(base.l <= area.l && base.t <= area.t && base.r >= area.r && base.b >= area.b) {
+    // Without a hidden part inside the area, no clip is necessary.
+    let within = |clip: Option<Rect>, body: &dyn Fn()| match clip {
+        Some(r) if r.union(&area) != r => c.clip(r, body),
+        _ => body(),
+    };
+    if st.base_part().union(&area) != st.base_part() {
         c.fill(area, st.doc.fill);
     }
     // Large magnification shows the real pixels.
     let m = c.transform();
-    if m.M11.abs() * c.px_scale() > 2.9 {
-        c.image_pixels(&st.base, base);
-    } else {
-        c.image(&st.base, base, 1.0);
-    }
+    within(st.doc.cut, &|| {
+        if m.M11.abs() * c.px_scale() > 2.9 {
+            c.image_pixels(&st.base, base);
+        } else {
+            c.image(&st.base, base, 1.0);
+        }
+    });
     for (z, o) in st.doc.objs.iter().enumerate() {
         match &o.shape {
             Shape::Picture { r, img } => {
                 if let Some(i) = st.pics.get(*img) {
-                    c.image(i, *r, 1.0);
+                    within(o.clip, &|| c.image(i, *r, 1.0));
                 }
             }
-            Shape::Redact { .. } => draw_redact(c, st, z, o),
+            Shape::Redact { .. } => within(o.clip, &|| draw_redact(c, st, z, o)),
             _ => {}
         }
     }
     for o in &st.doc.objs {
-        draw_highlight(c, st, o);
+        within(o.clip, &|| draw_highlight(c, st, o));
     }
     draw_spotlights(c, st, area);
 }
@@ -714,9 +723,9 @@ pub fn ink_shadow(st: &State) -> Option<(f32, f32, Color)> {
 }
 
 pub fn edge_of(st: &State) -> Color {
-    let a = visible(st);
+    let a = visible(st).intersect(&st.base_part());
     let key = hash(&[a.l, a.t, a.r, a.b], &[st.base.id]);
-    cached(&EDGES, key, 6, || background::edge_color(&st.base.crop(a.intersect(&st.base.rect()))))
+    cached(&EDGES, key, 6, || background::edge_color(&st.base.crop(a)))
 }
 
 /// Draws the output with its top left corner at (0, 0).
@@ -753,11 +762,11 @@ pub fn out_size(st: &State) -> (f32, f32) {
 /// Renders the final image.
 pub fn flatten(st: &State) -> Result<Image, String> {
     let plain = st.doc.objs.is_empty() && !st.doc.bg.active();
-    if plain && st.doc.area == st.base.rect() {
+    if plain && st.doc.area == st.base.rect() && st.doc.cut.is_none() {
         return Ok(st.base.clone());
     }
     let r = st.doc.area.round();
-    if plain && r.intersect(&st.base.rect()) == r {
+    if plain && r.intersect(&st.base_part()) == r {
         return Ok(st.base.crop(r).with_scale(st.base.scale()));
     }
     let (p, _) = placement(st);

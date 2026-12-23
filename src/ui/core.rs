@@ -58,6 +58,12 @@ pub struct Input {
 }
 
 impl Input {
+    /// True for a frame with a button or a key. Views can change their state after a part of the
+    /// frame is drawn, thus another frame must show the result.
+    pub fn acted(&self) -> bool {
+        let button = self.pressed || self.released || self.rpressed || self.rreleased || self.mpressed;
+        button || !self.keys.is_empty() || !self.text.is_empty()
+    }
     /// Clears the values that are valid for one frame only.
     pub fn end_frame(&mut self) {
         self.pressed = false;

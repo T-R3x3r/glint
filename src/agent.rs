@@ -85,10 +85,13 @@ fn on_command(text: &str) {
         // The settings window records new shortcuts. The global ones must not fire then.
         "suspend-keys" => unregister_keys(hwnd),
         "resume-keys" => register_keys(hwnd),
+        // Open editors can ask about changes. The worker answers when it ends.
+        "quit" if c.get("ask") != Some("0") && ipc::to_running_worker("quit") => {}
         "quit" => {
-            ipc::to_running_worker("quit");
+            ipc::to_running_worker("quit?ask=0");
             app::quit();
         }
+        "worker-quits" => app::quit(),
         _ => {}
     }
 }
@@ -148,7 +151,7 @@ fn hook(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         }
         WM_CLOSE => {
             // Installers and the uninstaller close the app with this message.
-            ipc::to_running_worker("quit");
+            ipc::to_running_worker("quit?ask=0");
             app::quit();
             Some(LRESULT(0))
         }

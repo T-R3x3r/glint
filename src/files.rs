@@ -130,12 +130,25 @@ pub fn save_types() -> Vec<(&'static str, &'static str)> {
     v
 }
 
-/// Encodes for the given file extension: png, jpg, webp or heic.
+/// True when `encode` knows the type of this file.
+pub fn can_write(p: &Path) -> bool {
+    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "bmp" | "tif" | "tiff" | "" | "png" | "webp" => true,
+        // Windows needs an extension from the store for this type.
+        "heic" => encode(&Image::new(64, 64, vec![255; 64 * 64 * 4]), "heic").is_ok(),
+        _ => false,
+    }
+}
+
+/// Encodes for the given file extension. A name without an extension becomes a PNG file.
 pub fn encode(img: &Image, ext: &str) -> Res<Vec<u8>> {
     match ext {
         "jpg" | "jpeg" => encode_wic(img, &GUID_ContainerFormatJpeg, crate::settings::get().jpg_quality as f32 / 100.0),
         "heic" => encode_wic(img, &GUID_ContainerFormatHeif, crate::settings::get().jpg_quality as f32 / 100.0),
         "bmp" => encode_wic(img, &GUID_ContainerFormatBmp, 1.0),
+        "tif" | "tiff" => encode_wic(img, &GUID_ContainerFormatTiff, 1.0),
+        "" | "png" => encode_png(img),
         "webp" => {
             let mut out = vec![];
             let alpha = img.has_alpha();
@@ -147,7 +160,7 @@ pub fn encode(img: &Image, ext: &str) -> Res<Vec<u8>> {
             image_webp::WebPEncoder::new(&mut out).encode(&data, img.w, img.h, ct).map_err(e2s)?;
             Ok(out)
         }
-        _ => encode_png(img),
+        _ => Err(format!("Glint cannot write pictures of the type .{ext}. Use PNG, JPEG or WebP.")),
     }
 }
 
@@ -157,7 +170,7 @@ pub fn save(img: &Image, path: &Path) -> Res<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(e2s)?;
     }
-    std::fs::write(path, b).map_err(e2s)
+    crate::util::write_file(path, &b)
 }
 
 fn from_decoder(f: &IWICImagingFactory, d: &IWICBitmapDecoder) -> windows::core::Result<Image> {
@@ -214,4 +227,23 @@ pub fn load(path: &Path) -> Res<Image> {
 #[allow(dead_code)]
 fn _iface(s: &IStream) -> bool {
     s.cast::<ISequentialStream>().is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_type_of_the_file_decides() {
+        let img = Image::new(4, 4, vec![200; 64]);
+        let start = |ext: &str| encode(&img, ext).map(|b| b[..2].to_vec());
+        assert_eq!(start("png").unwrap(), [0x89, b'P']);
+        assert_eq!(start("").unwrap(), [0x89, b'P']);
+        assert_eq!(start("jpg").unwrap(), [0xff, 0xd8]);
+        assert_eq!(start("bmp").unwrap(), *b"BM");
+        assert!([*b"II", *b"MM"].contains(&start("tiff").unwrap()[..].try_into().unwrap()));
+        // PNG data in a file of another type would be a damaged file.
+        assert!(start("gif").is_err() && start("ico").is_err());
+        assert!(!can_write(Path::new("a.gif")) && can_write(Path::new("a.TIFF")));
+    }
 }
