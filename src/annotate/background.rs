@@ -37,11 +37,13 @@ pub struct Background {
     pub align: (u32, u32),
     /// Width and height of the output aspect ratio. `None` follows the content.
     pub ratio: Option<(f32, f32)>,
+    /// Only for videos: the content fills the ratio, and the parts that do not fit are cut off.
+    pub crop: bool,
 }
 
 impl Default for Background {
     fn default() -> Self {
-        Background { fill: Fill::None, padding: 0.4, inset: 0.0, balance: false, shadow: 0.5, corners: 0.3, align: (1, 1), ratio: None }
+        Background { fill: Fill::None, padding: 0.4, inset: 0.0, balance: false, shadow: 0.5, corners: 0.3, align: (1, 1), ratio: None, crop: false }
     }
 }
 
@@ -75,6 +77,14 @@ impl Background {
     }
     pub fn active(&self) -> bool {
         self.fill != Fill::None
+    }
+
+    /// The visible part of a video with this size. Without a background, there is nothing that
+    /// can fill the rest of a ratio, thus the video always covers it.
+    pub fn visible(&self, w: f32, h: f32) -> (f32, f32) {
+        let Some((rw, rh)) = self.ratio.filter(|_| self.crop || !self.active()) else { return (w, h) };
+        let k = (rw / rh.max(0.01)).clamp(0.1, 10.0);
+        if w / h > k { ((h * k).round().max(2.0), h) } else { (w, (w / k).round().max(2.0)) }
     }
 
     /// The length that padding, shadow and corners relate to.

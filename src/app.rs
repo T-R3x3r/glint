@@ -127,6 +127,8 @@ unsafe extern "system" fn hub_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let _ = KillTimer(Some(h), TIMER_IDLE);
             if idle() {
                 PostQuitMessage(0);
+            } else {
+                schedule_idle_exit();
             }
             LRESULT(0)
         }
@@ -189,8 +191,12 @@ pub fn run() {
     }
 }
 
+/// No window is open and no task runs. Short jobs can still wait.
+fn unused() -> bool {
+    KEEP_ALIVE.with(|k| k.get()) == 0 && window::count() == 0
+}
 fn idle() -> bool {
-    KEEP_ALIVE.with(|k| k.get()) == 0 && window::count() == 0 && LOCAL.with(|q| q.borrow().is_empty())
+    unused() && LOCAL.with(|q| q.borrow().is_empty())
 }
 
 /// Prevents the idle exit while a task without a window runs.
@@ -213,7 +219,8 @@ impl Drop for KeepAlive {
 pub fn schedule_idle_exit() {
     let ms = HUB_STATE.with(|s| s.borrow().as_ref().map_or(0, |h| h.idle_exit_ms));
     let h = HUB.load(Ordering::Relaxed);
-    if h != 0 && idle() {
+    // A waiting job does not matter here: the timers test the state again.
+    if h != 0 && unused() {
         unsafe {
             SetTimer(Some(HWND(h as _)), TIMER_TRIM, 1500, None);
             if ms > 0 {

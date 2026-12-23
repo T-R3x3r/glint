@@ -27,6 +27,8 @@ pub struct Motion {
     view: Vec<View>,
     /// Pointer positions in pixels of the source.
     cursor: Vec<(f32, f32)>,
+    /// The left upper corner of the visible part of the source, if a part is cut off.
+    pan: Vec<(f32, f32)>,
 }
 
 /// A critically damped spring. It reaches its target without an overshoot.
@@ -54,12 +56,18 @@ fn at<T: Copy>(v: &[T], t: f64, mix: impl Fn(T, T, f32) -> T) -> Option<T> {
 }
 
 impl Motion {
-    /// `place` converts a source position in pixels to a position relative to the scene.
-    pub fn new(p: &Project, ev: &Events, secs: f64, place: impl Fn(f32, f32) -> (f32, f32)) -> Motion {
+    /// `part` is the size of the visible part of the source in pixels. `place` converts a
+    /// position in it to a position relative to the scene.
+    pub fn new(p: &Project, ev: &Events, secs: f64, part: (f32, f32), place: impl Fn(f32, f32) -> (f32, f32)) -> Motion {
         let n = (secs * RATE).ceil() as usize + 2;
         let cursor = if ev.path.is_empty() { vec![] } else { pointer(ev, n, p.cursor_smooth) };
-        let view = if p.zooms.is_empty() { vec![] } else { views(&p.zooms, &cursor, n, p.zoom_speed, place) };
-        Motion { view, cursor }
+        let pan = follow(&cursor, n, (ev.w.max(1.0), ev.h.max(1.0)), part);
+        let inside: Vec<(f32, f32)> = cursor.iter().zip(pan.iter().chain(std::iter::repeat(&(0.0, 0.0)))).map(|(c, p)| (c.0 - p.0, c.1 - p.1)).collect();
+        let view = if p.zooms.is_empty() { vec![] } else { views(&p.zooms, &inside, n, p.zoom_speed, place) };
+        Motion { view, cursor, pan }
+    }
+    pub fn pan(&self, t: f64) -> (f32, f32) {
+        at(&self.pan, t, |a, b, k| (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)).unwrap_or_default()
     }
     pub fn view(&self, t: f64) -> View {
         at(&self.view, t, |a, b, k| a.mix(b, k)).unwrap_or(View::FULL)
@@ -109,6 +117,30 @@ fn pointer(ev: &Events, n: usize, smooth: bool) -> Vec<(f32, f32)> {
             .collect()
     };
     pass(&pass(&raw))
+}
+
+/// Moves the visible part of the source after the pointer. The part stays at its place while
+/// the pointer is in its middle.
+fn follow(cursor: &[(f32, f32)], n: usize, all: (f32, f32), part: (f32, f32)) -> Vec<(f32, f32)> {
+    let room = ((all.0 - part.0) as f64, (all.1 - part.1) as f64);
+    if room.0 < all.0 as f64 * 0.001 && room.1 < all.1 as f64 * 0.001 {
+        return vec![];
+    }
+    let half = (part.0 as f64 / 2.0, part.1 as f64 / 2.0);
+    let Some(first) = cursor.first() else { return vec![((room.0 / 2.0) as f32, (room.1 / 2.0) as f32); n] };
+    let limit = |v: f64, room: f64| v.clamp(0.0, room.max(0.0));
+    let mut goal = (limit(first.0 as f64 - half.0, room.0), limit(first.1 as f64 - half.1, room.1));
+    let (mut x, mut y) = (Spring { x: goal.0, v: 0.0 }, Spring { x: goal.1, v: 0.0 });
+    (0..n)
+        .map(|i| {
+            let c = cursor[i.min(cursor.len() - 1)];
+            let near = |g: f64, c: f64, half: f64| g.clamp(c - half * 1.4, c - half * 0.6);
+            goal = (limit(near(goal.0, c.0 as f64, half.0), room.0), limit(near(goal.1, c.1 as f64, half.1), room.1));
+            x.step(goal.0, 5.0, 1.0 / RATE);
+            y.step(goal.1, 5.0, 1.0 / RATE);
+            (limit(x.x, room.0) as f32, limit(y.x, room.1) as f32)
+        })
+        .collect()
 }
 
 fn views(zooms: &[Zoom], cursor: &[(f32, f32)], n: usize, speed: u32, place: impl Fn(f32, f32) -> (f32, f32)) -> Vec<View> {
@@ -185,7 +217,7 @@ mod tests {
     #[test]
     fn smoothing_removes_shakes_and_keeps_clicks() {
         let e = ev();
-        let m = Motion::new(&Project::default(), &e, 10.0, |x, y| (x / 1000.0, y / 600.0));
+        let m = Motion::new(&Project::default(), &e, 10.0, (1000.0, 600.0), |x, y| (x / 1000.0, y / 600.0));
         let c = m.cursor(3.0).unwrap();
         assert!((c.0 - 340.0).abs() < 1.5, "{c:?}");
         let raw = e.pointer(5.0).unwrap();
@@ -193,9 +225,23 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_part_follows_the_pointer() {
+        let e = ev();
+        let m = Motion::new(&Project::default(), &e, 10.0, (337.0, 600.0), |x, y| (x / 337.0, y / 600.0));
+        assert_eq!(m.pan(0.0), (0.0, 0.0));
+        for i in 0..100 {
+            let t = i as f64 / 10.0;
+            let (p, c) = (m.pan(t), m.cursor(t).unwrap());
+            assert!((0.0..=663.0).contains(&p.0) && p.1 == 0.0, "{p:?}");
+            assert!((0.0..=337.0).contains(&(c.0 - p.0)), "{t} {p:?} {c:?}");
+        }
+        assert!(m.pan(9.9).0 > 500.0);
+    }
+
+    #[test]
     fn zoom_reaches_its_level_and_returns() {
         let p = Project { zooms: vec![Zoom { a: 2.0, b: 6.0, level: 2.0, ..Default::default() }], ..Default::default() };
-        let m = Motion::new(&p, &ev(), 10.0, |x, y| (x / 1000.0, y / 600.0));
+        let m = Motion::new(&p, &ev(), 10.0, (1000.0, 600.0), |x, y| (x / 1000.0, y / 600.0));
         assert_eq!(m.view(1.0), View::FULL);
         assert!((m.view(4.5).zoom - 2.0).abs() < 0.05);
         assert!(m.view(7.0).zoom < 1.05);

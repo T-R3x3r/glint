@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # Runs the main functions one time and checks their results. Needs a release build.
+# On a busy computer, `SLOW=2 bash tests/ui/smoke.sh` waits two times as long.
 source "$(dirname "$0")/glint.sh"
 bad=0
-check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; bad=1; fi; }
+check() {
+  for _ in 1 2 3 4 5 6 7 8; do
+    if eval "$2"; then echo "ok    $1"; return; fi
+    sleep 0.5
+  done
+  echo "FAIL  $1"; bad=1
+}
+sleep() { command sleep "$(awk "BEGIN { print $1 * ${SLOW:-1} }")"; }
 files() { ls "$GLINT_DATA_DIR"/History/*/*."$1" 2>/dev/null | grep -v thumb; }
 clip() { grep -c "test clipboard: $1" "$GLINT_DATA_DIR/glint.log" 2>/dev/null; }
 
@@ -56,6 +64,11 @@ check "text recognition keeps prose and code blocks apart" 'grep "test clipboard
 g "ocr?path=$HERE/screen/page.png"
 for _ in $(seq 1 24); do grep -q "14:56" "$GLINT_DATA_DIR/glint.log" && break; sleep 0.5; done
 check "text recognition reads a long page to its end" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "Mara · 14:56\r\nYellow espresso guji page list close board price team team. Friday guji espresso\r\nblend today meeting check guji morning report.\r\nTomas · 14:03\r\nCustomer send chart label check."'
+g "ocr?path=$HERE/screen/percent.png"; sleep 2
+check "text recognition reads percent values" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep "CPU 7% Memory 48% Disk 100%" | grep "Save 50% off today, 25% on" | grep -q "Order 5096 has"'
+g "pin?path=$(cygpath -w "$HERE/screen/code.png")"; sleep 1.2
+check "a command can have a Windows path" 'wins | grep -q "Glint Pin"'
+key "Glint Pin" Esc
 check "a wrong command gives an exit code" '! g capture-everything 2> /dev/null && ! g "open?path=no-such-file.png" 2> /dev/null && g --version > /dev/null'
 sleep 0.5
 g "capture-area?x=99999&y=0&width=20&height=20"; sleep 0.5
@@ -88,6 +101,11 @@ for k in s e c r e t; do rec_key $k; done; rec_key Ctrl+S; sleep 0.3; g record-s
 check "the video editor opens" 'wins | grep -q "Video Editor"'
 check "Studio Mode stores shortcuts but no typed text" 'cat "$GLINT_DATA_DIR"/History/*/studio/events.json | grep -qE "\"keys\": *\[\]" && cat "$GLINT_DATA_DIR"/History/*/studio/events.json | tr -d " \n" | grep -qF "[\"Ctrl\",\"S\"]" && ! cat "$GLINT_DATA_DIR"/History/*/studio/events.json | tr -d " \n" | grep -qE "\[\"[secrt]\"\]"'
 
+clip_end() { cat "$GLINT_DATA_DIR"/History/*/studio/project.json | tr -d ' \n' | grep -oE '"clips":\[\{"a":[0-9.]+,"b":[0-9.]+' | grep -oE '[0-9.]+$'; }
+mouse "Video Editor" down 1212 760 "" 0; mouse "Video Editor" move 900 760; mouse "Video Editor" move 620 760; mouse "Video Editor" up 620 760; sleep 1
+M=$(clip_end); key "Video Editor" Ctrl+Z; sleep 1.5
+check "the edge of a clip follows the pointer exactly" 'awk "BEGIN { k = ${M:-0} / $(clip_end); exit !(k > 0.49 && k < 0.51) }"'
+
 cp "$(files mp4 | head -1)" "$OUT/outside.mp4"; g "open?path=$OUT/outside.mp4"; sleep 2.5
 check "an opened video is in the history" 'files mp4 | grep -q "outside.mp4"'
 
@@ -99,6 +117,16 @@ fresh '{"welcomed":true,"sounds":false,"tool":"highlight"}'
 g "open?path=$HERE/screen/desk.png"; sleep 1.5
 drag Annotate 462 229 540 231; sleep 1.5; key Annotate Ctrl+C; sleep 1.5
 check "the highlighter snaps to the text" 'cat "$GLINT_DATA_DIR"/History/*/edit.glint | tr -d " \n" | grep -qa "\"bars\":\[{"'
+
+g "open?path=$HERE/screen/desk.png"; sleep 1.5; key Annotate A; sleep 0.3; set -- $(at Annotate Color)
+controls Annotate; A=$(grep -c '"name"' "$OUT/controls.json"); click Annotate $(($1 + 16)) "$2"; sleep 0.4
+controls Annotate; B=$(grep -c '"name"' "$OUT/controls.json")
+check "the arrow of an option button opens the options" '[ "$B" -gt "$((A + 5))" ]'
+
+# An error stops the recording, but the file stays.
+fresh
+g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 2.5; t "do=rec-fail"; sleep 2
+check "a recording stays after an error" '[ "$(files mp4 | wc -l)" = 1 ] && wins | grep -q "Glint Quick Access"'
 
 # A recording continues to exist when its process ends without a warning.
 fresh

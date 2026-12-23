@@ -79,6 +79,8 @@ pub struct Opts {
     pub exclude: bool,
     pub backdrop: Backdrop,
     pub round: bool,
+    /// Without a value, only round windows have a shadow.
+    pub shadow: Option<bool>,
     pub min: (i32, i32),
     pub show: bool,
     pub scale: Option<f32>,
@@ -99,6 +101,7 @@ impl Opts {
             exclude: false,
             backdrop: Backdrop::None,
             round: true,
+            shadow: None,
             min: (480, 320),
             show: true,
             scale: None,
@@ -117,6 +120,7 @@ impl Opts {
             exclude: false,
             backdrop: Backdrop::None,
             round: false,
+            shadow: None,
             min: (1, 1),
             show: true,
             scale: None,
@@ -274,7 +278,8 @@ pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
         }
         let dark = view.dark().unwrap_or(theme::is_dark());
         dwm_u32(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as u32);
-        if opts.round {
+        // The system connects round corners with a shadow.
+        if opts.round && opts.shadow != Some(false) {
             dwm_u32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
             if opts.kind == Kind::Popup && opts.backdrop == Backdrop::None {
                 // The system border would cover the edge lines that these windows draw.
@@ -282,6 +287,13 @@ pub fn open(opts: Opts, view: Box<dyn View>) -> Result<Win> {
             }
         } else if opts.kind == Kind::Popup {
             dwm_u32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
+            if opts.shadow == Some(true) {
+                dwm_u32(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+                // A frame gives the window the standard shadow.
+                dwm_u32(hwnd, DWMWA_NCRENDERING_POLICY, DWMNCRP_ENABLED.0 as u32);
+                let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: 1 };
+                let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
+            }
         }
         if opts.backdrop != Backdrop::None {
             let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };

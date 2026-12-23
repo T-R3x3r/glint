@@ -14,7 +14,7 @@ pub mod restore;
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
 use crate::ui::window;
-use crate::{app, countdown, dnd, ipc, settings, shot, testing, toast, util};
+use crate::{app, countdown, dnd, ipc, quick, settings, shot, testing, toast, util};
 use engine::{Config, Done, Shared, DISCARD, PAUSE, RUN, STOP, WAIT};
 use std::cell::RefCell;
 use std::sync::atomic::Ordering;
@@ -261,6 +261,33 @@ pub fn toggle_pause() {
     }
 }
 
+/// Completes the file of a recording that ended with an error.
+fn rescue(mut e: Entry, error: String, discard: bool) {
+    if discard {
+        return e.delete();
+    }
+    let keep = shot::SendBox(app::KeepAlive::new());
+    std::thread::spawn(move || {
+        util::com_thread();
+        let r = restore::restore(&mut e);
+        app::post(move || {
+            let _keep = keep.take();
+            match r {
+                Ok(thumb) => {
+                    quick::add(&e, &thumb, true);
+                    let text = format!("The part until the error is saved. {}", util::plain_error(&error));
+                    toast::show_long("triangle-alert", "The recording stopped early", &text);
+                }
+                Err(m) => {
+                    crate::log!("recording {} has no usable content: {m}", e.id);
+                    e.delete();
+                    toast::error("The recording failed", &error);
+                }
+            }
+        });
+    });
+}
+
 fn finished(id: u64, r: Result<Option<Done>, String>) {
     if with(|s| s.id == id) != Some(true) {
         return;
@@ -275,8 +302,11 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
     match r {
         Err(m) => {
             crate::log!("recording: {m}");
-            s.entry.delete();
-            toast::error("The recording failed", &m);
+            let discard = s.shared.cmd.load(Ordering::Relaxed) == DISCARD;
+            // Without this, the next start of the program restores the recording.
+            if discard || !s.quit {
+                rescue(s.entry.clone(), m, discard);
+            }
         }
         Ok(None) => {
             s.entry.delete();

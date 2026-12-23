@@ -60,8 +60,7 @@ fn main() -> ExitCode {
             }
         }
         cmd => {
-            let file = cmd.contains('\\') || std::path::Path::new(cmd).is_file();
-            let c = command::Command::parse(&if file { format!("open?path={}", command::encode(cmd)) } else { cmd.to_string() });
+            let c = command::Command::from_arg(cmd);
             ipc::to_worker(&c.text());
             if let Err(e) = c.check() {
                 // The window of Glint shows the error also to users without a console.

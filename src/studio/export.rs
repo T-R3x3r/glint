@@ -8,7 +8,7 @@ use super::scene::{bitmap, motion, placement, Pics, Scene, Source, Tracks};
 use crate::capture::stream::{read_texture, texture};
 use crate::gfx::*;
 use crate::record::audio::to_i16;
-use crate::record::encode::{fit_size, Mp4, Spec, RATE, SEC};
+use crate::record::encode::{fit_size, Mp4, Spec, AAC_RATE, RATE, SEC};
 use crate::record::gif::GifWriter;
 use std::cell::Cell;
 use std::fs::File;
@@ -125,11 +125,15 @@ fn frame_count(p: &Project, f: &Format) -> i64 {
     ((p.secs() * f.fps as f64).round() as i64).max(1)
 }
 
+fn has_sound(p: &Project, tracks: &Tracks) -> bool {
+    tracks.computer.is_some() && p.vol_computer > 0.0 || tracks.mic.is_some() && p.vol_mic > 0.0
+}
+
 /// Returns `None` after a cancel.
 pub fn run(src: &Source, p: &Project, tracks: &Tracks, f: Format, to: PathBuf, job: &Arc<Job>) -> Result<Option<Out>, String> {
     let mut st = Stage::new(src, p, &f).map_err(text)?;
     let (w, h) = (st.w, st.h);
-    let sound = !f.gif && (tracks.computer.is_some() && p.vol_computer > 0.0 || tracks.mic.is_some() && p.vol_mic > 0.0);
+    let sound = !f.gif && has_sound(p, tracks);
     let total = p.secs();
     let frames = frame_count(p, &f);
     enum Sink {
@@ -201,52 +205,126 @@ impl Write for Counter {
     }
 }
 
-/// The most pictures that one part of the measurement contains.
-const PART: i64 = 4;
-
-/// Measures the size of a GIF. A short video is measured completely. In a long video, short
-/// parts from all positions give the mean size of a picture. `changed` runs after each result.
-pub fn gif_size(src: &Source, p: &Project, f: Format, job: &SizeJob, changed: impl Fn()) -> Result<(), String> {
-    let started = Instant::now();
+/// Measures the size of a finished file with the real encoder. A short video is measured
+/// completely. In a long video, parts from all positions give the mean size of a picture.
+/// `changed` runs after each result, and later results are more exact.
+pub fn size(src: &Source, p: &Project, tracks: &Tracks, f: Format, job: &SizeJob, changed: impl Fn()) -> Result<(), String> {
     let mut st = Stage::new(src, p, &f).map_err(text)?;
-    let count = Counter::default();
-    let mut w = GifWriter::new(count.clone(), st.w, st.h, f.quality as f32 / 100.0)?;
+    let tell = |n: f64| {
+        job.bytes.store((n as u64).max(1), Ordering::Relaxed);
+        changed();
+    };
+    if f.gif {
+        gif_size(&mut st, p, f, job, tell)
+    } else {
+        let sound = if has_sound(p, tracks) { p.secs() * AAC_RATE as f64 } else { 0.0 };
+        video_size(&mut st, p, f, job, |n| tell(n + sound))
+    }
+}
+
+/// The time in seconds that a measurement can take.
+const PATIENCE: f64 = 9.0;
+
+/// Each part has the length of one second, because the encoder starts again with a complete
+/// picture after this time.
+fn video_size(st: &mut Stage, p: &Project, f: Format, job: &SizeJob, tell: impl Fn(f64)) -> Result<(), String> {
+    let (frames, one) = (frame_count(p, &f), f.fps as i64);
+    let all: Vec<i64> = spread((frames as u64).div_ceil(one as u64) as usize).map(|k| k as i64).collect();
+    let (mut bytes, mut seen, mut from, mut count) = (0u64, 0i64, 0, 4);
+    while from < all.len() {
+        let started = Instant::now();
+        let mut parts = all[from..(from + count).min(all.len())].to_vec();
+        parts.sort();
+        let path = std::env::temp_dir().join(format!("glint-size-{:x}.mp4", crate::util::random()));
+        let s = Spec { w: st.w, h: st.h, fps: f.fps, channels: 0, tracks: 1, quality: f.quality, live: false };
+        let mut m = Mp4::create(&st.g, &path, s).map_err(text)?;
+        let mut n = 0;
+        for i in parts.iter().flat_map(|k| k * one..((k + 1) * one).min(frames)) {
+            if job.cancel.load(Ordering::Relaxed) {
+                drop(m);
+                let _ = std::fs::remove_file(&path);
+                return Ok(());
+            }
+            st.draw(i as f64 / f.fps as f64).map_err(text)?;
+            m.video(&st.tex, n * SEC / one, SEC / one).map_err(text)?;
+            n += 1;
+        }
+        // The index of the file needs some bytes for each picture.
+        bytes += m.sizes()?.iter().map(|b| *b as u64 + 4).sum::<u64>();
+        seen += n;
+        tell(2000.0 + bytes as f64 * frames as f64 / seen as f64);
+        from += parts.len();
+        if count > 4 {
+            break;
+        }
+        let speed = started.elapsed().as_secs_f64() / parts.len() as f64;
+        count = ((PATIENCE / speed) as usize).max(5);
+    }
+    Ok(())
+}
+
+fn gif_size(st: &mut Stage, p: &Project, f: Format, job: &SizeJob, tell: impl Fn(f64)) -> Result<(), String> {
+    /// The pictures of one part. The first pictures are not counted, because the content of
+    /// a picture depends on the pictures before it.
+    const PART: i64 = 5;
+    const BEFORE: i64 = 4;
+    let started = Instant::now();
+    let quality = f.quality as f32 / 100.0;
     let at = |n: i64| n as f64 / f.fps as f64;
     let frames = frame_count(p, &f);
+    let count = Counter::default();
+    let mut w = GifWriter::new(count.clone(), st.w, st.h, quality)?;
     st.draw(0.0).map_err(text)?;
     w.push(&st.read().map_err(text)?, 0.0)?;
     w.flush(at(1))?;
     let first = count.0.get();
     let parts = ((frames - 1) as u64).div_ceil(PART as u64) as usize;
-    let (mut bytes, mut seen) = (0, 0);
+    let (mut bytes, mut seen, mut drawn) = (0, 0, 0);
     for (i, k) in spread(parts).enumerate() {
-        let a = k as i64 * PART;
-        let b = (a + PART).min(frames - 1);
-        st.draw(at(a)).map_err(text)?;
-        w.jump(&st.read().map_err(text)?, at(a));
-        let before = count.0.get();
-        for n in a + 1..=b {
+        let a = k as i64 * PART + 1;
+        let b = (a + PART).min(frames);
+        let from = (a - 1 - BEFORE).max(0);
+        st.draw(at(from)).map_err(text)?;
+        w.jump(&st.read().map_err(text)?, at(from));
+        let mut before = count.0.get();
+        for n in from + 1..b {
             if job.cancel.load(Ordering::Relaxed) {
                 return Ok(());
+            }
+            if n == a {
+                w.flush(at(a))?;
+                before = count.0.get();
             }
             st.draw(at(n)).map_err(text)?;
             w.push(&st.read().map_err(text)?, at(n))?;
         }
-        w.flush(at(b + 1))?;
+        w.flush(at(b))?;
         bytes += count.0.get() - before;
         seen += b - a;
+        drawn += b - from;
         if i >= 7 || i + 1 == parts {
-            job.bytes.store(first + (bytes as f64 * (frames - 1) as f64 / seen as f64) as u64, Ordering::Relaxed);
-            changed();
-        }
-        if started.elapsed().as_secs_f32() > 6.0 && i >= 7 {
-            break;
+            tell(first as f64 + bytes as f64 * (frames - 1) as f64 / seen as f64);
+            let used = started.elapsed().as_secs_f64();
+            // A complete run gives the exact size, if there is enough time for it.
+            if used / drawn as f64 * frames as f64 * 0.8 < PATIENCE {
+                break;
+            }
+            if used > PATIENCE {
+                return Ok(());
+            }
         }
     }
-    if parts == 0 {
-        job.bytes.store(first, Ordering::Relaxed);
-        changed();
+    let count = Counter::default();
+    let mut w = GifWriter::new(count.clone(), st.w, st.h, quality)?;
+    for n in 0..frames {
+        if job.cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        st.draw(at(n)).map_err(text)?;
+        w.push(&st.read().map_err(text)?, at(n))?;
     }
+    w.finish(p.secs())?;
+    tell(count.0.get() as f64);
     Ok(())
 }
 

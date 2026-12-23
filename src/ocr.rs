@@ -139,7 +139,7 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
 /// Reads the picture in more than one size. With `core`, only the words inside this area count.
 fn read(img: &Image, sizes: &[f32], core: Option<Rect>) -> Result<Vec<Line>> {
     let runs: Vec<_> = sizes.iter().map(|k| start(img, *k)).collect::<Result<_>>()?;
-    let mut all = vec![];
+    let mut raw = vec![];
     for run in runs {
         let mut lines = run()?;
         if let Some(c) = core {
@@ -148,9 +148,60 @@ fn read(img: &Image, sizes: &[f32], core: Option<Rect>) -> Result<Vec<Line>> {
             lines.iter_mut().for_each(|l| l.retain(|w| (c.l..c.r).contains(&w.rect.center().x)));
             lines.retain(|l| !l.is_empty());
         }
-        all.push(lines.into_iter().map(|l| refine::line(img, l)).collect());
+        raw.push(lines);
     }
+    fill(img, sizes, &mut raw)?;
+    let all: Vec<Vec<_>> = raw.into_iter().map(|r| r.into_iter().map(|l| refine::line(img, l)).collect()).collect();
     Ok(vote(&all))
+}
+
+/// Sometimes the engine leaves out a word in the middle of a line, for example "48%". It
+/// reads the word between two copies of another word of the line.
+fn fill(img: &Image, sizes: &[f32], runs: &mut [Vec<Vec<Word>>]) -> Result<()> {
+    if runs.len() < 2 {
+        return Ok(());
+    }
+    let mut new = vec![];
+    for (n, l) in runs[0].iter().enumerate() {
+        let a = area(l);
+        let near = |w: &&Word| (w.rect.center().y - a.center().y).abs() < a.h() * 0.5;
+        let words: Vec<Vec<Rect>> = runs.iter().map(|r| r.iter().flatten().filter(near).map(|w| w.rect).collect()).collect();
+        let holes = refine::holes(img, a, &words);
+        // If most results do not have the line at all, `unread` finds it later.
+        if holes.iter().map(|h| h.w()).sum::<f32>() > a.w() * 0.4 {
+            continue;
+        }
+        for hole in holes {
+            let letters = |w: &&Word| w.text.chars().filter(|c| c.is_alphabetic()).count();
+            let Some(other) = l.iter().max_by_key(letters).filter(|w| letters(w) > 1) else { continue };
+            let gap = (a.h() * 0.3).ceil();
+            let part = |r: Rect| {
+                let r = Rect { l: r.l - 2.0, r: r.r + 2.0, t: a.t - a.h() * 0.2, b: a.b + a.h() * 0.2 };
+                let r = r.intersect(&rect(0.0, 0.0, img.w as f32, img.h as f32));
+                Rect { l: r.l.floor(), t: r.t.floor(), r: r.r.floor(), b: r.b.floor() }
+            };
+            let (h, o) = (part(hole), part(other.rect));
+            let row = beside(img, &[o, h, o], gap as usize);
+            let from = o.w() + gap;
+            for (i, k) in sizes.iter().enumerate() {
+                let found = start(&row, *k)?()?.into_iter().flatten().map(|w| Word { rect: w.rect.offset(h.l - from, h.t), ..w });
+                new.push((i, n, hole, found.filter(|w| (h.l..h.r).contains(&w.rect.center().x)).collect::<Vec<_>>()));
+            }
+        }
+    }
+    for (i, n, hole, words) in new {
+        let known = runs[i].iter().flatten().any(|w| w.rect.intersects(&hole));
+        if known || words.is_empty() {
+            continue;
+        }
+        if i == 0 {
+            runs[0][n].extend(words);
+            runs[0][n].sort_by(|a, b| a.rect.l.total_cmp(&b.rect.l));
+        } else {
+            runs[i].push(words);
+        }
+    }
+    Ok(())
 }
 
 /// The middle of the gap between two words that is near the center of a line.
@@ -171,6 +222,23 @@ fn gap(line: &Image) -> f32 {
         }
     }
     best.1.round()
+}
+
+/// Puts parts of the picture with the same height beside each other.
+fn beside(img: &Image, parts: &[Rect], gap: usize) -> Image {
+    let (w, h) = (parts.iter().map(|r| r.w() as usize + gap).sum::<usize>(), parts[0].h() as usize);
+    let edge = (parts[0].t as usize * img.w as usize + parts[0].l as usize) * 4;
+    let mut px: Vec<u8> = img.px[edge..edge + 4].iter().copied().cycle().take(w * h * 4).collect();
+    let mut x = 0;
+    for r in parts {
+        let c = cut(img, *r);
+        let row = c.w as usize * 4;
+        for y in 0..h {
+            px[(y * w + x) * 4..][..row].copy_from_slice(&c.px[y * row..][..row]);
+        }
+        x += c.w as usize + gap;
+    }
+    Image::new(w as u32, h as u32, px)
 }
 
 fn cut(img: &Image, r: Rect) -> Image {
@@ -373,6 +441,23 @@ fn fix_words(text: &str) -> String {
             n.push_str(w);
             continue;
         }
+        // An address has no spaces: "https://example.com/?id=1 &ref=2".
+        let link = |p: &String| p.contains("://") && (w.len() > 1 && w.starts_with(['&', '=', '?', '#', '/']) || p.contains('?') && p.ends_with(['=', '&']));
+        let n = out.len();
+        if n > 1 && w.starts_with('&') && w.contains('=') && out[n - 2].contains("://") && out[n - 2].contains('?') && out[n - 1].len() < 4 {
+            let part = out.pop().unwrap_or_default();
+            out[n - 2].push_str(&part);
+        }
+        if let Some(p) = out.last_mut().filter(|p| link(p)) {
+            p.push_str(w);
+            continue;
+        }
+        let number = |p: &String| p.ends_with(|c: char| c.is_ascii_digit());
+        let unit = w.trim_end_matches(['.', ',', ';', ':', ')']);
+        if out.last().is_some_and(number) && matches!(unit, "oc" | "oC" | "OC" | "0C" | "0c") {
+            out.push(format!("°C{}", &w[unit.len()..]));
+            continue;
+        }
         let start = w.find(|c: char| c.is_alphanumeric() || "$€£".contains(c)).unwrap_or(0);
         let (sign, word) = w.split_at(start);
         out.push(format!("{sign}{}", fix_word(word, out.last().is_some_and(|p| p.ends_with(|c: char| c.is_ascii_digit())))));
@@ -381,6 +466,12 @@ fn fix_words(text: &str) -> String {
 }
 
 fn fix_word(w: &str, after_number: bool) -> String {
+    // The percent sign can become "0/0".
+    if let Some((n, end)) = w.split_once("0/0") {
+        if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b',') && !end.starts_with(char::is_alphanumeric) {
+            return format!("{n}%{end}");
+        }
+    }
     let c: Vec<char> = w.chars().collect();
     let letters = c.iter().take_while(|c| c.is_alphabetic()).count();
     // In "I'll" each stroke can become an l or a 1.
@@ -612,6 +703,8 @@ mod tests {
     #[test]
     fn words_with_a_capital_i() {
         let t = fix_words("lt costs 1 ,200 or $9-99/month. l'll add 5 l of ltem 1 (1'm sure, l think) but not ls lbs it•s 3-10");
+        assert_eq!(fix_words("70/0 of 1000/0, 2.50/0 at 20 oc, 5 of 10/01"), "7% of 100%, 2.5% at 20 °C, 5 of 10/01");
+        assert_eq!(fix_words("see https://a.com/?id =8Zq 1 &ref= mail & more"), "see https://a.com/?id=8Zq1&ref=mail & more");
         assert_eq!(t, "It costs 1,200 or $9.99/month. I'll add 5 l of Item 1 (I'm sure, I think) but not Is lbs it's 3-10");
     }
 

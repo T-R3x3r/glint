@@ -308,9 +308,12 @@ impl Side {
 
             // Alignment and ratio
             let a = if ui.enabled { 1.0 } else { 0.45 };
-            let st = ts(12.5, th.text2.alpha(a)).w(500);
-            ui.c.text("Alignment", rect(l, y, half, 18.0), &st);
-            ui.c.text("Ratio / Size", rect(l + half + 18.0, y, half, 18.0), &st);
+            let st = |a: f32| ts(12.5, th.text2.alpha(a)).w(500);
+            ui.c.text("Alignment", rect(l, y, half, 18.0), &st(a));
+            // A video without a background can also have a ratio.
+            let open = ui.enabled || self.video;
+            let ra = if open { 1.0 } else { 0.45 };
+            ui.c.text("Ratio / Size", rect(l + half + 18.0, y, half, 18.0), &st(ra));
             y += 25.0;
             let g = rect(l, y, 87.0, 63.0);
             ui.c.fill_round(g, 7.0, th.ctl);
@@ -329,6 +332,7 @@ impl Side {
                     bg.align = (cx, cy);
                 }
             }
+            ui.enabled = open;
             let mut names: Vec<&str> = RATIOS.iter().map(|r| r.0).collect();
             names.push("Custom...");
             let sel = RATIOS.iter().position(|r| r.1 == bg.ratio).filter(|_| !self.free);
@@ -364,7 +368,7 @@ impl Side {
                     let o = Resp { hover: true, ..Default::default() };
                     ui.tooltip(&o, both, "A ratio such as 21 × 9, or a size in pixels such as 1200 × 630");
                 }
-                ui.c.text("\u{d7}", rect(x + fw, y + 35.0, 14.0, 28.0), &ts(12.5, th.text2.alpha(a)).center());
+                ui.c.text("\u{d7}", rect(x + fw, y + 35.0, 14.0, 28.0), &ts(12.5, th.text2.alpha(ra)).center());
                 let v = self.sides.each_ref().map(|s| s.trim().replace(',', ".").parse::<f32>().unwrap_or(0.0));
                 // An unusual ratio is often only half of the input. It waits for the end of the input.
                 let usual = (0.25..=4.0).contains(&(v[0] / v[1].max(0.01)));
@@ -377,6 +381,10 @@ impl Side {
             }
             ui.enabled = true;
             y += 63.0 + 18.0;
+            if self.video && bg.ratio.is_some() && bg.active() {
+                ui.checkbox(id("crop-fill"), rect(l, y - 4.0, w, 22.0), "Crop the video to fill the ratio", &mut bg.crop);
+                y += 30.0;
+            }
             y - top
         });
         if let Some((p, at)) = &mut self.pop {

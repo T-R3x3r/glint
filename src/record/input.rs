@@ -107,6 +107,16 @@ pub fn inject_hold(on: bool) {
     FAKE_HOLD.store(on, Ordering::Relaxed);
 }
 
+static BROKEN: AtomicBool = AtomicBool::new(false);
+
+/// Lets the next picture of a recording fail in automated tests.
+pub fn inject_error() {
+    BROKEN.store(true, Ordering::Relaxed);
+}
+pub fn broken() -> bool {
+    BROKEN.swap(false, Ordering::Relaxed)
+}
+
 /// A key of the keyboard is down.
 pub fn key_held() -> bool {
     if crate::testing::headless() {

@@ -258,6 +258,35 @@ impl Shapes {
     }
 }
 
+/// The events of a running recording. An error or a panic also stores them.
+struct EventLog {
+    ev: Events,
+    /// The folder for the events after an error.
+    dir: Option<PathBuf>,
+    saver: Option<std::thread::JoinHandle<std::io::Result<()>>>,
+}
+impl std::ops::Deref for EventLog {
+    type Target = Events;
+    fn deref(&self) -> &Events {
+        &self.ev
+    }
+}
+impl std::ops::DerefMut for EventLog {
+    fn deref_mut(&mut self) -> &mut Events {
+        &mut self.ev
+    }
+}
+impl Drop for EventLog {
+    fn drop(&mut self) {
+        if let Some(j) = self.saver.take() {
+            let _ = j.join();
+        }
+        if let Some(d) = &self.dir {
+            let _ = self.ev.save(d);
+        }
+    }
+}
+
 /// Ends the labels of the keys that are down.
 fn release_keys(ev: &mut Events, t: f32) {
     ev.keys.iter_mut().rev().take(24).filter(|k| k.end < 0.0).for_each(|k| k.end = t.max(k.t));
@@ -364,16 +393,19 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     let scale = main.w as f32 / cfg.area.w();
     // Output pixels for each drawing unit.
     let unit = scale * cfg.scale;
-    let mut ev = Events {
-        w: cfg.area.w(),
-        h: cfg.area.h(),
-        scale: cfg.scale,
-        computer_off: studio && !cfg.computer,
-        keys_off: studio && cfg.keys.is_none(),
-        ..Default::default()
+    let mut ev = EventLog {
+        ev: Events {
+            w: cfg.area.w(),
+            h: cfg.area.h(),
+            scale: cfg.scale,
+            computer_off: studio && !cfg.computer,
+            keys_off: studio && cfg.keys.is_none(),
+            ..Default::default()
+        },
+        dir: studio.then(|| cfg.studio.clone()),
+        saver: None,
     };
     let mut saved = now();
-    let mut saver = None;
     let mut shapes = Shapes { list: vec![], studio: studio.then(|| cfg.studio.clone()) };
     let mut thumb = None;
     let (mut start, mut base) = (now(), 0i64);
@@ -428,6 +460,9 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         if cmd == STOP || cmd == DISCARD {
             base += t - start;
             break;
+        }
+        if input::broken() {
+            return Err("A test stopped the recording.".into());
         }
         let time = base + t - start;
         let secs = time as f32 / SEC as f32;
@@ -585,8 +620,8 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         // An interrupted recording can be restored with the last saved events.
         if studio && t - saved > 3 * SEC {
             saved = t;
-            let (ev, dir) = (ev.clone(), cfg.studio.clone());
-            saver = Some(std::thread::spawn(move || ev.save(&dir)));
+            let (now, dir) = (ev.ev.clone(), cfg.studio.clone());
+            ev.saver = Some(std::thread::spawn(move || now.save(&dir)));
         }
 
         let next = start + ((last + 1) * SEC / cfg.fps as i64 + 1) - base;
@@ -597,6 +632,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     }
 
     if sh.cmd() == DISCARD {
+        ev.dir = None;
         if let Sink::Gif(tx, j) = sink {
             drop(tx);
             let _ = j.join();
@@ -635,7 +671,8 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
             // Without the studio, typed text stays out of the files.
             ev.keys.clear();
         }
-        if let Some(j) = saver.take() {
+        ev.dir = None;
+        if let Some(j) = ev.saver.take() {
             let _ = j.join();
         }
         ev.save(&cfg.studio).map_err(|e| e.to_string())?;

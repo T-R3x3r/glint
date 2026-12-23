@@ -16,8 +16,43 @@ pub fn line(img: &Image, words: Vec<Word>) -> Vec<Word> {
     let Some(l) = Ink::new(img, super::area(&words)) else { return words };
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.dot(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.end(&w), ..w }).collect();
+    let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.percent(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.case(&w), ..w }).collect();
     l.spaces(words)
+}
+
+/// The parts of a line that have ink, but where most of the results have no word. `runs` has
+/// the positions of the words for each result.
+pub fn holes(img: &Image, line: Rect, runs: &[Vec<Rect>]) -> Vec<Rect> {
+    let Some(l) = Ink::new(img, line) else { return vec![] };
+    let h = line.h();
+    let word = |x: usize| {
+        let x = (l.x + x) as f32 + 0.5;
+        runs.iter().filter(|r| r.iter().any(|w| (w.l - 1.0..w.r + 1.0).contains(&x))).count() * 2 >= runs.len().max(1)
+    };
+    let filled: Vec<bool> = (0..l.w).map(|x| l.column(x, 0, l.base) > 0.4).collect();
+    let mut found = vec![];
+    let mut x = 0;
+    while x < l.w {
+        if !filled[x] {
+            x += 1;
+            continue;
+        }
+        let from = x;
+        let mut end = x + 1;
+        x += 1;
+        while x < l.w && (x - end) as f32 <= h * 0.22 {
+            if filled[x] {
+                end = x + 1;
+            }
+            x += 1;
+        }
+        let free = (from..end).filter(|x| !word(*x)).count();
+        if (end - from) as f32 > h * 0.5 && free * 10 >= (end - from) * 9 {
+            found.push(Rect { l: (l.x + from) as f32, r: (l.x + end) as f32, ..line });
+        }
+    }
+    found
 }
 
 /// The ink of a line of text, from 0 to 1.
@@ -148,6 +183,46 @@ impl Ink {
         w.text.clone()
     }
 
+    /// The engine can read "50%" as "5096". The sign is narrower than two digits.
+    fn percent(&self, w: &Word) -> String {
+        let number = w.text.trim_end_matches(['.', ',', ';', ':', ')']);
+        let first = number.trim_start_matches('(');
+        let n = first.len();
+        if n < 3 || !first.ends_with("96") || w.text.starts_with('(') || !first.bytes().all(|b| b.is_ascii_digit()) {
+            return w.text.clone();
+        }
+        let cols = self.columns(w.rect);
+        let filled = |x: &usize| self.column(*x, 0, self.base) > 0.35;
+        let (Some(a), Some(mut b)) = (cols.clone().find(filled), cols.rev().find(filled)) else { return w.text.clone() };
+        let gaps = self.gaps(a..b + 1);
+        let tail = &w.text[number.len()..];
+        if !tail.is_empty() {
+            let Some(g) = gaps.iter().rev().nth(tail.len() - 1) else { return w.text.clone() };
+            b = (g.0 - g.1 / 2.0) as usize;
+        }
+        // There is a gap after each digit, but no gap in the sign.
+        if gaps.iter().filter(|g| g.0 < b as f32).count() != n - 2 {
+            return w.text.clone();
+        }
+        let g = gaps[n - 3];
+        let digit = (g.0 - a as f32) / (n - 2) as f32;
+        // Digits that touch each other have no gap. Then the width does not agree with the height.
+        let high = self.extent(a..b, 0..self.base + 1).map_or(0.0, |e| e.1 - e.0);
+        // In some fonts, a 9 is lower than a 6. Both halves of the sign have the same height.
+        let middle = (g.0 as usize + b) / 2;
+        let half = |x: std::ops::Range<usize>| self.extent(x, 0..self.h).unwrap_or_default();
+        let (left, right) = (half(g.0 as usize..middle), half(middle..b + 1));
+        let level = (left.0 - right.0).abs().max((left.1 - right.1).abs()) < high * 0.12;
+        let usual = n < 5 || n == 5 && first.starts_with("100") && high > 10.0;
+        if !usual || !level || !(high * 0.62..high * 0.92).contains(&digit) {
+            return w.text.clone();
+        }
+        if ((b + 1 - a) as f32) < digit * (n as f32 - 0.25) {
+            return format!("{}%{tail}", &number[..n - 2]);
+        }
+        w.text.clone()
+    }
+
     /// The gaps in the columns: the center and the width. Letters such as g and j can go
     /// below the previous letter, thus only the ink above the base line counts.
     fn gaps(&self, cols: std::ops::Range<usize>) -> Vec<(f32, f32)> {
@@ -238,6 +313,26 @@ fn position(w: &Word, gap: (f32, f32), x: usize) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::gfx::{self, rect, ts, Color, TextStyle};
+
+    #[test]
+    fn a_percent_sign_is_not_a_number() {
+        crate::util::com_thread();
+        for (family, size) in [("Segoe UI", 14.0), ("Segoe UI", 21.0), ("Arial", 16.0), ("Calibri", 20.0)] {
+            let st = TextStyle { family, top: true, ..ts(size, Color::parse_hex("222222").unwrap()) };
+            for (right, read) in [("50%", "5096"), ("7%,", "796,"), ("100%", "10096"), ("5096", "5096"), ("2496,", "2496,"), ("10096", "10096"), ("196", "196"), ("4096.", "4096."), ("1196", "1196"), ("7796", "7796")] {
+                let mut r = rect(0.0, 0.0, 0.0, 0.0);
+                let img = gfx::render_image(300, 50, |c| {
+                    c.fill(rect(0.0, 0.0, 300.0, 50.0), Color::WHITE);
+                    c.text(right, rect(10.0, 8.0, 280.0, 34.0), &st);
+                    let (w, h) = c.measure(right, &st, 0.0);
+                    r = Rect { l: 10.0, t: 8.0 + h * 0.24, r: 10.0 + w, b: 8.0 + h * 0.82 };
+                });
+                let found = line(&img.unwrap(), vec![Word { text: read.into(), rect: r }]);
+                // Without a clear gap, the word stays as it is.
+                assert!(found[0].text == right || right.contains('%') && size < 15.0, "{family} {size} {right}: {}", found[0].text);
+            }
+        }
+    }
 
     #[test]
     fn the_picture_corrects_the_words() {

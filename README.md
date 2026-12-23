@@ -67,7 +67,8 @@ encoder of your graphics card does the work. The microphone and the system sound
 separate audio tracks.
 
 Glint writes each recording to the disk while it runs. After a crash, a sign-out or a power
-failure, the recording is back in the history at the next start.
+failure, the recording is back in the history at the next start. If an error stops the
+recording, Glint keeps the part up to that moment.
 
 ### Edit the recording
 
@@ -77,7 +78,8 @@ failure, the recording is back in the history at the next start.
 the recording, the editor opens with a zoom at each click, which stays while you type. If the
 keystroke display is off, the recording contains only the times of typed keys, not the text. You can
 cut, change the zooms, change the size and the style of the cursor, smooth its motion, move
-the camera, set a background and add motion blur. Click the camera during the recording to show
+the camera, set a background and add motion blur. A ratio such as 9:16 cuts the video, and the
+visible part follows the cursor. Click the camera during the recording to show
 it on the full screen. Export as MP4 or GIF, or copy the file directly.
 The expected file size is visible before the export.
 

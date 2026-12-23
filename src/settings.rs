@@ -108,7 +108,6 @@ pub struct Settings {
     pub exp_fps: u32,
     pub exp_quality: u32,
     pub exp_gif_height: u32,
-    pub last_mode: String,
 
     pub inverse_arrow: bool,
     pub smooth_drawing: bool,
@@ -270,7 +269,6 @@ impl Default for Settings {
             exp_fps: 60,
             exp_quality: 72,
             exp_gif_height: 720,
-            last_mode: "area".into(),
             inverse_arrow: false,
             smooth_drawing: true,
             remember_bg: false,

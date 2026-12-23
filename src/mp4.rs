@@ -136,6 +136,13 @@ pub fn has_sound(path: &Path) -> bool {
     find().unwrap_or(false)
 }
 
+/// The sizes of all pictures of a video that consists of fragments.
+pub fn picture_sizes(path: &Path) -> Result<Vec<u32>> {
+    let s = Source::read(path, 0)?.ok_or_else(|| bad("the file has no fragments"))?;
+    let t = s.tracks.iter().find(|t| child(&t.trak, b"mdia").and_then(|m| child(m, b"hdlr")).is_some_and(|h| h.get(16..20) == Some(b"vide")));
+    Ok(t.ok_or_else(|| bad("no video track"))?.chunks.iter().flat_map(|c| &c.samples).map(|s| s.size).collect())
+}
+
 impl Source {
     /// Reads the index and all fragments. The result is `None` for a file without fragments.
     fn read(path: &Path, file: usize) -> Result<Option<Source>> {

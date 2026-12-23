@@ -30,7 +30,8 @@ pub fn run() {
     }
 }
 
-fn restore(e: &mut Entry) -> Result<crate::gfx::Image, String> {
+/// Completes the files of one recording. The result is its first picture.
+pub fn restore(e: &mut Entry) -> Result<crate::gfx::Image, String> {
     let text = |e: std::io::Error| e.to_string();
     let file = e.path();
     if e.media == Media::Gif {

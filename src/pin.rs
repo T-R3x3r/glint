@@ -49,7 +49,7 @@ pub fn open(img: Image, path: Option<PathBuf>, at: Option<Rect>) {
         closing: false,
     };
     let s = settings::get();
-    let o = Opts { round: s.pin_round, click_focus: true, title: "Glint Pin".into(), ..Opts::popup(r) };
+    let o = Opts { round: s.pin_round, shadow: Some(s.pin_shadow), click_focus: true, title: "Glint Pin".into(), ..Opts::popup(r) };
     if let Err(e) = window::open(o, Box::new(v)) {
         crate::log!("pin: {e}");
     }
@@ -317,13 +317,15 @@ impl View for Pin {
         if self.closing && a < 0.02 {
             ui.close = true;
         }
-        if (self.zoom - 1.0).abs() < 0.001 {
-            c.image_pixels(&self.img, r);
-        } else {
-            c.image(&self.img, r, 1.0);
-        }
         let px = 1.0 / c.px_scale();
         let rad = if s.pin_round { 8.0 } else { 0.0 };
+        c.clip_round(r, rad, || {
+            if (self.zoom - 1.0).abs() < 0.001 {
+                c.image_pixels(&self.img, r);
+            } else {
+                c.image(&self.img, r, 1.0);
+            }
+        });
         if s.pin_border {
             c.stroke_round(r.inset(1.0), rad, 2.0, ui.th.accent.alpha(0.9));
         } else {

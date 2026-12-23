@@ -61,14 +61,23 @@ pub fn bitmap(c: &Canvas, f: &Frame) -> Option<ID2D1Bitmap1> {
 
 /// The size of the finished video in pixels of the source.
 pub fn placement(src: &Source, p: &Project) -> Placement {
-    p.bg.place(src.w, src.h)
+    let (w, h) = p.bg.visible(src.w, src.h);
+    p.bg.place(w, h)
+}
+
+/// The place of the complete picture. Only the part in the content area is visible.
+pub fn picture(src: &Source, m: &Motion, pl: &Placement, t: f64) -> Rect {
+    let p = m.pan(t);
+    let (kx, ky) = (src.w / src.ev.w.max(1.0), src.h / src.ev.h.max(1.0));
+    rect(pl.content.l - p.0 * kx, pl.content.t - p.1 * ky, src.w, src.h)
 }
 
 /// Calculates the movement for the current settings.
 pub fn motion(src: &Source, p: &Project) -> Motion {
     let pl = placement(src, p);
     let (kx, ky) = (src.w / src.ev.w.max(1.0), src.h / src.ev.h.max(1.0));
-    Motion::new(p, &src.ev, src.secs, |x, y| ((pl.content.l + x * kx) / pl.w, (pl.content.t + y * ky) / pl.h))
+    let part = p.bg.visible(src.w, src.h);
+    Motion::new(p, &src.ev, src.secs, (part.0 / kx, part.1 / ky), |x, y| ((pl.content.l + x * kx) / pl.w, (pl.content.t + y * ky) / pl.h))
 }
 
 impl Scene<'_> {
@@ -85,6 +94,8 @@ impl Scene<'_> {
                 .iter()
                 .map(|q| (project(&a, *q) - project(&b, *q)).len())
                 .fold(0.0, f32::max);
+            let (p, q) = (self.motion.pan(t - open / 2.0), self.motion.pan(t + open / 2.0));
+            let far = far + (p.0 - q.0).hypot(p.1 - q.1) * view.zoom * self.src.w / self.src.ev.w.max(1.0) / pl.w;
             n = ((far * out.w() / c_unit(c) / 2.2).ceil() as u32).clamp(1, self.steps);
         }
         c.clip(out, || {
@@ -111,31 +122,40 @@ impl Scene<'_> {
         c.with(m, || {
             let all = rect(0.0, 0.0, pl.w, pl.h);
             self.p.bg.draw_fill(c, all, Some(&self.src.first));
-            self.p.bg.draw_card(c, pl, self.src.edge, || {
+            let full = picture(self.src, self.motion, pl, t);
+            let content = || {
                 if let Some(b) = pics.screen {
                     let mode = if self.fine {
                         D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
                     } else {
                         D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR
                     };
-                    unsafe { c.dc.DrawBitmap(b, Some(&pl.content.d2d()), 1.0, mode, None, None) };
+                    unsafe { c.dc.DrawBitmap(b, Some(&full.d2d()), 1.0, mode, None, None) };
                 }
-                self.pointer(c, pl, t, blur);
+                self.pointer(c, &full, t, blur);
+            };
+            self.p.bg.draw_card(c, pl, self.src.edge, || {
+                if full.w() > pl.content.w() + 0.5 || full.h() > pl.content.h() + 0.5 {
+                    c.clip(pl.content, content);
+                } else {
+                    content();
+                }
             });
         });
     }
 
-    fn pointer(&self, c: &Canvas, pl: &Placement, t: f64, blur: bool) {
+    /// The pointer and the clicks. `full` is the place of the complete picture.
+    fn pointer(&self, c: &Canvas, full: &Rect, t: f64, blur: bool) {
         let (ev, p) = (&self.src.ev, self.p);
         let kx = self.src.w / ev.w.max(1.0);
         let unit = ev.scale.max(0.5) * kx;
-        let pos = |t: f64| self.motion.cursor(t).map(|(x, y)| pt(pl.content.l + x * kx, pl.content.t + y * kx));
+        let pos = |t: f64| self.motion.cursor(t).map(|(x, y)| pt(full.l + x * kx, full.t + y * kx));
         let secs = t as f32;
         if p.ripple && self.src.raw {
             let s = ClickStyle { color: p.ripple_color, size: p.ripple_size, filled: p.ripple_filled };
             for k in ev.clicks.iter().filter(|k| secs - k.t < 60.0 && k.t <= secs) {
                 if let Some(v) = click_view(k, secs, true) {
-                    let at = pt(pl.content.l + k.x * kx, pl.content.t + k.y * kx);
+                    let at = pt(full.l + k.x * kx, full.t + k.y * kx);
                     paint::click(c, at, &v, &s, unit);
                 }
             }

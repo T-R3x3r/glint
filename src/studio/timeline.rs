@@ -1,6 +1,6 @@
 //! The timeline: ruler, zoom track, clips with pictures, cuts and the playhead.
 
-use super::editor::{Drag, Sel, Studio};
+use super::editor::{Drag, Sel, Studio, Trim};
 use super::project::{Project, Zoom};
 use crate::gfx::*;
 use crate::ui::*;
@@ -49,9 +49,72 @@ impl Axis {
 impl Studio {
     /// Drawing units for each second.
     fn px(&self, w: f32) -> f32 {
-        let fit = (w - PAD * 2.0) / self.p.secs().max(0.2) as f32;
-        let max = 420.0f32.max(fit * 2.0);
+        let (fit, max) = self.scales(w);
         fit * (max / fit).powf(self.tl_zoom)
+    }
+    /// The smallest scale, which shows the complete video, and the largest one.
+    fn scales(&self, w: f32) -> (f32, f32) {
+        let fit = (w - PAD * 2.0) / self.p.secs().max(0.2) as f32;
+        (fit, 420.0f32.max(fit * 2.0))
+    }
+
+    /// Moves the edge of a clip to the pointer. The result is the scale and the scroll position.
+    fn trim_clip(&mut self, ui: &mut Ui, r: Rect) -> Option<(f32, f32)> {
+        let (i, k, from, left) = match self.drag {
+            Drag::ClipA(i, k, x) => (i, k, x, true),
+            Drag::ClipB(i, k, x) => (i, k, x, false),
+            _ => return None,
+        };
+        if i >= self.p.clips.len() {
+            self.drag = Drag::None;
+            self.trim = None;
+            return None;
+        }
+        let now = self.glide.take().unwrap_or((self.px(r.w()), self.scroll));
+        let mut t = self.trim.unwrap_or(Trim { px: now.0, scroll: now.1, moved: 0.0 });
+        let (min, max) = if left {
+            let min = if i > 0 { self.p.clips[i - 1].b } else { 0.0 };
+            (min, (k.b - MIN_CLIP).max(min))
+        } else {
+            let max = self.p.clips.get(i + 1).map_or(self.src.secs, |c| c.a);
+            ((k.a + MIN_CLIP).min(max), max)
+        };
+        // At the sides of the window the content moves, thus the edge is always visible.
+        let mouse = ui.i.mouse.x;
+        let x = mouse.clamp((r.l + PAD).min(from), (r.r - PAD).max(from));
+        let old = if left { k.a } else { k.b };
+        let at = |moved: f32| old + ((x - from + moved) / t.px) as f64;
+        let over = if (mouse - x).abs() > 2.0 { (mouse - x).clamp(-60.0, 60.0) } else { 0.0 };
+        if over > 0.0 && at(t.moved) < max || over < 0.0 && at(t.moved) > min {
+            t.moved += over * ui.dt.min(0.05) * 12.0;
+            ui.animating = true;
+        }
+        let v = at(t.moved).clamp(min, max);
+        let start = self.p.start(i);
+        self.scroll = t.scroll + t.moved;
+        if left {
+            // The end of the clip keeps its place, and the clips before it move with the edge.
+            self.scroll -= (v - k.a) as f32 * t.px;
+            self.p.clips[i].a = v;
+            self.player.seek(start);
+        } else {
+            self.p.clips[i].b = v;
+            self.player.seek(start + v - k.a - 0.02);
+        }
+        self.trim = Some(t);
+        if !ui.i.down {
+            self.drag = Drag::None;
+            self.trim = None;
+            self.glide = Some((t.px, self.scroll));
+            if self.tl_zoom > 0.0 {
+                // The user selected this scale. It stays for the new length.
+                let (fit, max) = self.scales(r.w());
+                self.tl_zoom = ((t.px / fit).ln() / (max / fit).ln()).clamp(0.0, 1.0);
+            }
+            ui.animating = true;
+            return None;
+        }
+        Some((t.px, self.scroll))
     }
 
     pub fn timeline(&mut self, ui: &mut Ui, r: Rect) {
@@ -59,13 +122,14 @@ impl Studio {
         let c = ui.c;
         c.fill(r, th.canvas);
         c.fill(rect(r.l, r.t, r.w(), 1.0), th.line);
-        let px = self.px(r.w());
+        let trim = self.trim_clip(ui, r);
+        let mut px = trim.map_or_else(|| self.px(r.w()), |t| t.0);
         let secs = self.p.secs();
         let wide = secs as f32 * px + PAD * 2.0;
         let max = (wide - r.w()).max(0.0);
 
         // --- Scroll and scale ---
-        if ui.hovering(r) {
+        if ui.hovering(r) && trim.is_none() {
             let w = ui.i.wheel;
             if ui.i.ctrl && w.y != 0.0 {
                 let from = ui.i.mouse.x - r.l - PAD;
@@ -87,8 +151,23 @@ impl Studio {
                 self.scroll = pos as f32 * px;
             }
         }
-        self.scroll = self.scroll.clamp(0.0, max);
-        let ax = Axis { x0: r.l + PAD - self.scroll, px };
+        let mut scroll = self.scroll;
+        if trim.is_none() {
+            self.scroll = self.scroll.clamp(0.0, max);
+            scroll = self.scroll;
+            if let Some((p, s)) = self.glide {
+                let k = 1.0 - (-ui.dt.min(0.05) * 16.0).exp();
+                let v = (p + (px - p) * k, s + (scroll - s) * k);
+                let done = (v.0 / px - 1.0).abs() < 0.002 && (v.1 - scroll).abs() < 0.5;
+                self.glide = (!done).then_some(v);
+                if !done {
+                    (px, scroll) = v;
+                    ui.animating = true;
+                }
+            }
+        }
+        let px = px;
+        let ax = Axis { x0: r.l + PAD - scroll, px };
         let mouse = ui.i.mouse;
 
         // --- Ruler ---
@@ -128,7 +207,7 @@ impl Studio {
         if max > 0.0 {
             let t = Rect { l: r.l + 8.0, r: r.r - 8.0, t: r.b - 11.0, b: r.b - 5.0 };
             let w = (t.w() * r.w() / wide).max(40.0);
-            let b = rect(t.l + (t.w() - w) * self.scroll / max, t.t, w, t.h());
+            let b = rect(t.l + (t.w() - w) * (self.scroll / max).clamp(0.0, 1.0), t.t, w, t.h());
             let o = ui.interact(id("tl-bar"), b.inset2(0.0, -4.0));
             c.fill_round(b, 3.0, th.text.alpha(0.2 + 0.15 * o.h.max(o.p)));
             if o.held {
@@ -383,7 +462,6 @@ impl Studio {
         if oa.hover || ob.hover || matches!(self.drag, Drag::ClipA(..) | Drag::ClipB(..)) {
             ui.cursor = Cursor::SizeWE;
         }
-        let start = self.p.start(i);
         if o.pressed {
             self.sel = Sel::Clip(i);
             self.drag = Drag::Seek { playing: false };
@@ -396,24 +474,9 @@ impl Studio {
             self.player.pause();
         }
         match self.drag {
-            Drag::ClipA(n, k, from) if n == i => {
-                let min = if i > 0 { self.p.clips[i - 1].b } else { 0.0 };
-                let a = (k.a + ((x - from) / px) as f64).clamp(min, (k.b - MIN_CLIP).max(min));
-                self.p.clips[i].a = a;
-                self.player.seek(start);
-                self.edge_hint(ui, pt(r.l, r.t), a);
-            }
-            Drag::ClipB(n, k, from) if n == i => {
-                let max = self.p.clips.get(i + 1).map_or(self.src.secs, |c| c.a);
-                let b = (k.b + ((x - from) / px) as f64).clamp((k.a + MIN_CLIP).min(max), max);
-                self.p.clips[i].b = b;
-                self.player.seek(start + b - k.a - 0.02);
-                self.edge_hint(ui, pt(r.r, r.t), b);
-            }
+            Drag::ClipA(n, ..) if n == i => self.edge_hint(ui, pt(r.l, r.t), k.a),
+            Drag::ClipB(n, ..) if n == i => self.edge_hint(ui, pt(r.r, r.t), k.b),
             _ => {}
-        }
-        if matches!(self.drag, Drag::ClipA(n, ..) | Drag::ClipB(n, ..) if n == i) && !ui.i.down {
-            self.drag = Drag::None;
         }
         if o.rclicked {
             self.sel = Sel::Clip(i);
@@ -427,7 +490,8 @@ impl Studio {
 
     /// Shows the source time of an edge while the user moves it.
     fn edge_hint(&self, ui: &mut Ui, at: Pt, t: f64) {
-        let r = Rect::centered(pt(at.x, at.y - 16.0), 66.0, 22.0);
+        let x = at.x.clamp(37.0, (ui.size.w() - 37.0).max(37.0));
+        let r = Rect::centered(pt(x, at.y - 16.0), 66.0, 22.0);
         ui.c.fill_round(r, 6.0, rgba(0x0c0c0e, 0.92));
         ui.c.text(&precise(t), r, &ts(11.5, Color::WHITE).w(600).center());
     }

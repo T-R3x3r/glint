@@ -57,6 +57,16 @@ pub enum Drag {
     ClipB(usize, Clip, f32),
 }
 
+/// The timeline at the start of a movement of a clip edge. The scale does not change during
+/// the movement, thus the edge stays below the pointer.
+#[derive(Clone, Copy)]
+pub struct Trim {
+    pub px: f32,
+    pub scroll: f32,
+    /// The distance of the automatic scrolling at the sides of the window.
+    pub moved: f32,
+}
+
 pub struct Studio {
     entry: Entry,
     pub src: Arc<Source>,
@@ -79,6 +89,9 @@ pub struct Studio {
     pub drag: Drag,
     pub scroll: f32,
     pub tl_zoom: f32,
+    pub trim: Option<Trim>,
+    /// The visible scale and scroll position while they move to their new values.
+    pub glide: Option<(f32, f32)>,
     pub last_level: f32,
     pub thumbs: Thumbs,
     shown: (Last, Last),
@@ -91,7 +104,7 @@ pub struct Studio {
     sizing: Option<Sizing>,
     job: Option<Arc<Job>>,
     confirm: bool,
-    /// The next click in the preview takes a color for the background.
+    /// The user moves the camera picture in the preview.
     cam_drag: bool,
     /// An export that starts with the next frame.
     pending: Option<Then>,
@@ -99,7 +112,7 @@ pub struct Studio {
     leave: bool,
 }
 
-/// The measurement of the GIF size for one format and one project.
+/// The measurement of the file size for one format and one project.
 struct Sizing {
     format: Format,
     p: Project,
@@ -114,7 +127,7 @@ impl Drop for Sizing {
         }
     }
 }
-fn measure_gif(src: Arc<Source>, p: Project, f: Format, win: isize) -> Arc<SizeJob> {
+fn measure(src: Arc<Source>, p: Project, tracks: Tracks, f: Format, win: isize) -> Arc<SizeJob> {
     let job = Arc::new(SizeJob::default());
     let j = job.clone();
     std::thread::spawn(move || {
@@ -126,8 +139,8 @@ fn measure_gif(src: Arc<Source>, p: Project, f: Format, win: isize) -> Arc<SizeJ
                 }
             })
         };
-        if let Err(e) = export::gif_size(&src, &p, f, &j, changed) {
-            crate::log!("size of the GIF: {e}");
+        if let Err(e) = export::size(&src, &p, &tracks, f, &j, changed) {
+            crate::log!("size of the export: {e}");
         }
     });
     job
@@ -187,12 +200,14 @@ pub(super) fn open(e: Entry, l: Loaded) {
         drag: Drag::None,
         scroll: 0.0,
         tl_zoom: 0.0,
+        trim: None,
+        glide: None,
         last_level: 1.8,
         shown: Default::default(),
         big: false,
         color: None,
         menu: false,
-        gif: gif || e.media == Media::Gif,
+        gif: gif || e.media == Media::Gif || settings::get().exp_gif,
         sizing: None,
         job: None,
         confirm: false,
@@ -793,11 +808,11 @@ impl Studio {
             let k = m.w() / pl.w;
             c.clip_round(m, 6.0, || {
                 self.p.bg.draw_fill(c, m, Some(&self.src.first));
-                let t = &pl.content;
-                let r = rect(m.l + t.l * k, m.t + t.t * k, t.w() * k, t.h() * k);
                 let z = &self.p.zooms[n];
-                let img = self.thumbs.get((z.a + z.b) / 2.0, 1.0).unwrap_or(self.src.first.clone());
-                c.image(&img, r, 1.0);
+                let mid = (z.a + z.b) / 2.0;
+                let at = |t: &Rect| rect(m.l + t.l * k, m.t + t.t * k, t.w() * k, t.h() * k);
+                let img = self.thumbs.get(mid, 1.0).unwrap_or(self.src.first.clone());
+                c.clip(at(&pl.content), || c.image(&img, at(&scene::picture(&self.src, &self.motion, &pl, mid)), 1.0));
             });
             let o = v.ui.interact(id("zoom-map"), m);
             let z = &mut self.p.zooms[n];
@@ -995,6 +1010,7 @@ impl Studio {
             let mut y = r.t + 18.0;
             if let Some(n) = ui.segmented(id("exp-format"), rect(l, y, w, 30.0), &["MP4", "GIF"], f.gif as usize) {
                 self.gif = n == 1;
+                settings::update(|s| s.exp_gif = n == 1);
             }
             y += 46.0;
             let label = |ui: &mut Ui, y: f32, s: &str| ui.c.text(s, rect(l, y, 110.0, 28.0), &ts(13.0, th.text).w(500));
@@ -1050,9 +1066,8 @@ impl Studio {
             y += 12.0;
             let (ow, oh) = output_size(&self.src, &self.p, &f);
             let mut s = format!("{ow} \u{d7} {oh}  \u{b7}  {}", util::clock(self.p.secs()));
-            if let Some(b) = if f.gif { self.gif_size(ui, f) } else { self.estimate(&f, ow, oh) } {
-                s += &format!("  \u{b7}  about {}", util::human_size(b));
-            }
+            s += "  \u{b7}  ";
+            s += &self.size(ui, f).map_or("\u{2026}".into(), |b| format!("about {}", util::human_size(b)));
             ui.c.text(&s, rect(l, y, w, 20.0), &ts(12.5, th.text2).w(500).center());
             y += 34.0;
 
@@ -1076,8 +1091,8 @@ impl Studio {
         }
     }
 
-    /// The file size of a GIF. A thread measures it with some parts of the video.
-    fn gif_size(&mut self, ui: &mut Ui, f: Format) -> Option<u64> {
+    /// The size of the finished file. A thread measures it with parts of the video.
+    fn size(&mut self, ui: &mut Ui, f: Format) -> Option<u64> {
         if self.sizing.as_ref().is_none_or(|s| s.format != f || s.p != self.p) {
             self.sizing = Some(Sizing { format: f, p: self.p.clone(), from: ui.now, job: None });
         }
@@ -1086,24 +1101,10 @@ impl Studio {
             // A slider changes the format many times before it stops.
             ui.animating = true;
             if ui.now - s.from > 0.2 {
-                s.job = Some(measure_gif(self.src.clone(), s.p.clone(), f, ui.win));
+                s.job = Some(measure(self.src.clone(), s.p.clone(), self.tracks.clone(), f, ui.win));
             }
         }
         s.job.as_ref().map(|j| j.bytes.load(Ordering::Relaxed)).filter(|n| *n > 0)
-    }
-
-    /// A rough file size of a video, based on the size of the source file.
-    fn estimate(&self, f: &Format, w: u32, h: u32) -> Option<u64> {
-        let bytes = std::fs::metadata(&self.src.screen).ok()?.len() as f32 / self.src.secs as f32;
-        let px = (w * h) as f32 / (self.src.w * self.src.h);
-        let rate = (f.fps as f32 / self.src.fps as f32).min(1.0).powf(0.4);
-        let from = if self.src.raw { 82.0 } else { 72.0 };
-        let q = ((f.quality as f32 - from) / 14.0).exp2();
-        let sound = if self.tracks.computer.is_some() || self.tracks.mic.is_some() { 24_000.0 } else { 0.0 };
-        // The moving picture of a zoom needs much more data than a still screen.
-        let zoomed: f64 = self.p.zooms.iter().map(|z| self.p.timeline(z.b) - self.p.timeline(z.a)).sum();
-        let extra = (w * h * f.fps) as f32 * 0.0035 * q * zoomed as f32;
-        Some(((bytes * px.powf(0.8) * rate * q + sound) * self.p.secs() as f32 + extra) as u64)
     }
 
     fn job_sheet(&mut self, ui: &mut Ui) {

@@ -18,6 +18,8 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Media::MediaFoundation::*;
 
 pub const RATE: u32 = 48_000;
+/// The bytes of one second of stereo sound in a file.
+pub const AAC_RATE: u32 = 24_000;
 /// One second in units of 100 ns.
 pub const SEC: i64 = 10_000_000;
 
@@ -168,7 +170,7 @@ impl Sound {
             t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
             t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
             t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, channels)?;
-            t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, if channels == 1 { 16_000 } else { 24_000 })?;
+            t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, if channels == 1 { 16_000 } else { AAC_RATE })?;
             let stream = writer.AddStream(&t)?;
             writer.SetInputMediaType(stream, &pcm_type(channels)?, None)?;
             Ok(Sound { writer: writer.clone(), stream, channels })
@@ -359,6 +361,17 @@ impl Mp4 {
             Some(s) if !pcm.is_empty() => s.write(pcm, time),
             _ => Ok(()),
         }
+    }
+
+    /// Ends a test file without sound and deletes it. Returns the size of each picture.
+    pub fn sizes(self) -> std::result::Result<Vec<u32>, String> {
+        let Mp4 { path, writer, input, .. } = self;
+        let end = unsafe { writer.Finalize() };
+        drop((writer, input));
+        let v = crate::mp4::picture_sizes(&path);
+        let _ = std::fs::remove_file(&path);
+        end.map_err(|e| e.message().to_string())?;
+        v.map_err(|e| e.to_string())
     }
 
     /// Writes the rest of the data and makes a regular file.

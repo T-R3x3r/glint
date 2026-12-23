@@ -24,6 +24,12 @@ impl Command {
             .collect();
         Command { name: name.trim_matches('/').to_lowercase(), args }
     }
+    /// The command of the first program argument, which can also be only the path of a file.
+    pub fn from_arg(s: &str) -> Command {
+        // A path never contains a question mark.
+        let file = !s.contains('?') && (s.contains('\\') || Path::new(s).is_file());
+        Command::parse(&if file { format!("open?path={}", encode(s)) } else { s.to_string() })
+    }
     pub fn get(&self, k: &str) -> Option<&str> {
         self.args.get(k).map(|s| s.as_str())
     }
@@ -183,6 +189,16 @@ mod tests {
         for s in ["capture-everything", "open?path=no-such-file.png", "open?path=src", "capture-area?x=a", "add-quick-access-overlay"] {
             assert!(!check(s), "{s}");
         }
+    }
+    #[test]
+    fn arguments_are_commands_or_files() {
+        let c = Command::from_arg(r"pin?path=C:\Pictures\a.png");
+        assert_eq!((c.name.as_str(), c.get("path")), ("pin", Some(r"C:\Pictures\a.png")));
+        for file in [r"C:\Pictures\a & b.png", "Cargo.toml"] {
+            let c = Command::from_arg(file);
+            assert_eq!((c.name.as_str(), c.get("path")), ("open", Some(file)));
+        }
+        assert_eq!(Command::from_arg("capture-area").name, "capture-area");
     }
     #[test]
     fn a_file_in_the_current_folder_gets_its_full_path() {

@@ -694,14 +694,15 @@ impl Editor {
             ui.c.fill_round(r, 15.0, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p));
             ui.c.icon("chevron-down", rect(r.r - 19.0, r.t + 0.5, 12.0, 30.0), 11.0, th.text2);
             ui.tooltip(&o, r, tip);
-            (o, Rect { r: r.r - 17.0, ..r })
+            // The picture is at the left side of the arrow.
+            (o, Rect { r: r.r - 17.0, ..r }, r)
         };
         let style = self.style();
         let has_color = !matches!(kind, Tool::Spotlight) && !(kind == Tool::Redact && style != 3);
         if has_color {
             let c = self.color();
-            let (o, r) = chip(ui, "opt-color", 50.0, "Color");
-            self.anchors[0] = r;
+            let (o, r, all) = chip(ui, "opt-color", 50.0, "Color");
+            self.anchors[0] = all;
             let at = pt(r.center().x + 1.0, cy);
             ui.c.circle(at, 8.5, c);
             ui.c.stroke_circle(at, 8.0, 1.0, if th.dark { rgba(0xffffff, 0.22) } else { rgba(0, 0.15) });
@@ -715,18 +716,18 @@ impl Editor {
                 Some(Shape::Text { size, .. }) => size / k,
                 _ => settings::get().text_size,
             };
-            let (o, r) = chip(ui, "opt-size", 68.0, "Text Size\t1 - 6");
+            let (o, r, all) = chip(ui, "opt-size", 68.0, "Text Size\t1 - 6");
             ui.c.text(&format!("{size:.0} pt"), Rect { l: r.l + 2.0, ..r }, &ts(13.0, th.text).w(500).center());
             if o.pressed {
                 let items = TEXT_SIZES.iter().map(|s| MenuItem::new(&format!("{s:.0} pt")).check((s - size).abs() < 0.6)).collect();
-                ui.open_menu(id("opt-size"), Rect { r: r.r + 17.0, ..r }, items, 90.0);
+                ui.open_menu(id("opt-size"), all, items, 90.0);
             }
             if let Some(n) = ui.menu_pick(id("opt-size")) {
                 self.set_text_size(TEXT_SIZES[n]);
             }
         } else if !matches!(kind, Tool::Redact | Tool::Spotlight | Tool::RectFill) && !(kind == Tool::Ellipse && style == 1) {
-            let (o, r) = chip(ui, "opt-width", 50.0, "Size\t1 - 6");
-            self.anchors[1] = r;
+            let (o, r, all) = chip(ui, "opt-width", 50.0, "Size\t1 - 6");
+            self.anchors[1] = all;
             let k = self.st.doc.scale;
             let w = self.sel.first().and_then(|i| self.st.obj(*i)).map_or(settings::get().stroke, |o| o.width / k);
             let c = pt(r.center().x + 1.0, cy);
@@ -745,8 +746,8 @@ impl Editor {
             _ => "",
         };
         if !tip.is_empty() {
-            let (o, r) = chip(ui, "opt-style", 50.0, tip);
-            self.anchors[2] = r;
+            let (o, r, all) = chip(ui, "opt-style", 50.0, tip);
+            self.anchors[2] = all;
             let q = Rect::centered(pt(r.center().x + 1.0, cy), 18.0, 18.0);
             match kind {
                 Tool::Arrow => arrow_icon(ui.c, q.inset(1.0), style, th.text, 1.7),

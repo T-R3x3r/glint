@@ -195,6 +195,7 @@ pub fn run(c: &Command) {
             "down" => input::inject(input::Raw::Down { t: now(), at, button: 0 }),
             "up" => input::inject(input::Raw::Up { t: now(), button: 0 }),
             "release" => input::inject_hold(false),
+            "fail" => input::inject_error(),
             _ => {
                 let keys: Vec<String> = c.get("keys").unwrap_or("").split('+').map(String::from).collect();
                 let shortcut = keys.len() > 1;

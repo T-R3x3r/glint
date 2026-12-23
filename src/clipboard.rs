@@ -2,7 +2,7 @@
 
 use crate::gfx::{Color, Image};
 use std::path::{Path, PathBuf};
-use windows::core::{w, Interface, Result, HSTRING};
+use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
@@ -312,9 +312,4 @@ pub fn drag_preview(img: &Image) -> Image {
 
 pub fn thumbnail_placeholder() -> Image {
     Image::solid(160, 100, Color { r: 0.2, g: 0.2, b: 0.22, a: 1.0 })
-}
-
-#[allow(dead_code)]
-fn _assert_interfaces(d: &IDataObject) -> bool {
-    d.cast::<IDataObject>().is_ok()
 }
