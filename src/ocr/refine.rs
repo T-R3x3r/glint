@@ -11,26 +11,30 @@ use crate::gfx::{Image, Rect};
 /// Letters that have the same form in both cases.
 const SAME: &str = "cosvwxz";
 
+/// Stands for a percent sign or the number 96, if the picture of the word is not clear. The
+/// other texts of the picture then decide.
+pub const UNCLEAR: char = '\u{e096}';
+
 /// Corrects one line of words.
 pub fn line(img: &Image, words: Vec<Word>) -> Vec<Word> {
-    // For a word that is alone, the rectangle of the engine often cuts off a part of the
-    // first letter.
-    if let [w] = &words[..] {
-        let rect = w.rect;
-        let whole = vec![Word { rect: whole(img, rect), ..w.clone() }];
-        return correct(img, whole).into_iter().map(|w| Word { rect, ..w }).collect();
-    }
-    correct(img, words)
-}
-
-fn correct(img: &Image, words: Vec<Word>) -> Vec<Word> {
     let Some(l) = Ink::new(img, super::area(&words)) else { return words };
+    let words = l.join(words, |a, b| {
+        // "48, 6%" is one number.
+        let number = a.strip_suffix([',', '.']).is_some_and(|n| n.ends_with(|c: char| c.is_ascii_digit()) && n.trim_start_matches(['-', '$', '€', '£']).bytes().all(|b| b.is_ascii_digit()));
+        (number && b.starts_with(|c: char| c.is_ascii_digit())).then_some(0.35)
+    });
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.dot(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.end(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.percent(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.zeros(&w), ..w }).collect();
+    let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.point(&w), ..w }).collect();
     let words: Vec<Word> = words.into_iter().map(|w| Word { text: l.case(&w), ..w }).collect();
-    l.links(l.spaces(words))
+    // The parts of an address have no space between them. The signs between the values have
+    // more space around them than letters.
+    l.join(l.spaces(words), |a, b| {
+        let joint = a.contains('?') && (b.starts_with(['&', '=']) || a.ends_with(['&', '=']));
+        (a.starts_with("http") && a.contains('/')).then_some(if joint { 0.4 } else { 0.3 })
+    })
 }
 
 /// The parts of a line that have ink, but where most of the results have no word. `runs` has
@@ -88,30 +92,9 @@ pub fn holes(img: &Image, line: Rect, runs: &[Vec<Rect>]) -> Vec<Rect> {
     joined
 }
 
-/// Makes the rectangle of a word larger until no letter is outside. The space between letters
-/// is smaller than the space between a word and an icon.
-fn whole(img: &Image, r: Rect) -> Rect {
-    let far = r.h() * 0.7;
-    let Some(l) = Ink::new(img, Rect { l: r.l - far, t: r.t - far, r: r.r + far, b: r.b }) else { return r };
-    let (cols, rows) = (l.columns(r), l.rows(r));
-    let (mut a, mut b, mut t) = (cols.start, cols.end.max(1), rows.start);
-    let gap = (r.h() * 0.15) as usize;
-    let row = |y: usize, a: usize, b: usize| (a..b).any(|x| l.v[y * l.w + x] > 0.45);
-    loop {
-        // Ink without an end is not a letter.
-        if a == 0 || b >= l.w || t == 0 {
-            return r;
-        }
-        let old = (a, b, t);
-        t -= row(t, a, b) as usize;
-        let filled = |x: &usize| l.column(*x, t, rows.end) > 0.45;
-        a = (a.saturating_sub(gap)..a + 1).find(filled).map_or(a, |x| x.saturating_sub(1));
-        b = (b - 1..(b + gap).min(l.w)).rev().find(filled).map_or(b, |x| x + 2);
-        if old == (a, b, t) {
-            break;
-        }
-    }
-    Rect { l: (l.x + a + 1) as f32, t: (l.y + t + 1) as f32, r: (l.x + b - 1) as f32, b: r.b }
+/// The first row below the letters of a line.
+pub fn base(img: &Image, line: Rect) -> f32 {
+    base_line(img, line, back_color(img, line))
 }
 
 /// The edges of the ink in a part of the picture.
@@ -254,7 +237,8 @@ impl Ink {
     /// The engine can read "50%" as "500/0". The right circle of the sign is only in the
     /// lower half, but a zero has the full height.
     fn zeros(&self, w: &Word) -> String {
-        let Some((n, tail)) = w.text.split_once("0/0") else { return w.text.clone() };
+        let text = w.text.replace('_', ".");
+        let Some((n, tail)) = text.split_once("0/0") else { return w.text.clone() };
         let digits = n.bytes().filter(u8::is_ascii_digit).count();
         let known = n.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b',') && tail.chars().all(|c| matches!(c, '.' | ',' | ';' | ':' | ')'));
         if !known || !(1..4).contains(&digits) {
@@ -270,7 +254,7 @@ impl Ink {
         }
         // The first digit gives the height. A slash can be higher and lower than the digits.
         let all = self.extent(a..b, 0..self.h).map_or(0.0, |e| e.1 - e.0);
-        let first = a..(a + (all * 0.6).max(2.0) as usize).min(b);
+        let first = a..(a + (all * 0.85).max(2.0) as usize).min(b);
         let Some((top, bottom)) = self.extent(first, 0..self.h) else { return w.text.clone() };
         let high = bottom - top;
         let side = b.saturating_sub((high * 0.2) as usize).max(a)..b + 1;
@@ -286,19 +270,18 @@ impl Ink {
         w.text.clone()
     }
 
-    /// Joins the parts of an address that have no space between them in the picture.
-    fn links(&self, words: Vec<Word>) -> Vec<Word> {
+    /// Joins words that have no space between them in the picture. `limit` gives the largest gap
+    /// for two texts, relative to the height of the letters.
+    fn join(&self, words: Vec<Word>, limit: impl Fn(&str, &str) -> Option<f32>) -> Vec<Word> {
         let filled = |x: &usize| self.column(*x, 0, self.base) > 0.35;
         let mut out: Vec<Word> = vec![];
         for w in words {
-            if let Some(p) = out.last_mut().filter(|p| p.text.starts_with("http") && p.text.contains('/')) {
+            if let Some((p, most)) = out.last_mut().and_then(|p| limit(&p.text, &w.text).map(|l| (p, l))) {
                 let (a, b) = (self.columns(p.rect), self.columns(w.rect));
                 let (end, from) = (a.clone().rev().find(filled), b.clone().find(filled));
                 let high = self.extent(a, 0..self.base).map_or(0.0, |e| e.1 - e.0);
                 if let (Some(end), Some(from)) = (end, from) {
-                    // The signs between the values have more space around them than letters.
-                    let joint = p.text.contains('?') && (w.text.starts_with(['&', '=']) || p.text.ends_with(['&', '=']));
-                    if (from as f32 - end as f32 - 1.0) < high * if joint { 0.4 } else { 0.3 } {
+                    if (from as f32 - end as f32 - 1.0) < high * most {
                         p.text.push_str(&w.text);
                         p.rect = p.rect.union(&w.rect);
                         continue;
@@ -317,7 +300,7 @@ impl Ink {
         let n = first.len();
         let lead = first.strip_suffix("96").unwrap_or_default();
         let digits = lead.bytes().filter(u8::is_ascii_digit).count();
-        let known = lead.starts_with(|c: char| c.is_ascii_digit() || c == '-') && lead.bytes().all(|b| b.is_ascii_digit() || b".-".contains(&b));
+        let known = lead.starts_with(|c: char| c.is_ascii_digit() || c == '-') && lead.bytes().all(|b| b.is_ascii_digit() || b".,-".contains(&b));
         if !known || digits == 0 || w.text.starts_with('(') {
             return w.text.clone();
         }
@@ -335,17 +318,25 @@ impl Ink {
         // There is a gap after each digit, but no gap in the sign. A decimal point can touch
         // a digit in small text.
         let count = gaps.iter().filter(|g| g.0 < b as f32).count();
-        if count != n - 2 && !(lead.contains('.') && count > 1 && count == n - 3) {
+        let unclear = || match lead.as_bytes() {
+            [.., b'.', _] => format!("{}{UNCLEAR}{tail}", &number[..number.len() - 2]),
+            _ => w.text.clone(),
+        };
+        if count > n - 2 {
             return w.text.clone();
+        }
+        if count != n - 2 && !(lead.contains(['.', ',']) && count > 1 && count == n - 3) {
+            return unclear();
         }
         let g = gaps[count - 1];
         let digit = (g.0 - a as f32) / units;
         // Digits that touch each other have no gap. Then the width does not agree with the height.
-        let high = self.extent(a..b, 0..self.base + 1).map_or(0.0, |e| e.1 - e.0);
         // In some fonts, a 9 is lower than a 6. Both halves of the sign have the same height.
         let middle = (g.0 as usize + b) / 2;
         let half = |x: std::ops::Range<usize>| self.extent(x, 0..self.h).unwrap_or_default();
         let (left, right) = (half(g.0 as usize..middle), half(middle..b + 1));
+        // A comma is lower than the digits, thus only the last part gives the height.
+        let high = left.1.max(right.1) - left.0.min(right.0);
         let level = (left.0 - right.0).abs().max((left.1 - right.1).abs()) < high * 0.12;
         // The sign is wider than one digit and narrower than two. With more digits in front of
         // it, only the width of the sign itself is exact enough.
@@ -357,9 +348,57 @@ impl Ink {
             _ => false,
         };
         if !fits || !level || !(high * 0.62..high * 0.92).contains(&digit) {
-            return w.text.clone();
+            // One or two separate digits have these widths.
+            let digits = sign < 0.9 || (1.24..1.5).contains(&sign);
+            return if digits { w.text.clone() } else { unclear() };
         }
         format!("{}%{tail}", &number[..n - 2])
+    }
+
+    /// Finds a decimal point that the engine did not see: "486%" for "48.6%". The point is a
+    /// small amount of ink on the base line between two digits.
+    fn point(&self, w: &Word) -> String {
+        let body = w.text.trim_matches(|c: char| !c.is_ascii_digit());
+        if body.len() < 2 || body.len() > 7 || body.bytes().any(|b| !b.is_ascii_digit()) {
+            return w.text.clone();
+        }
+        let cols = self.columns(w.rect);
+        let Some((top, _)) = self.extent(cols.clone(), 0..self.base) else { return w.text.clone() };
+        let high = self.base as f32 - top;
+        if high < 6.0 {
+            return w.text.clone();
+        }
+        let split = (self.base as f32 - high * 0.32).round() as usize;
+        // The ink on the base line, for columns that have nothing above it.
+        let low = |x: usize| if self.column(x, 0, split) < 0.25 { self.column(x, split, self.base) } else { 0.0 };
+        let mut found = vec![];
+        let mut x = cols.start;
+        while x < cols.end {
+            let from = x;
+            while x < cols.end && low(x) > 0.3 {
+                x += 1;
+            }
+            if x == from {
+                x += 1;
+                continue;
+            }
+            let most = (from..x).map(low).fold(0.0, f32::max);
+            // The foot of a digit such as 1 has no gap beside it.
+            let free = |x: usize| self.column(x, 0, self.base) < most * 0.6;
+            if most > 0.5 && ((x - from) as f32) < high * 0.35 && from > cols.start && x < cols.end && free(from - 1) && free(x) {
+                // A comma goes below the base line.
+                let below = self.base + 1..(self.base + 1 + (high * 0.25) as usize).min(self.h);
+                let comma = (from..x).any(|x| self.column(x, below.start, below.end) > 0.4);
+                found.push(((from + x) as f32 / 2.0, (x - from) as f32 + high * 0.15, comma));
+            }
+        }
+        let [(at, width, comma)] = found[..] else { return w.text.clone() };
+        match position(w, (at, width), self.x) {
+            Some(i) if w.text[..i].ends_with(|c: char| c.is_ascii_digit()) && w.text[i..].starts_with(|c: char| c.is_ascii_digit()) => {
+                format!("{}{}{}", &w.text[..i], if comma { ',' } else { '.' }, &w.text[i..])
+            }
+            _ => w.text.clone(),
+        }
     }
 
     /// The gaps in the columns: the center and the width. Letters such as g and j can go
@@ -429,6 +468,7 @@ fn position(w: &Word, gap: (f32, f32), x: usize) -> Option<usize> {
         's' | 'c' | 'z' | 'J' => 0.46,
         'm' | 'W' | 'M' => 0.88,
         'w' => 0.74,
+        '%' => 0.82,
         c if c.is_uppercase() => 0.66,
         _ => 0.54,
     };
@@ -454,11 +494,11 @@ mod tests {
     use crate::gfx::{self, rect, ts, Color, TextStyle};
 
     #[test]
-    fn a_percent_sign_is_not_a_number() {
+    fn numbers_agree_with_the_picture() {
         crate::util::com_thread();
         for (family, size) in [("Segoe UI", 14.0), ("Segoe UI", 21.0), ("Arial", 16.0), ("Calibri", 20.0)] {
             let st = TextStyle { family, top: true, ..ts(size, Color::parse_hex("222222").unwrap()) };
-            for (right, read) in [("50%", "500/0"), ("100%.", "1000/0."), ("10/0", "10/0"), ("20/0,", "20/0,"), ("100/0", "100/0"), ("50%", "5096"), ("7%,", "796,"), ("100%", "10096"), ("5096", "5096"), ("2496,", "2496,"), ("10096", "10096"), ("196", "196"), ("4096.", "4096."), ("1196", "1196"), ("7796", "7796")] {
+            for (right, read) in [("50%", "500/0"), ("100%.", "1000/0."), ("10/0", "10/0"), ("20/0,", "20/0,"), ("100/0", "100/0"), ("50%", "5096"), ("7%,", "796,"), ("100%", "10096"), ("5096", "5096"), ("2496,", "2496,"), ("10096", "10096"), ("196", "196"), ("4096.", "4096."), ("1196", "1196"), ("7796", "7796"), ("48.6%", "486%"), ("48,6%", "486%"), ("1,096", "1096"), ("25,096", "25,096"), ("48.696", "48.696"), ("1117", "1117")] {
                 let mut r = rect(0.0, 0.0, 0.0, 0.0);
                 let img = gfx::render_image(300, 50, |c| {
                     c.fill(rect(0.0, 0.0, 300.0, 50.0), Color::WHITE);

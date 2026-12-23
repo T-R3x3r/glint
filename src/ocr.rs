@@ -1,6 +1,6 @@
 //! Text recognition with the engine of Windows, plus QR codes.
 
-use crate::gfx::{rect, Image, Rect};
+use crate::gfx::{pt, rect, Image, Rect};
 use crate::{app, clipboard, settings, toast, util};
 use windows::core::{Result, HSTRING};
 use windows::Globalization::Language;
@@ -139,7 +139,8 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
             known.sort_by(|a, b| far(a, &text).total_cmp(&far(b, &text)));
             let words = between(img, text, &known[..known.len().min(3)], &sizes(&part))?;
             if !words.is_empty() {
-                found.extend(vote(&[vec![words]]));
+                let new = vote(&[vec![words]]).into_iter().filter(|l| !is_icon(img, l, &found, line_h));
+                found.extend(new.collect::<Vec<_>>());
                 continue;
             }
         }
@@ -151,9 +152,12 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
             let x = r.l + gap(&part);
             todo.extend([(Rect { r: x, ..r }, depth + 1), (Rect { l: x, ..r }, depth + 1)]);
         }
-        found.extend(alone.into_iter().map(|l| Line { rect: l.rect.offset(r.l, r.t), ..l }));
+        let new = alone.into_iter().map(|l| Line { rect: l.rect.offset(r.l, r.t), ..l }).filter(|l| !is_icon(img, l, &found, line_h));
+        found.extend(new.collect::<Vec<_>>());
     }
+    found.retain(|l| l.code || l.rect.w() > line_h * 2.2 || plain(&l.text));
     cells(img, &mut found, line_h, &sizes(img))?;
+    percents(&mut found);
     Ok(found)
 }
 
@@ -319,6 +323,42 @@ fn cut(img: &Image, r: Rect) -> Image {
     Image::new(w as u32, h as u32, px)
 }
 
+/// Decides if the unclear parts of numbers are percent signs. This is so if the picture has
+/// other percent signs but no other number with three decimals.
+fn percents(found: &mut [Line]) {
+    let words = || found.iter().filter(|l| !l.code).flat_map(|l| l.text.split_whitespace());
+    let decimals = |w: &str| w.split_once('.').is_some_and(|(a, b)| b.len() == 3 && [a, b].iter().all(|p| p.bytes().all(|c| c.is_ascii_digit())));
+    let sign = words().any(|w| w.ends_with('%')) && !words().any(decimals);
+    for l in found.iter_mut().filter(|l| l.text.contains(refine::UNCLEAR)) {
+        l.text = l.text.replace(refine::UNCLEAR, if sign { "%" } else { "96" });
+    }
+}
+
+/// Whether a short text looks like a word or a number. The engine reads icons as texts such
+/// as "Q))" or "-ä-".
+fn plain(text: &str) -> bool {
+    let known = |c: char| c.is_alphanumeric() || ".,:;!?%€$£+-–—−/'’\"°#&* ".contains(c);
+    let sides = text.len() > 2 && text.starts_with('-') && text.ends_with('-');
+    let brackets = text.starts_with(['(', '[']) && text.ends_with([')', ']']);
+    !sides && (brackets || text.chars().all(known))
+}
+
+/// Icons are larger than letters. Thus they go below the base line of the text beside them.
+fn is_icon(img: &Image, new: &Line, found: &[Line], h: f32) -> bool {
+    if new.rect.w() > h * 2.2 {
+        return false;
+    }
+    if !plain(&new.text) || new.text.contains(['g', 'j', 'p', 'q', 'y', 'Q', ',', ';', '/', '(', '[']) {
+        return !plain(&new.text);
+    }
+    let Some(ink) = refine::sharp(img, new.rect.inset2(-h * 0.35, -h * 0.35)) else { return false };
+    let row = found.iter().filter(|l| !l.code && (l.rect.center().y - new.rect.center().y).abs() < h * 0.5);
+    match row.min_by(|a, b| (a.rect.l - new.rect.r).abs().total_cmp(&(b.rect.l - new.rect.r).abs())) {
+        Some(l) => ink.b > refine::base(img, l.rect) + (h * 0.12).max(1.5),
+        None => (h * 0.88..h * 1.7).contains(&ink.h()),
+    }
+}
+
 /// The engine does not see a "0" or a dash that is alone in a cell of a table. Without them,
 /// the next cells of the row move to the wrong column.
 fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()> {
@@ -438,11 +478,18 @@ fn start(img: &Image, k: f32) -> Result<impl FnOnce() -> Result<Vec<Vec<Word>>>>
     let run = engine()?.RecognizeAsync(&bmp)?;
     Ok(move || {
         let mut out = vec![];
-        for l in run.join()?.Lines()? {
+        let result = run.join()?;
+        // The engine turns the picture until the text is horizontal. Its positions belong to
+        // the turned picture.
+        let turn = result.TextAngle().and_then(|a| a.Value()).unwrap_or(0.0).to_radians() as f32;
+        let mid = pt(tw as f32 / 2.0, th as f32 / 2.0);
+        for l in result.Lines()? {
             let mut words = vec![];
             for w in l.Words()? {
                 let q = w.BoundingRect()?;
-                let rect = rect((q.X - pad as f32) / k, (q.Y - pad as f32) / k, q.Width / k, q.Height / k);
+                let (x, y) = (q.X + q.Width / 2.0 - mid.x, q.Y + q.Height / 2.0 - mid.y);
+                let (x, y) = (mid.x + x * turn.cos() - y * turn.sin(), mid.y + x * turn.sin() + y * turn.cos());
+                let rect = Rect::centered(pt((x - pad as f32) / k, (y - pad as f32) / k), q.Width / k, q.Height / k);
                 words.push(Word { text: w.Text()?.to_string(), rect });
             }
             if !words.is_empty() {
@@ -497,6 +544,11 @@ fn vote(runs: &[Vec<Vec<Word>>]) -> Vec<Line> {
             let mut order = vec![text(*own)];
             order.extend((0..runs.len()).filter(|i| i != own).map(text));
             let votes = |t: &String| order.iter().filter(|o| *o == t).count();
+            // One clear percent sign is better than all results that are not clear.
+            let sure = |t: &String| order.iter().find(|o| t.contains(refine::UNCLEAR) && **o == t.replace(refine::UNCLEAR, "%"));
+            if let Some(t) = order.iter().find_map(sure) {
+                return Some(t.clone());
+            }
             let most = order.iter().map(votes).max().unwrap_or(0);
             order.iter().find(|t| votes(t) == most).cloned().filter(|t| !t.is_empty())
         });
@@ -787,6 +839,29 @@ mod tests {
         let v = [line("Order", 0.0, 0.0), line("#1", 0.0, 30.0), line("#2", 0.0, 60.0), line("Total", 200.0, 1.0), line("5.00", 200.0, 31.0), line("7.50", 200.0, 60.0)];
         assert_eq!(join(&v, true), "Order\tTotal\r\n#1\t5.00\r\n#2\t7.50");
         assert_eq!(join(&v, false), join(&v, true));
+    }
+
+    #[test]
+    fn icons_are_not_words() {
+        for t in ["Copy", "48%", "€9.99", "n/a", "-3%", "7", "(2)", "[x]", "\u{2014}", "Größe"] {
+            assert!(plain(t), "{t}");
+        }
+        for t in ["Q))", "-ä-", "[b", "-8-", "@"] {
+            assert!(!plain(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn the_other_numbers_decide_about_a_percent_sign() {
+        let text = |other: &str| {
+            let unclear = format!("48.6{}", refine::UNCLEAR);
+            let mut v = [line(&unclear, 0.0, 0.0), line(other, 0.0, 30.0)];
+            percents(&mut v);
+            v[0].text.clone()
+        };
+        assert_eq!(text("12%"), "48.6%");
+        assert_eq!(text("12.345 and 5%"), "48.696");
+        assert_eq!(text("12"), "48.696");
     }
 
     #[test]

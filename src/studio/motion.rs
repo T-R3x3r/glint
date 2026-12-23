@@ -131,28 +131,29 @@ fn follow(cursor: &[(f32, f32)], n: usize, all: (f32, f32), part: (f32, f32), al
     }
     let side = |c: fn(&(f32, f32)) -> f32, room: f32, part: f32| {
         let list: Vec<f64> = (0..n).map(|i| c(&cursor[i.min(cursor.len() - 1)]) as f64).collect();
-        follow_side(&list, room.max(0.0) as f64, part as f64)
+        follow_side(&list, room.max(0.0) as f64, part as f64, 0.3, 0.25)
     };
     side(|c| c.0, room.0, part.0).into_iter().zip(side(|c| c.1, room.1, part.1)).collect()
 }
 
 /// The movement of the visible part in one direction. The part stays at its place while the
 /// pointer is in its middle. The table is complete before the video plays, thus the part can
-/// start to move before the pointer comes to its edge.
-fn follow_side(cursor: &[f64], room: f64, part: f64) -> Vec<f32> {
+/// start to move before the pointer comes to its edge. `edge` is the size of the zone at each
+/// side in which the pointer moves the part. `calm` is the time for a smooth movement.
+fn follow_side(cursor: &[f64], room: f64, part: f64, edge: f64, calm: f64) -> Vec<f32> {
     // Keeps the pointer inside with a margin relative to the size of the part.
     let keep = |v: f64, c: f64, margin: f64| v.clamp(c - part * (1.0 - margin), c - part * margin).clamp(0.0, room);
     let mut goal = cursor.first().map_or(0.0, |c| c - part / 2.0);
     let steps: Vec<f64> = cursor
         .iter()
         .map(|c| {
-            goal = keep(goal, *c, 0.3);
+            goal = keep(goal, *c, edge);
             goal
         })
         .collect();
     let hold = |list: Vec<f64>, margin: f64| -> Vec<f64> { list.iter().zip(cursor).map(|(v, c)| keep(*v, *c, margin)).collect() };
-    let slow = hold(smooth(&steps, 0.25), 0.1);
-    hold(smooth(&slow, 0.08), 0.03).into_iter().map(|v| v as f32).collect()
+    let slow = hold(smooth(&steps, calm), 0.1);
+    hold(smooth(&slow, calm / 3.0), 0.03).into_iter().map(|v| v as f32).collect()
 }
 
 /// Three passes of a mean over `half` seconds to each side. The result has no delay.
@@ -179,8 +180,29 @@ fn views(zooms: &[Zoom], cursor: &[(f32, f32)], n: usize, speed: u32, place: imp
     // A zoom ends when the view is back. Thus the movement starts a little earlier.
     let lead = 1.6 / omega;
     let dt = 1.0 / RATE;
-    let (mut z, mut x, mut y) = (Spring { x: 0.0, v: 0.0 }, Spring { x: 0.5, v: 0.0 }, Spring { x: 0.5, v: 0.0 });
-    let mut goal = (0.5f64, 0.5f64);
+    let start = |k: &Zoom| (k.a.max(0.0) * RATE) as usize;
+    // The center of the view for each zoom, from its start until the view is back.
+    let paths: Vec<Vec<(f64, f64)>> = zooms
+        .iter()
+        .map(|k| {
+            let part = 1.0 / k.level.max(1.0) as f64;
+            let end = (((k.b + 1.0) * RATE) as usize).min(cursor.len());
+            if !k.follow || start(k) >= end {
+                let at = |v: f32| (v as f64).clamp(part / 2.0, 1.0 - part / 2.0);
+                return vec![(at(k.at.0), at(k.at.1))];
+            }
+            let c: Vec<(f32, f32)> = cursor[start(k)..end].iter().map(|c| place(c.0, c.1)).collect();
+            let side = |c: Vec<f64>| follow_side(&c, 1.0 - part, part, 0.25, 1.55 / omega).into_iter().map(move |v| v as f64 + part / 2.0);
+            side(c.iter().map(|c| c.0 as f64).collect()).zip(side(c.iter().map(|c| c.1 as f64).collect())).collect()
+        })
+        .collect();
+    let center = |k: usize, i: usize| paths[k][i.saturating_sub(start(&zooms[k])).min(paths[k].len() - 1)];
+    let still = Spring { x: 0.0, v: 0.0 };
+    // `x` and `y` are the distances to the path of the zoom. They are not zero after a change
+    // from one zoom to the next.
+    let (mut z, mut x, mut y) = (still, still, still);
+    let mut now = (0.5f64, 0.5f64);
+    let mut speed = (0.0f64, 0.0f64);
     let mut inside: Option<usize> = None;
     (0..n)
         .map(|i| {
@@ -188,44 +210,27 @@ fn views(zooms: &[Zoom], cursor: &[(f32, f32)], n: usize, speed: u32, place: imp
             let hit = zooms.iter().position(|k| t >= k.a && t < k.b);
             let next_near = |k: &Zoom| zooms.iter().any(|o| o.a >= k.b && o.a - k.b < lead);
             let active = hit.filter(|h| t < zooms[*h].b - lead.min((zooms[*h].b - zooms[*h].a) * 0.4) || next_near(&zooms[*h]));
-            match active {
-                Some(k) => {
-                    let k0 = &zooms[k];
-                    let half = 0.5 / k0.level.max(1.0) as f64;
-                    let p = match cursor.get(i) {
-                        Some(c) if k0.follow => {
-                            let q = place(c.0, c.1);
-                            (q.0 as f64, q.1 as f64)
-                        }
-                        _ => (k0.at.0 as f64, k0.at.1 as f64),
-                    };
-                    if inside != Some(k) || !k0.follow {
-                        goal = p;
-                    } else {
-                        // The view moves only when the pointer comes close to its edge.
-                        let m = half * 0.5;
-                        goal.0 = goal.0.clamp(p.0 - m, p.0 + m);
-                        goal.1 = goal.1.clamp(p.1 - m, p.1 + m);
-                    }
-                    goal = (goal.0.clamp(half, 1.0 - half), goal.1.clamp(half, 1.0 - half));
-                    if inside.is_none() && z.x < 0.02 {
-                        // The first movement goes straight to the target.
-                        x = Spring { x: goal.0, v: 0.0 };
-                        y = Spring { x: goal.1, v: 0.0 };
-                    }
-                    inside = Some(k);
-                    z.step((k0.level.max(1.0) as f64).ln(), omega, dt);
-                    x.step(goal.0, omega * 0.8, dt);
-                    y.step(goal.1, omega * 0.8, dt);
-                }
-                None => {
-                    inside = None;
-                    z.step(0.0, omega, dt);
-                }
+            if let Some(k) = active.filter(|k| inside != Some(*k)) {
+                let c = center(k, i);
+                // The first movement goes straight to the target.
+                (x, y) = if z.x < 0.02 { (still, still) } else { (Spring { x: now.0 - c.0, v: speed.0 }, Spring { x: now.1 - c.1, v: speed.1 }) };
+                inside = active;
+            }
+            z.step(active.map_or(0.0, |k| (zooms[k].level.max(1.0) as f64).ln()), omega, dt);
+            if let Some(k) = inside {
+                x.step(0.0, omega * 0.8, dt);
+                y.step(0.0, omega * 0.8, dt);
+                let c = center(k, i);
+                let next = (c.0 + x.x, c.1 + y.x);
+                speed = ((next.0 - now.0) / dt, (next.1 - now.1) / dt);
+                now = next;
+            }
+            if active.is_none() && z.x < 0.02 {
+                inside = None;
             }
             let zoom = z.x.max(0.0).exp();
             let half = 0.5 / zoom;
-            View { zoom: zoom as f32, x: x.x.clamp(half, 1.0 - half) as f32, y: y.x.clamp(half, 1.0 - half) as f32 }
+            View { zoom: zoom as f32, x: now.0.clamp(half, 1.0 - half) as f32, y: now.1.clamp(half, 1.0 - half) as f32 }
         })
         .collect()
 }
@@ -286,6 +291,31 @@ mod tests {
             }
             // The part rests while the pointer rests.
             assert!((m.pan(7.3).0 - m.pan(7.7).0).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_zoom_keeps_a_quick_pointer_visible() {
+        let path = (0..900).map(|i| (i as f32 / 60.0, if (i / 180) % 2 == 0 { 80.0 } else { 900.0 }, 300.0, 0)).collect();
+        let e = Events { w: 1000.0, h: 600.0, path, ..Default::default() };
+        let zoom = |a, b, level| Zoom { a, b, level, follow: true, ..Default::default() };
+        for zoom_speed in 0..3 {
+            let p = Project { zooms: vec![zoom(1.0, 7.5, 2.0), zoom(7.5, 13.0, 3.0)], zoom_speed, ..Default::default() };
+            let m = Motion::new(&p, &e, 15.0, (1000.0, 600.0), |x, y| (x / 1000.0, y / 600.0));
+            for i in 0..1800 {
+                // The change to the second zoom needs some time.
+                let t = i as f64 / RATE;
+                if (7.5..9.0).contains(&t) {
+                    continue;
+                }
+                let (v, c) = (m.view(t), m.cursor(t).unwrap());
+                assert!((c.0 / 1000.0 - v.x).abs() <= 0.5 / v.zoom, "{t} {v:?} {c:?}");
+            }
+            // The view has no jumps.
+            for i in 1..1800 {
+                let (a, b) = (m.view((i - 1) as f64 / RATE), m.view(i as f64 / RATE));
+                assert!((a.x - b.x).abs() < 0.09 && (a.zoom - b.zoom).abs() < 0.12, "{i} {a:?} {b:?}");
+            }
         }
     }
 
