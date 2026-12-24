@@ -1,44 +1,48 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <defs>
-    <mask id="outside" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
-      <rect width="256" height="256" fill="#fff"/>
-      <rect x="6" y="60" width="190" height="190" rx="46" fill="#000"/>
-    </mask>
-    <clipPath id="on-sheet"><rect x="78" y="4" width="172" height="172" rx="44"/></clipPath>
-    <linearGradient id="sheet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38d9ff"/><stop offset="0.5" stop-color="#1a86ff"/><stop offset="1" stop-color="#3a35e6"/></linearGradient>
-    <radialGradient id="sheet-pink" cx="1" cy="1" r="0.95"><stop offset="0" stop-color="#ff5fc8" stop-opacity="0.95"/><stop offset="0.5" stop-color="#a24dff" stop-opacity="0.7"/><stop offset="1" stop-color="#a24dff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="sheet-light" cx="0.1" cy="0.05" r="0.6"><stop offset="0" stop-color="#9ffcff" stop-opacity="0.9"/><stop offset="1" stop-color="#9ffcff" stop-opacity="0"/></radialGradient>
+    <mask id="outside" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><rect x="4" y="28" width="224" height="224" rx="56" fill="#000"/></mask>
+    <clipPath id="on-sheet"><rect x="28" y="4" width="224" height="224" rx="56"/></clipPath>
+    <clipPath id="glass"><rect x="4" y="28" width="224" height="224" rx="56"/></clipPath>
+    <clipPath id="panels"><rect x="28" y="4" width="224" height="224" rx="56"/><rect x="4" y="28" width="224" height="224" rx="56"/></clipPath>
+    <linearGradient id="sheet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4ae8df"/><stop offset="0.5" stop-color="#12a9dd"/><stop offset="1" stop-color="#1168da"/></linearGradient>
+    <radialGradient id="sheet-corner" cx="1" cy="1" r="0.8"><stop offset="0" stop-color="#25e3a0" stop-opacity="0.95"/><stop offset="0.45" stop-color="#25e3a0" stop-opacity="0.52"/><stop offset="1" stop-color="#25e3a0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="sheet-light" cx="0.1" cy="0.05" r="0.6"><stop offset="0" stop-color="#a6fff0" stop-opacity="0.85"/><stop offset="1" stop-color="#a6fff0" stop-opacity="0"/></radialGradient>
     <filter id="glass-shadow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
-    <clipPath id="glass"><rect x="6" y="60" width="190" height="190" rx="46"/></clipPath>
-    <filter id="frost" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
-    <linearGradient id="glass-tint" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.46"/><stop offset="1" stop-color="#cfe4ff" stop-opacity="0.1"/></linearGradient>
-    <linearGradient id="glass-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="0.38" stop-color="#fff" stop-opacity="0.35"/><stop offset="0.62" stop-color="#fff" stop-opacity="0.12"/><stop offset="1" stop-color="#fff" stop-opacity="0.75"/></linearGradient>
+    <filter id="frost" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <linearGradient id="glass-tint" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.34"/><stop offset="1" stop-color="#e6fffb" stop-opacity="0.1"/></linearGradient>
+    <linearGradient id="glass-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset="0.38" stop-color="#fff" stop-opacity="0.45"/><stop offset="0.62" stop-color="#fff" stop-opacity="0.2"/><stop offset="1" stop-color="#fff" stop-opacity="0.8"/></linearGradient>
     <filter id="mark-shadow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
-    <radialGradient id="glint" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#fff"/><stop offset="0.35" stop-color="#fffbe6"/><stop offset="0.75" stop-color="#ffe28a"/><stop offset="1" stop-color="#ffc24a"/></radialGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#fff2c0" stop-opacity="0.95"/><stop offset="0.4" stop-color="#ffe9a0" stop-opacity="0.4"/><stop offset="1" stop-color="#ffe9a0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="edge" cx="209.12" cy="46.88" r="100" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bloom"><stop offset="0" stop-color="#fff"/><stop offset="0.28" stop-color="#fff"/><stop offset="0.5" stop-color="#fffaf0" stop-opacity="0.5"/><stop offset="0.75" stop-color="#ffeedd" stop-opacity="0.14"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="beam" cx="209.12" cy="46.88" r="291.2" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffffff" stop-opacity="0.7"/><stop offset="0.3" stop-color="#ffffff" stop-opacity="0.43"/><stop offset="0.7" stop-color="#ffffff" stop-opacity="0.21"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <filter id="beam-edge" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
   </defs>
   <g mask="url(#outside)">
-    <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet)"/>
-    <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet-pink)"/>
-    <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet-light)"/>
-    <g clip-path="url(#on-sheet)">
-      <g filter="url(#glass-shadow)">
-        <rect x="6" y="63" width="190" height="190" rx="46" fill="#0a1a6a" fill-opacity="0.4"/>
+    <rect x="28" y="4" width="224" height="224" rx="56" fill="url(#sheet)"/>
+    <rect x="28" y="4" width="224" height="224" rx="56" fill="url(#sheet-corner)"/>
+    <rect x="28" y="4" width="224" height="224" rx="56" fill="url(#sheet-light)"/>
+    <g clip-path="url(#on-sheet)"><g filter="url(#glass-shadow)"><rect x="4" y="31" width="224" height="224" rx="56" fill="#043a63" fill-opacity="0.55"/></g></g>
+  </g>
+  <g clip-path="url(#glass)">
+    <rect x="4" y="28" width="224" height="224" rx="56" fill="#3fc6d0" fill-opacity="0.5"/>
+    <g filter="url(#frost)">
+      <rect x="28" y="4" width="224" height="224" rx="56" fill="url(#sheet)"/>
+      <rect x="28" y="4" width="224" height="224" rx="56" fill="url(#sheet-corner)"/>
+      <rect x="28" y="4" width="224" height="224" rx="56" fill="url(#sheet-light)"/>
+    </g>
+    <rect x="4" y="28" width="224" height="224" rx="56" fill="url(#glass-tint)"/>
+    <g style="mix-blend-mode:screen">
+      <g filter="url(#beam-edge)">
+        <path d="M209.12 46.88L83.26 358.41L-6.85 304.27Z" fill="url(#beam)" opacity="0.7"/>
+        <path d="M209.12 46.88L-69.43 234.77L-97.83 183.54Z" fill="url(#beam)" opacity="0.5"/>
       </g>
     </g>
   </g>
-  <g clip-path="url(#glass)">
-    <rect x="6" y="60" width="190" height="190" rx="46" fill="#3f96ff" fill-opacity="0.72"/>
-    <g filter="url(#frost)">
-      <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet)"/>
-      <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet-pink)"/>
-      <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet-light)"/>
-    </g>
-    <rect x="6" y="60" width="190" height="190" rx="46" fill="url(#glass-tint)"/>
+  <rect x="7.5" y="31.5" width="217" height="217" rx="52.5" fill="none" stroke="url(#glass-rim)" stroke-width="7"/>
+  <path d="M56 117V98A18 18 0 0 1 74 80H93M139 80H158A18 18 0 0 1 176 98V117M176 163V182A18 18 0 0 1 158 200H139M93 200H74A18 18 0 0 1 56 182V163" fill="none" stroke-linecap="round" stroke="#045a8c" stroke-opacity="0.4" stroke-width="22" filter="url(#mark-shadow)" transform="translate(0 3)"/>
+  <path d="M56 117V98A18 18 0 0 1 74 80H93M139 80H158A18 18 0 0 1 176 98V117M176 163V182A18 18 0 0 1 158 200H139M93 200H74A18 18 0 0 1 56 182V163" fill="none" stroke-linecap="round" stroke="#fff" stroke-width="22"/>
+  <rect x="7.75" y="31.75" width="216.5" height="216.5" rx="52.25" fill="none" stroke="url(#edge)" stroke-width="7.5"/>
+  <g clip-path="url(#panels)">
+    <circle cx="209.12" cy="46.88" r="42" fill="url(#bloom)"/>
   </g>
-  <rect x="7.75" y="61.75" width="186.5" height="186.5" rx="44.25" fill="none" stroke="url(#glass-rim)" stroke-width="3.5"/>
-  <path d="M48 136V118A16 16 0 0 1 64 102H82M120 102H138A16 16 0 0 1 154 118V136M154 174V192A16 16 0 0 1 138 208H120M82 208H64A16 16 0 0 1 48 192V174" fill="none" stroke="#0a3a9a" stroke-opacity=".35" stroke-width="22" stroke-linecap="round" filter="url(#mark-shadow)" transform="translate(0 3)"/>
-  <path d="M48 136V118A16 16 0 0 1 64 102H82M120 102H138A16 16 0 0 1 154 118V136M154 174V192A16 16 0 0 1 138 208H120M82 208H64A16 16 0 0 1 48 192V174" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/>
-  <circle cx="194" cy="62" r="60.90" fill="url(#glow)"/>
-  <path d="M194 4C199.42 43.27 212.73 56.58 252 62C212.73 67.42 199.42 80.73 194 120C188.58 80.73 175.27 67.42 136 62C175.27 56.58 188.58 43.27 194 4Z" fill="url(#glint)"/>
 </svg>
