@@ -9,7 +9,7 @@ use super::stage::{line_at, text_bars};
 use super::{background, project};
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
-use crate::lang::{en, tr};
+use crate::lang::{self, en, tr};
 use crate::shot::SendBox;
 use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
 use crate::ui::*;
@@ -20,6 +20,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const BAR: f32 = 52.0;
 pub const FOOT: f32 = 50.0;
+/// The width of the widest set of option chips beside the tools.
+const CHIPS: f32 = 188.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tool {
@@ -668,9 +670,19 @@ impl Editor {
             self.finish(ui, true);
         }
         right.cut_r(6.0);
+        // The buttons at the left side, the tools and the widest set of option chips.
+        let rest = 14.0 + 3.0 * 43.0 + 9.0 + TOOLS.len() as f32 * 28.0 + 4.0 + 14.0 + CHIPS + 12.0;
         let w = ui.button_width(tr("Save as..."));
+        // In a narrow window, the button has only a picture.
+        let narrow = right.w() - w < rest;
+        let w = if narrow { 38.0 } else { w };
         let b = Rect::centered(right.cut_r(w).center(), w, 32.0);
-        let o = ui.button(id("save-as"), b, tr("Save as..."), Kind::Normal);
+        let o = if narrow {
+            ui.name_next(tr("Save as..."));
+            ui.icon_button(id("save-as"), b, ib("save", "").bg().size(17.0))
+        } else {
+            ui.button(id("save-as"), b, tr("Save as..."), Kind::Normal)
+        };
         ui.tooltip(&o, b, tr("Save as\tCtrl+Shift+S"));
         if o.clicked {
             self.save_as(ui, ui.i.alt);
@@ -702,8 +714,7 @@ impl Editor {
         x += 9.0;
 
         // The tools
-        // The widest set of option chips needs 188 units next to the tools.
-        let step = ((right.r - 12.0 - 188.0 - 14.0 - 4.0 - x) / TOOLS.len() as f32).clamp(24.0, 38.0).floor();
+        let step = ((right.r - 12.0 - CHIPS - 14.0 - 4.0 - x) / TOOLS.len() as f32).clamp(20.0, 38.0).floor();
         let group = rect(x, cy - 16.0, step * TOOLS.len() as f32 + 4.0, 32.0);
         ui.c.fill_round(group, RADIUS, th.subtle);
         ui.c.hairline_round(group, RADIUS, th.ctl_line);
@@ -911,7 +922,7 @@ impl Editor {
                     let pw = (b.w() - 18.0) / 4.0;
                     for (i, p) in [25, 50, 75, 200].iter().enumerate() {
                         let q = rect(b.l + (pw + 6.0) * i as f32, y, pw, 26.0);
-                        if ui.button(idn("pct", i), q, &format!("{p}%"), Kind::Normal).clicked {
+                        if ui.button(idn("pct", i), q, &lang::percent(*p as f32), Kind::Normal).clicked {
                             *w = format!("{:.0}", (area.w() * *p as f32 / 100.0).round());
                             *h = format!("{:.0}", (area.h() * *p as f32 / 100.0).round());
                         }
@@ -1104,7 +1115,7 @@ impl Editor {
         let z = rect(14.0, cy - 14.0, 76.0, 28.0);
         let o = ui.interact(id("zoom"), z);
         let full = self.full_size();
-        let label = format!("{:.0}%", self.zoom / full * 100.0);
+        let label = lang::percent(self.zoom / full * 100.0);
         ui.node(o.id, z, Role::Menu, tr("Zoom")).text = label.clone();
         ui.raised(z, RADIUS, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), 1.0);
         ui.c.text(&label, Rect { r: z.r - 16.0, ..z }, &ts(14.0, th.text).center());
@@ -1117,7 +1128,7 @@ impl Editor {
                 MenuItem::sep(),
             ];
             let near = |z: &f32| !self.fit && (*z - self.zoom / full).abs() < 0.01;
-            v.extend(ZOOMS.iter().map(|z| MenuItem::new(&format!("{:.0}%", z * 100.0)).pick(near(z))));
+            v.extend(ZOOMS.iter().map(|z| MenuItem::new(&lang::percent(z * 100.0)).pick(near(z))));
             ui.open_menu(id("zoom"), z, v, 170.0);
         }
         match ui.menu_pick(id("zoom")) {

@@ -552,7 +552,7 @@ impl Block {
         }
         let px = |v: i32| v as f32 * g.step;
         let (top, end) = (rows.first()?.base - 22, rows.last()?.base + 8);
-        Some(Line { text: s, rect: Rect { l: g.x + px(left * W as i32), t: g.y + px(top), r: g.x + px((right + 1) * W as i32), b: g.y + px(end) }, code: true })
+        Some(Line { text: s, rect: Rect { l: g.x + px(left * W as i32), t: g.y + px(top), r: g.x + px((right + 1) * W as i32), b: g.y + px(end) }, code: true, cell: false })
     }
 }
 
@@ -1191,7 +1191,7 @@ mod tests {
                 let skip = c.measure(&t[..t.len() - word.len()], &st, 0.0).0;
                 if word.len() > 3 {
                     let rect = crate::gfx::rect(20.0 + skip, y + 2.0, c.measure(word, &st, 0.0).0, size);
-                    lines.push(Line { text: word.replace(['|', '1', '.', ';'], "l"), rect, code: false });
+                    lines.push(Line { text: word.replace(['|', '1', '.', ';'], "l"), rect, code: false, cell: false });
                 }
             }
         });
@@ -1238,7 +1238,7 @@ mod tests {
                     c.text(t, crate::gfx::rect(x, y, 480.0, 19.0), &st);
                     if word.len() > 3 {
                         let text = if code { word.replace(['1', '|', '0'], "l") } else { word.into() };
-                        lines.push(Line { text, rect: crate::gfx::rect(x + skip, y + 2.0, c.measure(word, &st, 0.0).0, 15.0), code: false });
+                        lines.push(Line { text, rect: crate::gfx::rect(x + skip, y + 2.0, c.measure(word, &st, 0.0).0, 15.0), code: false, cell: false });
                     }
                 }
             }

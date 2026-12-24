@@ -13,7 +13,7 @@ use crate::annotate::picker::{panel, ColorPop, Pick};
 use crate::annotate::side::{Side, PLACES};
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
-use crate::lang::tr;
+use crate::lang::{self, tr};
 use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
 use crate::ui::*;
 use crate::{app, settings, toast, util};
@@ -533,31 +533,36 @@ impl Studio {
             (Tab::Background, "image", tr("Background"), true),
             (Tab::Blur, "blend", tr("Motion Blur"), true),
         ];
-        let mut y = r.t + 10.0;
+        let zooms = !self.src.ev.path.is_empty();
+        // In a low window, the buttons move together.
+        let n = all.iter().filter(|t| t.3).count() + 2 + zooms as usize;
+        let step = ((r.h() - 24.0) / n as f32).floor().clamp(20.0, 42.0);
+        let high = (step - 2.0).min(36.0);
+        let mut y = r.t + 10.0_f32.min(step - high + 4.0);
         for (t, icon, tip, on) in all {
             if !on {
                 continue;
             }
-            let b = rect(r.l + 8.0, y, 38.0, 36.0);
+            let b = rect(r.l + 8.0, y, 38.0, high);
             let active = self.tab == t && !matches!(self.sel, Sel::Zoom(_));
             if ui.icon_button(id(tip) ^ 0x31, b, ib(icon, tip).page(active).size(18.0)).clicked {
                 self.select_tab(t);
             }
-            y += 42.0;
+            y += step;
         }
-        let mut y = r.b - 46.0;
-        let b = rect(r.l + 8.0, y, 38.0, 36.0);
+        let mut y = r.b - high - 10.0_f32.min(step - high + 4.0);
+        let b = rect(r.l + 8.0, y, 38.0, high);
         if ui.icon_button(id("split"), b, ib("scissors", tr("Split at the Playhead\tS")).size(18.0)).clicked {
             self.split();
         }
-        y -= 42.0;
-        let b = rect(r.l + 8.0, y, 38.0, 36.0);
+        y -= step;
+        let b = rect(r.l + 8.0, y, 38.0, high);
         if ui.icon_button(id("add-zoom"), b, ib("zoom-in", tr("Add Zoom at the Playhead\tZ")).size(18.0)).clicked {
             self.zoom_here();
         }
-        if !self.src.ev.path.is_empty() {
-            y -= 42.0;
-            let b = rect(r.l + 8.0, y, 38.0, 36.0);
+        if zooms {
+            y -= step;
+            let b = rect(r.l + 8.0, y, 38.0, high);
             if ui.icon_button(id("auto-zoom"), b, ib("wand-sparkles", tr("Add Zooms to All Clicks")).size(18.0)).clicked {
                 self.auto_zoom();
             }
@@ -662,7 +667,7 @@ impl Studio {
                 self.color = Some((ColorPop::full(self.p.ripple_color), Rect::centered(at, 18.0, 18.0)));
             }
             v.y += 36.0;
-            let s = format!("{:.0}%", self.p.ripple_size * 100.0);
+            let s = lang::percent(self.p.ripple_size * 100.0);
             v.slider(tr("Ripple size"), s, &mut self.p.ripple_size, 0.0, 1.0, 0.05, 0);
         }
     }
@@ -678,7 +683,7 @@ impl Studio {
                 self.p.keys_all = n == 1;
             }
         }
-        let s = format!("{:.0}%", self.p.keys_size * 100.0);
+        let s = lang::percent(self.p.keys_size * 100.0);
         v.slider(tr("Keystroke size"), s, &mut self.p.keys_size, 0.0, 1.0, 0.05, 0);
         v.label(tr("Appearance"));
         if let Some(n) = v.seg(tr("Appearance"), &[tr("Dark"), tr("Light")], self.p.keys_light as usize) {
@@ -717,7 +722,7 @@ impl Studio {
             }
             any = true;
             let mut n = *vol * 100.0;
-            let s = if n < 0.5 { tr("Off").to_string() } else { format!("{n:.0}%") };
+            let s = if n < 0.5 { tr("Off").to_string() } else { lang::percent(n) };
             if v.slider(name, s, &mut n, 0.0, 200.0, 5.0, 5) {
                 *vol = n / 100.0;
             }
@@ -733,7 +738,7 @@ impl Studio {
         v.head(tr("Camera"));
         v.toggle(tr("Show camera"), &mut self.p.camera);
         v.ui.enabled = self.p.camera;
-        let s = format!("{:.0}%", self.p.cam_size * 100.0);
+        let s = lang::percent(self.p.cam_size * 100.0);
         v.slider(tr("Camera size"), s, &mut self.p.cam_size, 0.0, 1.0, 0.05, 0);
         v.label(tr("Shape"));
         let w = (v.w - 24.0) / 5.0;
@@ -787,7 +792,7 @@ impl Studio {
 
     fn blur_panel(&mut self, v: &mut Rows) {
         v.head(tr("Motion Blur"));
-        let s = if self.p.blur <= 0.0 { tr("Off").to_string() } else { format!("{:.0}%", self.p.blur * 100.0) };
+        let s = if self.p.blur <= 0.0 { tr("Off").to_string() } else { lang::percent(self.p.blur * 100.0) };
         v.slider(tr("Intensity"), s, &mut self.p.blur, 0.0, 1.0, 0.05, 5);
         v.ui.enabled = self.p.blur > 0.0;
         if self.src.raw {
@@ -802,7 +807,7 @@ impl Studio {
     fn zoom_panel(&mut self, v: &mut Rows, n: usize) {
         v.head(tr("Zoom"));
         let mut k = self.p.zooms[n].level * 100.0;
-        if v.slider(tr("Zoom level"), format!("{k:.0}%"), &mut k, 110.0, 400.0, 5.0, 0) {
+        if v.slider(tr("Zoom level"), lang::percent(k), &mut k, 110.0, 400.0, 5.0, 0) {
             self.p.zooms[n].level = k / 100.0;
             self.last_level = k / 100.0;
         }
@@ -1087,8 +1092,9 @@ impl Studio {
                 settings::update(|s| if f.gif { s.gif_quality = q / 100.0 } else { s.exp_quality = q as u32 });
             }
             let st = ts(12.0, th.text3);
-            ui.c.text(tr("Small file"), rect(l + 110.0, y + 26.0, 90.0, 16.0), &st);
-            ui.c.text(tr("Best picture"), rect(r.r - 118.0, y + 26.0, 100.0, 16.0), &st.right());
+            let ends = rect(l + 110.0, y + 26.0, w - 110.0, 16.0);
+            ui.c.text(tr("Small file"), ends, &st);
+            ui.c.text(tr("Best picture"), ends, &st.right());
             y += 56.0;
 
             ui.c.fill(rect(l, y, w, 1.0), th.line);
@@ -1151,7 +1157,7 @@ impl Studio {
             let title = if self.gif { tr("Exporting GIF...") } else { tr("Exporting video...") };
             let h = rect(r.l + 22.0, r.t + 20.0, r.w() - 44.0, 24.0);
             ui.c.text(title, h, &ts(16.0, th.text).w(600));
-            ui.c.text(&format!("{:.0}%", v * 100.0), h, &ts(14.0, th.text2).right());
+            ui.c.text(&lang::percent(v * 100.0), h, &ts(14.0, th.text2).right());
             let b = rect(r.l + 22.0, r.t + 58.0, r.w() - 44.0, 6.0);
             ui.c.fill_round(b, 3.0, th.track);
             let w = ui.anim_from(id("job-bar"), 0.0, v, 14.0);

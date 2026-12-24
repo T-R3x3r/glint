@@ -33,7 +33,7 @@ pub fn checks_texts() -> bool {
 pub fn text_fits(text: &str, over: f32) {
     static KNOWN: Mutex<Vec<String>> = Mutex::new(vec![]);
     let mut known = KNOWN.lock().unwrap();
-    if over > 1.0 && !known.iter().any(|t| t == text) {
+    if over > 0.05 && !known.iter().any(|t| t == text) {
         known.push(text.into());
         crate::log!("text too large by {over}: {text}");
     }

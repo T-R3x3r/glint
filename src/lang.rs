@@ -118,6 +118,15 @@ pub fn number(v: f64, digits: usize) -> String {
     }
 }
 
+/// A percentage. Most languages have a space before the sign.
+pub fn percent(v: f32) -> String {
+    if now().texts.is_empty() {
+        format!("{v:.0}%")
+    } else {
+        format!("{v:.0}\u{a0}%")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

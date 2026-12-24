@@ -2,7 +2,7 @@
 
 use crate::gfx::*;
 use crate::history;
-use crate::lang::tr;
+use crate::lang::{self, tr};
 use crate::ui::window::{self, Opts, View, Win};
 use crate::ui::*;
 use crate::{annotate, app, clipboard, files, quick, settings, shot, toast, util};
@@ -243,7 +243,7 @@ impl Pin {
         if r.w() > 150.0 {
             let show_opacity = self.label_opacity && self.label_until > ui.now;
             let v = if show_opacity { self.opacity } else { self.zoom };
-            let text = format!("{:.0}%", v * 100.0);
+            let text = lang::percent(v * 100.0);
             let st = ts(12.0, rgba(0xffffff, 0.95 * h)).w(600).center();
             let icon = if show_opacity { 16.0 } else { 0.0 };
             let w = ui.c.measure(&text, &st, 0.0).0 + 18.0 + icon;

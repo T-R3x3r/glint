@@ -194,6 +194,11 @@ impl Ink {
             let gap = (after..cols.end).find(|x| !filled(x));
             after = gap.and_then(|g| (g..cols.end).find(filled)).unwrap_or(after);
         }
+        // In "We", there is no gap, and the W can go to the middle of the word.
+        if !tall && matches!(first, 'w' | 'W') && w.text.ends_with(&rest) {
+            let last = cols.clone().rev().find(filled).unwrap_or(after);
+            after = after.max(last.saturating_sub((up * 0.3) as usize));
+        }
         let (Some(a), Some(b)) = (self.extent(from..(from + wide).min(cols.end), rows.clone()), self.extent(after.min(cols.end)..cols.end, rows)) else { return w.text.clone() };
         let ratio = (self.base as f32 - a.0) / (self.base as f32 - b.0).max(1.0);
         // The usual heights are 0.5 for an x, 0.64 for a t and 0.72 for a capital or a k.

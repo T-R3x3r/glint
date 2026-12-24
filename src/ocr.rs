@@ -9,9 +9,12 @@ use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
+mod grid;
 mod mono;
 mod refine;
 mod tiles;
+
+use grid::Grid;
 
 /// One line of text with its position in the image.
 #[derive(Clone, Debug)]
@@ -20,6 +23,8 @@ pub struct Line {
     pub rect: Rect,
     /// Monospaced text with exact columns. It can have more than one row.
     pub code: bool,
+    /// A line of a table separates it from the text on its left side.
+    pub cell: bool,
 }
 
 /// Recognizes the text in the image and copies it to the clipboard.
@@ -104,7 +109,7 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
         let part = if parts.len() > 1 { &cut(img, t.rect) } else { img };
         let few = area(part) > 14e6 || area(img) > 60e6;
         let core = t.core.offset(-t.rect.l, -t.rect.t);
-        let read = read(part, &sizes(part)[..if few { 1 } else { 3 }], Some(core))?;
+        let read = read(part, &sizes(part)[..if few { 1 } else { 3 }], Some(core), None)?;
         Ok(read.into_iter().map(|l| Line { rect: l.rect.offset(t.rect.l, t.rect.t), ..l }).collect())
     };
     let mut found = vec![];
@@ -123,18 +128,29 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
     if code {
         found = mono::improve(img, found);
     }
+    let line_h = median(found.iter().filter(|l| !l.code).map(|l| l.rect.h())).max(8.0);
+    // The lines of a table touch or hide the short texts between them.
+    let grid = if found.is_empty() { None } else { Grid::find(img, line_h) };
+    let clean = grid.as_ref().map(|g| g.erase(img));
+    let img = clean.as_ref().unwrap_or(img);
     let mut todo: Vec<(Rect, u32)> = unread(img, &found, false).into_iter().map(|r| (r, 0)).collect();
     // Lines with letters help to read short words near them.
-    let line_h = median(found.iter().filter(|l| !l.code).map(|l| l.rect.h())).max(8.0);
-    let helps = |l: &&Line| !l.code && l.rect.w() < line_h * 9.0 && l.text.chars().filter(|c| c.is_alphabetic()).count() > 3;
-    let mut known: Vec<Rect> = found.iter().filter(helps).map(|l| l.rect).filter(|r| (line_h * 0.6..line_h * 1.5).contains(&r.h())).collect();
+    let helps = |n: usize| {
+        let long = |l: &&Line| !l.code && l.rect.w() < line_h * 9.0 && l.text.chars().filter(|c| c.is_alphabetic()).count() >= n;
+        found.iter().filter(long).map(|l| l.rect).filter(|r| (line_h * 0.6..line_h * 1.5).contains(&r.h())).collect::<Vec<_>>()
+    };
+    let mut known = helps(4);
+    if known.is_empty() {
+        known = helps(2);
+    }
     let far = |a: &Rect, b: &Rect| (a.center().x - b.center().x).hypot(a.center().y - b.center().y);
     while let Some((r, depth)) = todo.pop() {
         let part = cut(img, r);
         // `unread` adds a margin to the text.
         let text = r.inset2(line_h * 0.6, line_h * 0.4);
         let long = text.w() > line_h * 4.0;
-        let mut alone = if long { read(&part, &sizes(&part), None)? } else { vec![] };
+        let lines = grid.as_ref().map(|g| g.cut(r));
+        let mut alone = if long { read(&part, &sizes(&part), None, lines.as_ref())? } else { vec![] };
         if alone.is_empty() && !known.is_empty() && text.h() < line_h * 1.6 && text.w() < line_h * 8.0 {
             let text = Rect { l: r.l, r: r.r, ..text };
             known.sort_by(|a, b| far(a, &text).total_cmp(&far(b, &text)));
@@ -146,7 +162,7 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
             }
         }
         if !long {
-            alone = read(&part, &sizes(&part), None)?;
+            alone = read(&part, &sizes(&part), None, lines.as_ref())?;
         }
         // There are lines that the engine reads only in shorter parts.
         if alone.is_empty() && depth < 4 && r.w() > r.h() * 3.0 {
@@ -159,11 +175,19 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
     found.retain(|l| l.code || l.rect.w() > line_h * 2.2 || plain(&l.text));
     cells(img, &mut found, line_h, &sizes(img))?;
     percents(&mut found);
+    if let Some(g) = grid {
+        for i in 0..found.len() {
+            let r = found[i].rect;
+            let left = found.iter().filter(|l| (l.rect.center().y - r.center().y).abs() < line_h * 0.5 && l.rect.center().x < r.l).map(|l| l.rect.r);
+            found[i].cell = left.max_by(f32::total_cmp).is_some_and(|x| g.divides(x - 1.0, r.l + 1.0, r.center().y));
+        }
+    }
     Ok(found)
 }
 
 /// Reads the picture in more than one size. With `core`, only the words inside this area count.
-fn read(img: &Image, sizes: &[f32], core: Option<Rect>) -> Result<Vec<Line>> {
+/// `grid` has the table lines that the picture does not show.
+fn read(img: &Image, sizes: &[f32], core: Option<Rect>, grid: Option<&Grid>) -> Result<Vec<Line>> {
     let runs: Vec<_> = sizes.iter().map(|k| start(img, *k)).collect::<Result<_>>()?;
     let mut raw = vec![];
     for run in runs {
@@ -176,9 +200,31 @@ fn read(img: &Image, sizes: &[f32], core: Option<Rect>) -> Result<Vec<Line>> {
         }
         raw.push(lines);
     }
+    let h = median(raw.iter().take(1).flatten().flatten().map(|w| w.rect.h()));
+    let own = if grid.is_none() && h > 0.0 { Grid::find(img, h.max(8.0)) } else { None };
+    if let Some(grid) = grid.or(own.as_ref()) {
+        raw.iter_mut().for_each(|r| *r = split(std::mem::take(r), grid));
+    }
     fill(img, sizes, &mut raw)?;
     let all: Vec<Vec<_>> = raw.into_iter().map(|r| r.into_iter().map(|l| refine::line(img, l)).collect()).collect();
     Ok(vote(&all))
+}
+
+/// Divides the lines of text at the lines of a table. The engine joins cells that are near.
+fn split(lines: Vec<Vec<Word>>, grid: &Grid) -> Vec<Vec<Word>> {
+    let mut out: Vec<Vec<Word>> = vec![];
+    for l in lines {
+        let mut last: Option<Rect> = None;
+        for w in l {
+            let r = w.rect;
+            match last.filter(|a| !grid.divides(a.r - 1.0, r.l + 1.0, (a.center().y + r.center().y) / 2.0)) {
+                Some(_) => out.last_mut().unwrap().push(w),
+                None => out.push(vec![w]),
+            }
+            last = Some(r);
+        }
+    }
+    out
 }
 
 /// Sometimes the engine leaves out a word in the middle of a line, for example "48%". It
@@ -274,6 +320,7 @@ fn between(img: &Image, part: Rect, known: &[Rect], sizes: &[f32]) -> Result<Vec
         let from = w.w() + gap;
         for k in sizes {
             let words = start(&row, *k)?()?.into_iter().flatten().map(|w| Word { rect: w.rect.offset(p.l - from, p.t), ..w });
+            let words = words.map(|w| if w.rect.l < p.l - gap && w.rect.r > p.r + gap { middle(w, part) } else { w });
             let mut words: Vec<Word> = words.filter(|w| (p.l..p.r).contains(&w.rect.center().x)).collect();
             // The edge of another letter can become a point at the end or at the start.
             let sign = |w: &Word| !w.text.contains(char::is_alphanumeric);
@@ -299,6 +346,14 @@ fn between(img: &Image, part: Rect, known: &[Rect], sizes: &[f32]) -> Result<Vec
     }
     found.sort_by_key(|f| std::cmp::Reverse(f.1));
     Ok(found.into_iter().next().map(|f| f.2).unwrap_or_default())
+}
+
+/// The engine can join a short text with the copies of the word beside it, for example
+/// "Tu2Tu". The part between the copies is the text.
+fn middle(w: Word, at: Rect) -> Word {
+    let c: Vec<char> = w.text.chars().collect();
+    let n = (1..=c.len().saturating_sub(1) / 2).rev().find(|n| c[..*n] == c[c.len() - n..]);
+    n.map_or(w, |n| Word { text: c[n..c.len() - n].iter().collect(), rect: at })
 }
 
 /// Puts parts of the picture with the same height beside each other.
@@ -348,18 +403,33 @@ fn plain(text: &str) -> bool {
     !sides && (brackets || mark && word || text.chars().all(known))
 }
 
+/// The signs that go below the base line.
+const LOW: [char; 11] = ['g', 'j', 'p', 'q', 'y', 'Q', ',', ';', '/', '(', '['];
+
+/// The base line of a text. A short text does not have sufficient letters to find it, but the
+/// lower edge of its letters is the same.
+fn base(img: &Image, l: &Line) -> f32 {
+    // One letter can also be an icon.
+    let short = match l.text.chars().count() {
+        1 => l.text.contains(|c: char| c.is_ascii_digit()),
+        n => n < 4 && !l.text.contains(LOW) && l.text.contains(char::is_alphanumeric),
+    };
+    let ink = if short { refine::sharp(img, l.rect) } else { None };
+    ink.map_or_else(|| refine::base(img, l.rect), |i| i.b)
+}
+
 /// Icons are larger than letters. Thus they go below the base line of the text beside them.
 fn is_icon(img: &Image, new: &Line, found: &[Line], h: f32) -> bool {
     if new.rect.w() > h * 2.2 {
         return false;
     }
-    if !plain(&new.text) || new.text.contains(['g', 'j', 'p', 'q', 'y', 'Q', ',', ';', '/', '(', '[']) {
+    if !plain(&new.text) || new.text.contains(LOW) {
         return !plain(&new.text);
     }
     let Some(ink) = refine::sharp(img, new.rect.inset2(-h * 0.35, -h * 0.35)) else { return false };
     let row = found.iter().filter(|l| !l.code && (l.rect.center().y - new.rect.center().y).abs() < h * 0.5);
     match row.min_by(|a, b| (a.rect.l - new.rect.r).abs().total_cmp(&(b.rect.l - new.rect.r).abs())) {
-        Some(l) => ink.b > refine::base(img, l.rect) + (h * 0.12).max(1.5),
+        Some(l) => ink.b > base(img, l) + (h * 0.12).max(1.5),
         None => (h * 0.88..h * 1.7).contains(&ink.h()),
     }
 }
@@ -379,39 +449,55 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
     }
     let letters = |l: &Line| l.text.chars().filter(|c| c.is_alphabetic()).count();
     let digits = |l: &Line| l.text.contains(|c: char| c.is_ascii_digit());
-    // A zero that is alone looks like the letter. The other cells of its column decide.
-    let zeros = |found: &mut Vec<Line>| {
-        let alone = |l: &Line| !l.code && matches!(l.text.as_str(), "O" | "o");
+    // A zero or a one that is alone looks like a letter. The other cells of its column decide.
+    let numbers = |found: &mut Vec<Line>| {
+        let alone = |l: &Line| !l.code && matches!(l.text.as_str(), "O" | "o" | "I" | "l");
         for i in (0..found.len()).filter(|i| alone(&found[*i])).collect::<Vec<_>>() {
             let others = || found.iter().filter(|l| !l.code && !alone(l) && column(&l.rect, &found[i].rect));
-            if others().any(|l| digits(l) && letters(l) == 0) && !others().any(|l| l.text.chars().count() < 3 && letters(l) > 0) {
-                found[i].text = "0".into();
+            let (n, short) = (others().filter(|l| digits(l) && letters(l) == 0).count(), others().filter(|l| l.text.chars().count() < 3 && letters(l) > 0).count());
+            // The title of a column can be one letter.
+            if n > 0 && short == 0 || n > 1 && short == 1 {
+                found[i].text = if matches!(found[i].text.as_str(), "O" | "o") { "0" } else { "1" }.into();
             }
         }
     };
-    zeros(found);
-    let mut new = vec![];
-    for r in &cells {
-        let mut known: Vec<&Line> = found.iter().filter(|l| !l.code && column(&l.rect, r)).collect();
+    numbers(found);
+    let table: &[Line] = found;
+    let one = |r: &Rect| -> Result<Option<Line>> {
+        let mut known: Vec<&Line> = table.iter().filter(|l| !l.code && column(&l.rect, r)).collect();
         // The base line of one character is not certain. Longer texts come first.
-        let row = found.iter().filter(|l| !l.code && near(l.rect.center().y, r.center().y));
+        let row = table.iter().filter(|l| !l.code && near(l.rect.center().y, r.center().y));
         let far = |l: &Line| (l.text.chars().count() < 2, (l.rect.center().x - r.center().x).abs());
-        let Some(row) = row.min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal)) else { continue };
+        let row = row.min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal));
         let others = cells.iter().filter(|c| column(c, r) && near(c.h(), r.h())).count();
-        if known.len() + others < 2 || new.len() > 60 {
-            continue;
+        // Beside another number, a digit needs no column.
+        let column = known.len() + others >= 2;
+        let beside = table.iter().any(|l| digits(l) && letters(l) == 0 && near(l.rect.center().y, r.center().y));
+        if !column && !beside {
+            return Ok(None);
         }
         let text = if r.h() < h * 0.2 && r.w() > h * 0.3 {
             if known.len() < 2 {
-                continue;
+                return Ok(None);
             }
             if r.w() > h * 0.7 { "\u{2014}" } else { "-" }.to_string()
         } else {
+            // Without a text in the row, only the digits of a column with numbers are certain.
+            let sure = known.len() > 1 && known.iter().filter(|l| digits(l) && letters(l) == 0).count() > 1;
+            let (top, base) = match row {
+                Some(row) => {
+                    let Some(ink) = refine::sharp(img, row.rect) else { return Ok(None) };
+                    (ink.t, base(img, row))
+                }
+                None if sure => {
+                    let same = || cells.iter().filter(|c| near(c.center().y, r.center().y));
+                    (median(same().map(|c| c.t)), median(same().map(|c| c.b)))
+                }
+                None => return Ok(None),
+            };
             // Icons are higher or lower than the letters of their row.
-            let Some(ink) = refine::sharp(img, row.rect) else { continue };
-            let base = if row.text.len() == 1 && digits(row) { ink.b } else { refine::base(img, row.rect) };
-            if (r.b - base).abs() > (h * 0.08).max(1.2) || r.t < ink.t - (h * 0.06).max(1.2) {
-                continue;
+            if (r.b - base).abs() > (h * 0.08).max(1.2) || r.t < top - (h * 0.06).max(1.2) {
+                return Ok(None);
             }
             let number = known.iter().any(|l| digits(l)) && !known.iter().any(|l| l.text.chars().count() < 3 && letters(l) > 0);
             // Texts with some letters help the engine more than other numbers.
@@ -419,7 +505,7 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
             known.retain(|l| l.text.chars().count() > 1);
             if known.iter().filter(|l| letters(l) > 1).count() < 3 {
                 let far = |l: &Line| (l.rect.center().y - r.center().y).abs();
-                let mut more: Vec<&Line> = found.iter().filter(|l| !l.code && letters(l) > 3 && l.rect.w() < h * 9.0).collect();
+                let mut more: Vec<&Line> = table.iter().filter(|l| !l.code && letters(l) > 3 && l.rect.w() < h * 9.0).collect();
                 more.sort_by(|a, b| far(a).total_cmp(&far(b)));
                 more.truncate(3);
                 known.splice(known.len().min(2)..known.len().min(2), more);
@@ -427,20 +513,30 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
             let rects: Vec<Rect> = known.iter().take(3).map(|l| l.rect).collect();
             let text: String = between(img, *r, &rects, sizes)?.iter().map(|w| w.text.as_str()).collect();
             let mut chars = text.chars();
-            let (Some(c), None) = (chars.next(), chars.next()) else { continue };
+            let (Some(c), None) = (chars.next(), chars.next()) else { return Ok(None) };
             match c {
                 'O' | 'o' if number => "0".into(),
-                c if refine::SAME.contains(c) && r.h() > (base - ink.t) * 0.86 => c.to_uppercase().to_string(),
+                c if refine::SAME.contains(c) && r.h() > (base - top) * 0.86 => c.to_uppercase().to_string(),
                 // An icon has the height of a capital letter, but these letters are lower.
-                'a' | 'e' | 'm' | 'n' | 'r' | 'u' if r.h() > (base - ink.t) * 0.86 => continue,
-                c if c.is_ascii_alphanumeric() => text,
-                _ => continue,
+                'a' | 'e' | 'm' | 'n' | 'r' | 'u' if r.h() > (base - top) * 0.86 => return Ok(None),
+                c if c.is_ascii_digit() || column && row.is_some() && c.is_ascii_alphanumeric() => text,
+                _ => return Ok(None),
             }
         };
         // The order of the rows needs a rectangle with the height of a line.
         let (mid, half) = (r.center().y, r.h().max(h) / 2.0);
-        new.push(Line { text, rect: Rect { t: mid - half, b: mid + half, ..*r }, code: false });
-    }
+        Ok(Some(Line { text, rect: Rect { t: mid - half, b: mid + half, ..*r }, code: false, cell: false }))
+    };
+    // More than this are not a table, and the user waits for the result.
+    let todo: Vec<&Rect> = cells.iter().take(600).collect();
+    let new = std::thread::scope(|s| {
+        let work = |part: &[&Rect]| {
+            util::com_thread();
+            part.iter().filter_map(|r| one(r).transpose()).collect::<Result<Vec<_>>>()
+        };
+        let all: Vec<_> = todo.chunks(todo.len().div_ceil(6).max(1)).map(|p| s.spawn(move || work(p))).collect();
+        all.into_iter().filter_map(|t| t.join().ok()).collect::<Result<Vec<_>>>()
+    })?;
     // Some letters have the same form in both cases. Only their height is different.
     for i in 0..found.len() {
         let r = found[i].rect;
@@ -450,13 +546,13 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
         let row = found.iter().filter(|l| letters(l) > 1 && near(l.rect.center().y, r.center().y));
         let Some(row) = row.min_by(|a, b| (a.rect.l - r.l).abs().total_cmp(&(b.rect.l - r.l).abs())) else { continue };
         if let (Some(a), Some(b)) = (refine::sharp(img, r), refine::sharp(img, row.rect)) {
-            if a.h() > (refine::base(img, row.rect) - b.t) * 0.86 {
+            if a.h() > (base(img, row) - b.t) * 0.86 {
                 found[i].text = found[i].text.to_uppercase();
             }
         }
     }
-    found.extend(new);
-    zeros(found);
+    found.extend(new.into_iter().flatten());
+    numbers(found);
     Ok(())
 }
 
@@ -617,7 +713,7 @@ fn vote(runs: &[Vec<Vec<Word>>]) -> Vec<Line> {
             order.iter().find(|t| votes(t) == most).cloned().filter(|t| !t.is_empty())
         });
         let text = texts.collect::<Vec<_>>().join(" ");
-        Line { text: fix_words(&fix_numbers(&text)), rect: *a, code: false }
+        Line { text: fix_words(&fix_numbers(&text)), rect: *a, code: false, cell: false }
     };
     base.iter().map(line).filter(|l| !l.text.is_empty()).collect()
 }
@@ -851,7 +947,7 @@ pub fn join(lines: &[Line], breaks: bool) -> String {
         let mut area = r[0].rect;
         for (i, l) in r.iter().enumerate() {
             if i > 0 {
-                text.push(if l.rect.l - area.r > l.rect.h() * 1.2 { '\t' } else { ' ' });
+                text.push(if l.cell || l.rect.l - area.r > l.rect.h() * 1.2 { '\t' } else { ' ' });
             }
             area = area.union(&l.rect);
             text.push_str(&if l.code { l.text.replace('\n', "\r\n") } else { l.text.trim().to_string() });
@@ -894,7 +990,7 @@ mod tests {
     use super::*;
 
     fn line(text: &str, x: f32, y: f32) -> Line {
-        Line { text: text.into(), rect: rect(x, y, text.len() as f32 * 8.0, 16.0), code: false }
+        Line { text: text.into(), rect: rect(x, y, text.len() as f32 * 8.0, 16.0), code: false, cell: false }
     }
 
     #[test]

@@ -43,6 +43,8 @@ enum Sheet {
 
 struct Prefs {
     page: usize,
+    /// The page that another window selects.
+    next: Option<usize>,
     s: Settings,
     /// The command whose shortcut the user records.
     rec: Option<String>,
@@ -69,7 +71,7 @@ struct Prefs {
 pub fn open(page: &str) {
     let page = PAGES.iter().position(|p| p.0 == page).unwrap_or(0);
     if let Some(w) = window::find::<Prefs>() {
-        w.with::<Prefs, _>(|p| p.page = page);
+        w.with::<Prefs, _>(|p| p.next = Some(page));
         w.show();
         w.invalidate();
         return;
@@ -79,6 +81,7 @@ pub fn open(page: &str) {
     let r = Rect::centered(m.work.center(), w * m.scale, h.min(m.work.h() / m.scale - 40.0) * m.scale);
     let p = Prefs {
         page,
+        next: None,
         s: (*settings::get()).clone(),
         rec: None,
         search: String::new(),
@@ -1242,6 +1245,7 @@ impl View for Prefs {
             let y = if i == PAGES.len() - 1 { side.b - 48.0 } else { TOP + 8.0 + 40.0 * i as f32 };
             rect(8.0, y, SIDE - 16.0, 36.0)
         };
+        let mut next = self.next.take();
         for (i, p) in PAGES.iter().enumerate() {
             let q = place(i);
             let o = ui.interact(idn("page", i), q);
@@ -1250,13 +1254,16 @@ impl View for Prefs {
             ui.c.fill_round(q, RADIUS, th.subtle.alpha(o.h.max(on)).mix(th.subtle_press, o.p));
             ui.c.icon(p.2, rect(q.l + 12.0, q.t, 18.0, q.h()), 18.0, th.text);
             ui.c.text(tr(p.1), Rect { l: q.l + 44.0, ..q }, &ts(14.0, th.text.alpha(1.0 - 0.2 * o.p)));
-            if o.clicked && self.page != i {
-                self.page = i;
-                self.sheet = None;
-                self.color = None;
-                ui.m.scroll.insert(id("page"), 0.0);
-                ui.anim_set(id("page") ^ 0x5c, 0.0);
+            if o.clicked {
+                next = Some(i);
             }
+        }
+        if let Some(i) = next.filter(|i| *i != self.page) {
+            self.page = i;
+            self.sheet = None;
+            self.color = None;
+            ui.m.scroll.insert(id("page"), 0.0);
+            ui.anim_set(id("page") ^ 0x5c, 0.0);
         }
         // The mark of the current page moves from entry to entry.
         let to = place(self.page).center().y;

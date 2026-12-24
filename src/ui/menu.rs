@@ -65,6 +65,8 @@ struct MenuView {
     hot: Option<usize>,
     done: Option<Done>,
     key_nav: bool,
+    /// The last entry that the keyboard moved into the window.
+    shown: Option<usize>,
     has_marks: bool,
 }
 
@@ -85,14 +87,16 @@ pub fn open(anchor: Rect, items: Vec<MenuItem>, min_w: f32, done: impl FnOnce(Op
     });
     let w = (w + 2.0 * PAD + 26.0 + if has_marks { 27.0 } else { 0.0 }).max(min_w).min(460.0);
     let h = items.iter().map(|i| i.height()).sum::<f32>() + PAD * 2.0;
-    let (pw, ph) = ((w * s).ceil(), (h * s).ceil());
+    // On a low screen, the user scrolls the menu.
+    let room = mon.work.inset(4.0);
+    let (pw, ph) = ((w * s).ceil(), (h * s).ceil().min(room.h()));
     let mut r = rect(anchor.l, anchor.b + 4.0 * s, pw, ph);
     if r.b > mon.work.b {
         let up = anchor.t - 4.0 * s - ph;
         r = rect(r.l, if up >= mon.work.t { up } else { mon.work.b - ph }, pw, ph);
     }
-    let r = r.clamp_into(&mon.work.inset(4.0));
-    let view = MenuView { items, hot: None, done: Some(Box::new(done)), key_nav: false, has_marks };
+    let r = r.clamp_into(&room);
+    let view = MenuView { items, hot: None, done: Some(Box::new(done)), key_nav: false, shown: None, has_marks };
     let o = Opts { activate: true, round: true, backdrop: Backdrop::Acrylic, exclude: crate::record::active(), ..Opts::popup(r) };
     if let Err(e) = window::open(o, Box::new(view)) {
         crate::log!("menu: {e}");
@@ -131,7 +135,6 @@ impl View for MenuView {
         let th = ui.th;
         let alpha = if th.dark { 0.78 } else { 0.82 };
         ui.c.clear(th.popover.alpha(if super::window::has_backdrop() { alpha } else { 1.0 }));
-        let mut y = PAD;
         let usable = |i: &MenuItem| !i.disabled && !i.sep;
         let n = self.items.len();
         for (vk, dir) in [(VK_DOWN, 1isize), (VK_UP, -1)] {
@@ -159,6 +162,35 @@ impl View for MenuView {
             }
         }
         ui.m.kb = self.hot.map(|h| idn("mi", h));
+        let size = ui.size;
+        if let Some(h) = self.hot.filter(|h| self.key_nav && *h != self.shown.unwrap_or(n)) {
+            let t: f32 = self.items[..h].iter().map(|i| i.height()).sum();
+            let at = *ui.m.scroll.get(&id("menu")).unwrap_or(&0.0);
+            // The entry and a part of the entry beside it are in the window.
+            let low = t + self.items[h].height() + PAD * 2.0 + 16.0 - size.h();
+            ui.m.scroll.insert(id("menu"), at.clamp(low, (t - 16.0).max(low)).max(0.0));
+            self.shown = self.hot;
+        }
+        let mut pick = None;
+        ui.scroll_area(id("menu"), size, |ui, top| {
+            pick = self.list(ui, top + PAD);
+            self.items.iter().map(|i| i.height()).sum::<f32>() + PAD * 2.0
+        });
+        if ui.key(VK_ESCAPE, "") {
+            ui.close = true;
+        }
+        if let Some(p) = pick {
+            self.finish(Some(p));
+            ui.close = true;
+        }
+    }
+}
+
+impl MenuView {
+    /// Draws the entries. The result is the entry that the user selects.
+    fn list(&mut self, ui: &mut Ui, mut y: f32) -> Option<usize> {
+        let th = ui.th;
+        let usable = |i: &MenuItem| !i.disabled && !i.sep;
         let mut pick = None;
         for (k, it) in self.items.iter().enumerate() {
             let r = rect(PAD, y, ui.size.w() - PAD * 2.0, it.height());
@@ -210,12 +242,6 @@ impl View for MenuView {
                 pick = Some(k);
             }
         }
-        if ui.key(VK_ESCAPE, "") {
-            ui.close = true;
-        }
-        if let Some(p) = pick {
-            self.finish(Some(p));
-            ui.close = true;
-        }
+        pick
     }
 }
