@@ -9,7 +9,7 @@ use crate::capture::stream::{read_texture, texture};
 use crate::gfx::*;
 use crate::lang::tr;
 use crate::record::audio::to_i16;
-use crate::record::encode::{fit_size, Mp4, Spec, AAC_RATE, RATE, SEC};
+use crate::record::encode::{fit, fit_size, Mp4, Spec, AAC_RATE, RATE, SEC};
 use crate::record::gif::GifWriter;
 use std::cell::Cell;
 use std::fs::File;
@@ -36,7 +36,14 @@ pub struct Format {
 /// The size of the output for a format.
 pub fn output_size(src: &Source, p: &Project, f: &Format) -> (u32, u32) {
     let pl = placement(src, p);
-    fit_size(pl.w, pl.h, f.height)
+    // A GIF has no limit for the pictures in a second.
+    fit_size(pl.w, pl.h, f.height, if f.gif { 1 } else { f.fps })
+}
+
+/// Whether the encoder accepts more than 60 pictures in a second for the video.
+pub fn fast(src: &Source, p: &Project, height: u32) -> bool {
+    let pl = placement(src, p);
+    fit(pl.w, pl.h, height, 120).2 > 60
 }
 
 /// The progress of a running export.

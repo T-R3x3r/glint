@@ -39,6 +39,12 @@ pub fn text_fits(text: &str, over: f32) {
     }
 }
 
+/// The time between two searches for old captures: `GLINT_TIDY=2` for two seconds.
+pub fn tidy_time() -> Option<std::time::Duration> {
+    let secs = std::env::var("GLINT_TIDY").ok().filter(|_| headless())?;
+    secs.parse().ok().map(std::time::Duration::from_secs)
+}
+
 /// The answer to a dialog in a headless test, because a dialog of Windows would be visible.
 /// `GLINT_ANSWER=yes` selects the action, and all else cancels it.
 pub fn answer(title: &str, text: &str) -> Option<bool> {

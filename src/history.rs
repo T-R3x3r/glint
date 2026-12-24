@@ -184,18 +184,18 @@ pub fn of_file(p: &Path) -> Option<Entry> {
     load(&d.file_name()?.to_string_lossy())
 }
 
-/// Deletes entries that are older than the limit in the settings, and leftovers of
-/// interrupted exports. No other window or task may use the history at this time.
-pub fn clean() {
+/// The entries that are older than the limit in the settings.
+pub fn old() -> Vec<Entry> {
     let days = crate::settings::get().history_days as u64;
     // Without a history, the files stay for some hours, because the clipboard can point to them.
     let keep = if days == 0 { 6 * 3_600_000 } else { days * 86_400_000 };
     let limit = crate::util::unix_ms().saturating_sub(keep);
-    for e in list() {
-        if e.created < limit {
-            e.delete();
-        }
-    }
+    list().into_iter().filter(|e| e.created < limit).collect()
+}
+
+/// Deletes the leftovers of interrupted exports. No other window or task may use the history
+/// at this time.
+pub fn clean() {
     let day = std::time::Duration::from_secs(24 * 3600);
     let old = |p: &Path| p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > day));
     for d in std::fs::read_dir(root()).into_iter().flatten().flatten() {

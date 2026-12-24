@@ -633,14 +633,16 @@ impl State {
         self.map_all(m);
     }
     /// Scales the document so that the visible area gets the given width.
-    pub fn resize(&mut self, w: f32) {
-        let k = w / self.doc.area.w().max(1.0);
-        let (nw, nh) = ((self.base.w as f32 * k).round().max(1.0), (self.base.h as f32 * k).round().max(1.0));
+    pub fn resize(&mut self, w: f32, h: f32) {
+        let (kx, ky) = (w / self.doc.area.w().max(1.0), h / self.doc.area.h().max(1.0));
+        let (nw, nh) = ((self.base.w as f32 * kx).round().max(1.0), (self.base.h as f32 * ky).round().max(1.0));
         let m = Map::Scale(nw / self.base.w as f32, nh / self.base.h as f32);
+        let plain = self.doc.core == self.doc.area;
         self.base = self.base.resize(nw as u32, nh as u32);
         self.map_all(m);
-        self.doc.area = self.doc.area.round();
-        self.doc.core = self.doc.core.round();
+        let a = self.doc.area.round();
+        self.doc.area = rect(a.l, a.t, w, h);
+        self.doc.core = if plain { self.doc.area } else { self.doc.core.round() };
         self.doc.cut = self.doc.cut.map(|c| c.round());
     }
     /// Adds a picture next to the visible area and enlarges the area.

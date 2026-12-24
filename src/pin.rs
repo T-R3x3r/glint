@@ -74,6 +74,10 @@ pub fn separate(path: &Path) {
         });
     });
 }
+/// Whether a pin shows the capture in this folder.
+pub fn shows(dir: &Path) -> bool {
+    window::all().iter().any(|w| w.with::<Pin, _>(|p| p.path.as_ref().is_some_and(|p| p.starts_with(dir))) == Some(true))
+}
 fn each(f: impl Fn(&Win)) {
     for w in window::all().iter().filter(|w| w.is::<Pin>()) {
         f(w);
@@ -120,6 +124,10 @@ impl Pin {
             }
             toast::show("lock", tr("Pin locked"), tr("Clicks now go to the window below. Unlock it from the tray menu."));
         });
+    }
+    /// The file of the capture. The user can delete it from the history while the pin is open.
+    fn file(&self) -> Option<PathBuf> {
+        self.path.clone().filter(|p| p.exists())
     }
     fn save(&self) -> Result<PathBuf, String> {
         if let Some(mut e) = self.path.as_ref().and_then(|p| history::of_file(p)) {
@@ -189,7 +197,7 @@ impl Pin {
     /// Drags the picture as a file into another app.
     fn drag_out(&mut self, ui: &mut Ui) {
         ui.m.active = None;
-        let (win, img, path) = (ui.win, self.img.clone(), self.path.clone());
+        let (win, img, path) = (ui.win, self.img.clone(), self.file());
         ui.defer(move || {
             let p = match path.filter(|p| p.exists()) {
                 Some(p) => p,
@@ -278,7 +286,7 @@ impl Pin {
         }
         match pick {
             Some(0) => {
-                if clipboard::copy_image(&self.img, None, self.path.as_deref()) {
+                if clipboard::copy_image(&self.img, None, self.file().as_deref()) {
                     ui.defer(|| toast::show("check", tr("Copied to clipboard"), ""));
                 }
             }
@@ -291,7 +299,7 @@ impl Pin {
                 });
             }
             Some(2) => {
-                let (img, p) = (self.img.clone(), self.path.clone());
+                let (img, p) = (self.img.clone(), self.file());
                 self.closing = true;
                 ui.defer(move || match p.as_ref().and_then(|p| history::of_file(p)) {
                     Some(e) => annotate::open_entry(e, None),

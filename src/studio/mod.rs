@@ -2,7 +2,7 @@
 
 mod cursor;
 pub mod decode;
-mod editor;
+pub mod editor;
 mod export;
 pub mod film;
 mod motion;
@@ -240,12 +240,12 @@ fn gif_to_video(p: &Path, to: &Path) -> Result<(), String> {
     use windows::Win32::Graphics::Direct3D11::*;
     let err = |e: windows::core::Error| e.message().to_string();
     let mut d = film::Pages::open(p)?;
-    let (ow, oh) = crate::record::encode::fit_size(d.w as f32, d.h as f32, 0);
+    const FPS: u32 = 50;
+    let (ow, oh) = crate::record::encode::fit_size(d.w as f32, d.h as f32, 0, FPS);
     let g = Gfx::new().map_err(err)?;
     let c = Canvas::new(&g).map_err(err)?;
     let tex = texture(&g, ow, oh, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).map_err(err)?;
     let bmp = c.surface_bitmap(&tex.cast().map_err(err)?, true).map_err(err)?;
-    const FPS: u32 = 50;
     let mut m = Mp4::create(&g, to, Spec { w: ow, h: oh, fps: FPS, channels: 0, tracks: 1, quality: 90, live: false }).map_err(err)?;
     let (mut n, mut end) = (0i64, 0i64);
     while let Some((img, delay)) = d.next()? {

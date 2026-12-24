@@ -26,6 +26,10 @@ struct Strip {
     dragged: bool,
 }
 
+pub fn is_open() -> bool {
+    window::find::<Strip>().is_some()
+}
+
 pub fn toggle() {
     if let Some(w) = window::find::<Strip>() {
         w.with::<Strip, _>(|s| s.leave = true);

@@ -355,7 +355,10 @@ impl Studio {
         if self.gif {
             Format { gif: true, height: s.exp_gif_height, fps: s.gif_fps, quality: (s.gif_quality * 100.0) as u32 }
         } else {
-            let fps = if self.src.raw { s.exp_fps } else { s.exp_fps.min(self.src.fps.round().max(10.0) as u32) };
+            let mut fps = if self.src.raw { s.exp_fps } else { s.exp_fps.min(self.src.fps.round().max(10.0) as u32) };
+            if fps > 60 && !export::fast(&self.src, &self.p, s.exp_height) {
+                fps = 60;
+            }
             Format { gif: false, height: s.exp_height, fps, quality: s.exp_quality }
         }
     }
@@ -1062,8 +1065,8 @@ impl Studio {
 
             label(ui, y, tr("Frame rate"));
             let list: &[u32] = match f.gif {
-                true => &[10, 15, 20, 25, 33, 50],
-                false if self.src.fps > 90.0 => &[120, 60, 30, 24],
+                true => &crate::record::GIF_RATES,
+                false if self.src.fps > 90.0 && export::fast(&self.src, &self.p, f.height) => &[120, 60, 30, 24],
                 false => &[60, 30, 24],
             };
             let names: Vec<String> = list.iter().map(|n| format!("{n} FPS")).collect();

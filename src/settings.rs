@@ -375,6 +375,9 @@ pub fn reload() -> Arc<Settings> {
         }),
         Err(_) => Settings::default(),
     };
+    let mut s = s;
+    // The menus show only these rates, thus another number in the file changes to the nearest one.
+    s.gif_fps = crate::record::GIF_RATES.into_iter().min_by_key(|r| r.abs_diff(s.gif_fps)).unwrap_or(15);
     let s = Arc::new(s);
     *CURRENT.write().unwrap() = Some(s.clone());
     crate::lang::set(&s.language);

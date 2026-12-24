@@ -335,7 +335,7 @@ impl Editor {
         cancel |= btn(ui, "crop-cancel", tr("Cancel"), Kind::Normal);
         if btn(ui, "crop-revert", tr("Revert to Original"), Kind::Normal) {
             c.r = self.st.base.rect();
-            c.ratio = 0;
+            (c.ratio, c.portrait) = (0, false);
             self.prepare_crop(&mut c);
         }
         let mut x = 14.0;
@@ -343,9 +343,11 @@ impl Editor {
         ui.icon_button(id("crop"), rect(x, cy - 16.0, 38.0, 32.0), ib("crop", "").on(true).size(17.0));
         x += 50.0;
         let names: Vec<&str> = RATIOS.iter().map(|r| tr(r.0)).collect();
+        // "4:3" becomes "3:4" when the user exchanges the width and the height.
+        let turned = names[c.ratio].split_once(':').filter(|_| c.portrait && c.ratio > 2).map(|(a, b)| format!("{b}:{a}"));
         ui.name_next(tr("Aspect ratio"));
-        if let Some(n) = ui.dropdown(id("crop-ratio"), rect(x, cy - 16.0, 126.0, 32.0), names[c.ratio], &names, Some(c.ratio)) {
-            c.ratio = n;
+        if let Some(n) = ui.dropdown(id("crop-ratio"), rect(x, cy - 16.0, 126.0, 32.0), turned.as_deref().unwrap_or(names[c.ratio]), &names, Some(c.ratio)) {
+            (c.ratio, c.portrait) = (n, false);
             if let Some(q) = self.crop_ratio(&c) {
                 let b = c.r;
                 let (w, h) = if b.w() / b.h() > q { (b.h() * q, b.h()) } else { (b.w(), b.w() / q) };
@@ -365,7 +367,7 @@ impl Editor {
         let (ch2, sh, _) = ui.text_field(id("crop-h"), hf, &mut c.fields.1, "", Some(st));
         let sw_r = rect(wf.r, cy - 16.0, 28.0, 32.0);
         if ui.icon_button(id("crop-swap"), sw_r, ib("arrow-left-right", tr("Swap width and height")).size(14.0)).clicked {
-            c.portrait = !c.portrait;
+            c.portrait = !c.portrait && c.ratio > 0;
             c.r = Rect::centered(c.r.center(), c.r.h(), c.r.w()).round();
         }
         if cw2 || ch2 {

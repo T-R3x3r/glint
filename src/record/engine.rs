@@ -339,7 +339,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     let mut cam_file = None;
     let mut wavs: Vec<Wav> = vec![];
     if studio {
-        let (w, h) = super::encode::fit_size(cfg.area.w(), cfg.area.h(), 0);
+        let (w, h) = super::encode::fit_size(cfg.area.w(), cfg.area.h(), 0, cfg.fps);
         let p = Plate::new(&g, &c, w, h).map_err(e)?;
         let s = Spec { w, h, channels: 0, quality: 82, ..spec };
         raw = Some((Mp4::create(&g, &cfg.studio.join("screen.mp4"), s).map_err(e)?, p));
@@ -373,7 +373,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         *sh.cam_frame.lock().unwrap() = cam.frame();
         if studio {
             if let Some(f) = cam.frame() {
-                let (w, h) = super::encode::fit_size(f.w as f32, f.h as f32, 0);
+                let (w, h) = super::encode::fit_size(f.w as f32, f.h as f32, 0, 30);
                 let p = Plate::new(&g, &c, w, h).map_err(e)?;
                 let s = Spec { w, h, fps: 30, channels: 0, tracks: 1, quality: 80, live: true };
                 cam_file = Some((Mp4::create(&g, &cfg.studio.join("camera.mp4"), s).map_err(e)?, p, -1i64));
@@ -609,8 +609,8 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
                 Sink::Gif(tx, _) => {
                     if draw {
                         let i = read_texture(&g, &main.tex, main.w, main.h).map_err(e)?;
-                        // A full queue means that this picture is skipped.
-                        let _ = tx.try_send((Some(i), ft as f64 / SEC as f64));
+                        // A full queue skips this picture. The next one then comes also without a change.
+                        dirty = tx.try_send((Some(i), ft as f64 / SEC as f64)).is_err();
                     }
                 }
             }
@@ -666,6 +666,10 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     match sink {
         Sink::Video(m) => m.finish()?,
         Sink::Gif(tx, j) => {
+            if dirty && last >= 0 {
+                let i = read_texture(&g, &main.tex, main.w, main.h).map_err(e)?;
+                let _ = tx.send((Some(i), last as f64 / cfg.fps as f64));
+            }
             let _ = tx.send((None, total as f64 / SEC as f64));
             drop(tx);
             j.join().map_err(|_| tr("The GIF could not be written.").to_string())??;

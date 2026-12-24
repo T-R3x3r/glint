@@ -456,7 +456,7 @@ impl Card {
             Act::Scale => {
                 let mut e = self.e.clone();
                 let k = std::mem::replace(&mut e.scale, 1.0);
-                ui.defer(move || annotate::change_entry(e, |s| s.resize((s.doc.area.w() / k).round())));
+                ui.defer(move || annotate::change_entry(e, |s| s.resize((s.doc.area.w() / k).round(), (s.doc.area.h() / k).round())));
             }
             Act::Copy => self.act_copy(ui, true),
             Act::CopyText => {

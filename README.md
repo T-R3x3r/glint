@@ -12,7 +12,10 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
 - **Light in the background.** The tray process has 1.7 MB of private memory and uses no CPU time.
 - **Instant.** The overlay is on the screen 15 to 40 ms after you press the key, or 70 ms after a
   long break.
-- **One file.** `glint.exe` has about 6 MB and needs no runtime.
+- **One file.** `glint.exe` has about 7 MB and needs no runtime.
+- **At home in Windows 11.** Mica, the Fluent icons, your accent color, and light or dark mode.
+- **English, German, French and Spanish.** Glint uses the display language of Windows, or the
+  language that you select in *Settings > General*.
 
 ## What it does
 
@@ -61,7 +64,8 @@ shortcut that you can change.
 
 ![The recording controls](docs/recording.webp)
 
-MP4 with up to 120 frames per second, or GIF. System sound, microphone, camera, highlighted
+MP4 with up to 120 frames per second, or GIF. H.264 has limits: an area larger than 2560 × 1600
+uses up to 60 frames, and an area larger than 3840 × 2160 is made a little smaller. System sound, microphone, camera, highlighted
 clicks, keystrokes, countdown, pause, restart, and Do Not Disturb during the recording. The
 encoder of your graphics card does the work. The microphone and the system sound can go to
 separate audio tracks.
@@ -168,11 +172,13 @@ minute, and the first capture takes about 0.3 s.
 | `src/annotate` | Annotation editor |
 | `src/record` | Screen, sound, camera, MP4 and GIF |
 | `src/studio` | Video editor and export |
+| `src/lang` | The texts in German, French and Spanish. A new language needs one more file |
 | `tests/ui` | A synthetic desktop and scripts that drive the real interface without a visible window |
 
 ```
 cargo test
 bash tests/ui/smoke.sh      # Git Bash, needs a release build
+bash tests/ui/pictures.sh   # makes the pictures of this page
 ```
 
 ## License

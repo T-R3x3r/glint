@@ -829,9 +829,10 @@ impl Prefs {
         f.gap();
 
         f.head(ui, "GIF", "");
-        let fps = [8, 10, 15, 20, 25, 30];
+        let fps = record::GIF_RATES;
         let cur = fps.iter().position(|s| *s == self.s.gif_fps).unwrap_or(2);
-        if let Some(n) = select(ui, f, "gif-fps", tr("Frame rate"), "", &[tr("8 fps"), tr("10 fps"), tr("15 fps"), tr("20 fps"), tr("25 fps"), tr("30 fps")], cur) {
+        let names = fps.map(|n| format!("{n} fps"));
+        if let Some(n) = select(ui, f, "gif-fps", tr("Frame rate"), "", &names.each_ref().map(|s| s.as_str()), cur) {
             self.s.gif_fps = fps[n];
         }
         let ws = [480, 640, 800, 1080, 1280, 0];
@@ -979,7 +980,11 @@ impl Prefs {
             let h = ui.win;
             ui.defer(move || {
                 if util::confirm(h, tr("Clear the capture history"), tr("Delete all captures in the history?\n\nFiles that you saved in other folders stay."), tr("Delete")) {
-                    history::list().iter().for_each(|e| e.delete());
+                    // An open editor still needs its files.
+                    history::list().iter().filter(|e| !crate::worker::in_editor(&e.id)).for_each(|e| {
+                        crate::quick::close_id(&e.id);
+                        e.delete();
+                    });
                     if let Some(w) = window::get(h) {
                         w.with::<Prefs, _>(|p| p.history_size = None);
                         w.invalidate();

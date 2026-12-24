@@ -68,6 +68,8 @@ g "ocr?path=$HERE/screen/percent.png"; sleep 2
 check "text recognition reads percent values" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep "CPU 7% Memory 48% Disk 100%" | grep "Save 50% off today, 25% on" | grep -q "Order 5096 has"'
 g "ocr?path=$HERE/screen/cells.png"; sleep 2
 check "text recognition keeps a zero or a dash that is alone in a cell" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "Berlin\t3\t0\t8\t48%\r\nHamburg\t0\t9\t7\t100%\r\nMunich\t1\t9\t0\t7.5%\r\nCologne\t4\t—\t3\t0%"'
+g "ocr?path=$HERE/screen/digits.png"; sleep 2
+check "text recognition keeps each digit of a table" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -qF "Bremen\t0\t0\t4\t6\t4\r\nHamburg\t5\t3\t9\t1\t7\r\nLeipzig\t9\t0\t4\t8\t1\r\nDresden\t0\t4\t6\t3\t6\r\nBerlin\t3\t0\t8\t2\t0\r\nMainz\t9\t2\t0\t0\t0"'
 g "pin?path=$(cygpath -w "$HERE/screen/code.png")"; sleep 1.2
 check "a command can have a Windows path" 'wins | grep -q "Glint Pin"'
 key "Glint Pin" Esc

@@ -436,14 +436,54 @@ fn to_nv12(img: &Image, out: &mut [u8]) {
     }
 }
 
-/// The closest size that the encoder accepts.
-pub fn fit_size(w: f32, h: f32, max_h: u32) -> (u32, u32) {
+/// The closest size that the encoder accepts at this number of pictures in a second.
+pub fn fit_size(w: f32, h: f32, max_h: u32, fps: u32) -> (u32, u32) {
     let mut k = 1.0f32;
     if max_h > 0 {
         k = k.min(max_h as f32 / h.min(w).max(1.0)).min(1.0);
     }
     // H.264 encoders accept at most 4096 pixels for each side.
     k = k.min(4096.0 / w).min(4096.0 / h).min(1.0);
-    let even = |v: f32| ((v * k / 2.0).round() as u32 * 2).clamp(64, 4096);
-    (even(w), even(h))
+    // Level 5.2 limits the number of blocks with 16 x 16 pixels in a picture and in a second.
+    let limit = 36_864.min(2_073_600 / fps.max(1));
+    loop {
+        let even = |v: f32| ((v * k / 2.0).round() as u32 * 2).clamp(64, 4096);
+        let (w, h) = (even(w), even(h));
+        let blocks = w.div_ceil(16) * h.div_ceil(16);
+        if blocks <= limit {
+            return (w, h);
+        }
+        k *= (limit as f32 / blocks as f32).sqrt().min(0.999);
+    }
+}
+
+/// The size and the frame rate that the encoder accepts. A large picture keeps its size, and
+/// rates above 60 decrease to 60.
+pub fn fit(w: f32, h: f32, max_h: u32, fps: u32) -> (u32, u32, u32) {
+    let (fast, slow) = (fit_size(w, h, max_h, fps), fit_size(w, h, max_h, fps.min(60)));
+    let fps = if fast == slow { fps } else { fps.min(60) };
+    (slow.0, slow.1, fps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_that_h264_permits() {
+        assert_eq!(fit(1920.0, 1080.0, 0, 120), (1920, 1080, 120));
+        assert_eq!(fit(2560.0, 1600.0, 0, 120), (2560, 1600, 120));
+        assert_eq!(fit(3840.0, 2160.0, 0, 60), (3840, 2160, 60));
+        assert_eq!(fit(3840.0, 2160.0, 0, 120), (3840, 2160, 60));
+        assert_eq!(fit(3840.0, 2160.0, 1080, 120), (1920, 1080, 120));
+        assert_eq!(fit(3840.0, 2400.0, 0, 30), (3840, 2400, 30));
+        for (w, h) in [(3840.0, 2400.0), (5120.0, 2880.0), (7680.0, 4320.0), (4096.0, 2304.0), (2160.0, 5120.0), (4096.0, 4096.0), (9000.0, 100.0)] {
+            for fps in [15, 30, 50, 60, 120] {
+                let (a, b, f) = fit(w, h, 0, fps);
+                let blocks = a.div_ceil(16) * b.div_ceil(16);
+                assert!(blocks <= 36_864 && blocks * f <= 2_073_600, "{w} x {h}: {a} x {b} at {f}");
+                assert!(b == 64 || (a as f32 / b as f32 - w / h).abs() < 0.01 * w / h, "{w} x {h}: {a} x {b}");
+            }
+        }
+    }
 }

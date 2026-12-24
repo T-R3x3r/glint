@@ -390,9 +390,15 @@ impl Editor {
     }
     /// Changes the style of the selection and the default for new objects.
     fn set_style(&mut self, n: u32) {
+        // The styles of the first object do not exist for other kinds of objects.
+        let first = self.sel.first().and_then(|i| self.st.obj(*i)).map(|o| std::mem::discriminant(&o.shape));
         for id in self.sel.clone().into_iter().chain(self.edit) {
+            let Some(o) = self.st.obj_mut(id) else { continue };
+            if first.is_some_and(|f| f != std::mem::discriminant(&o.shape)) {
+                continue;
+            }
             self.refit.push(id);
-            match self.st.obj_mut(id).map(|o| &mut o.shape) {
+            match Some(&mut o.shape) {
                 Some(Shape::Arrow { style, .. } | Shape::Text { style, .. } | Shape::Counter { style, .. }) => *style = n,
                 Some(Shape::Redact { mode, .. }) => *mode = REDACTS[n as usize].0,
                 Some(Shape::Spotlight { ellipse, .. }) => *ellipse = n == 1,
@@ -912,11 +918,13 @@ impl Editor {
                     }
                     let ok = ui.button(id("resize-ok"), rect(b.l, b.b - 30.0, b.w(), 30.0), tr("Resize"), Kind::Primary).clicked;
                     if ok || s1 || s2 {
-                        apply = Some(w.trim().parse::<f32>().unwrap_or(0.0));
+                        let size = |s: &str| s.trim().parse::<f32>().unwrap_or(0.0).round();
+                        apply = Some((size(w), size(h)));
                     }
                 });
-                if let Some(v) = apply.filter(|v| (1.0..=20000.0).contains(v)) {
-                    self.st.resize(v);
+                let fits = |v: f32| (1.0..=20000.0).contains(&v);
+                if let Some((w, h)) = apply.filter(|v| fits(v.0) && fits(v.1)) {
+                    self.st.resize(w, h);
                     self.fit = true;
                 }
                 apply.is_none() && !esc && !(ui.pressed_outside(r) && !a.contains(ui.i.mouse))

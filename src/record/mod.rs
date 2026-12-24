@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 /// The frame rates for a video.
 pub const FRAME_RATES: [u32; 5] = [15, 24, 30, 60, 120];
+/// The frame rates that the user can select for a GIF.
+pub const GIF_RATES: [u32; 7] = [8, 10, 15, 20, 25, 30, 50];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -98,17 +100,23 @@ pub fn start(area: Rect, kind: Kind) {
     if s.rec_1x && kind != Kind::Gif {
         size = size.scale(1.0 / m.scale);
     }
-    let out = if kind == Kind::Gif {
+    let (out, fps) = if kind == Kind::Gif {
         let w = if s.gif_width == 0 { size.w() } else { size.w().min(s.gif_width as f32) };
-        ((w.round() as u32).max(16), ((size.h() * w / size.w()).round() as u32).max(16))
+        (((w.round() as u32).max(16), ((size.h() * w / size.w()).round() as u32).max(16)), s.gif_fps.clamp(5, 50))
     } else {
-        encode::fit_size(size.w(), size.h(), s.rec_max_h)
+        let mut fps = s.rec_fps.clamp(10, 120);
+        if kind == Kind::Studio {
+            // The file for the editor always has the full size.
+            fps = encode::fit(area.w(), area.h(), 0, fps).2;
+        }
+        let (w, h, fps) = encode::fit(size.w(), size.h(), s.rec_max_h, fps);
+        ((w, h), fps)
     };
     let cfg = Config {
         area,
         scale: m.scale,
         out,
-        fps: if kind == Kind::Gif { s.gif_fps.clamp(5, 50) } else { s.rec_fps.clamp(10, 120) },
+        fps,
         kind,
         file: e.path(),
         studio: e.studio_dir(),

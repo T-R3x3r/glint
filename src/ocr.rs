@@ -370,18 +370,33 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
     let near = |a: f32, b: f32| (a - b).abs() < h * 0.35;
     let column = |a: &Rect, b: &Rect| !near(a.center().y, b.center().y) && (near(a.l, b.l) || near(a.r, b.r) || near(a.center().x, b.center().x));
     let mut cells: Vec<Rect> = vec![];
-    for r in unread(img, found, true).into_iter().filter_map(|r| refine::sharp(img, r)) {
-        if !cells.iter().any(|c| c.intersects(&r)) {
+    for r in unread(img, found, true) {
+        // The lines between the rows of a table are not a part of the text.
+        let Some(r) = refine::sharp(img, r.inset2(0.0, h * 0.4)) else { continue };
+        if r.w() <= h * 1.2 && !cells.iter().any(|c| c.intersects(&r)) {
             cells.push(r);
         }
     }
     let letters = |l: &Line| l.text.chars().filter(|c| c.is_alphabetic()).count();
     let digits = |l: &Line| l.text.contains(|c: char| c.is_ascii_digit());
+    // A zero that is alone looks like the letter. The other cells of its column decide.
+    let zeros = |found: &mut Vec<Line>| {
+        let alone = |l: &Line| !l.code && matches!(l.text.as_str(), "O" | "o");
+        for i in (0..found.len()).filter(|i| alone(&found[*i])).collect::<Vec<_>>() {
+            let others = || found.iter().filter(|l| !l.code && !alone(l) && column(&l.rect, &found[i].rect));
+            if others().any(|l| digits(l) && letters(l) == 0) && !others().any(|l| l.text.chars().count() < 3 && letters(l) > 0) {
+                found[i].text = "0".into();
+            }
+        }
+    };
+    zeros(found);
     let mut new = vec![];
     for r in &cells {
         let mut known: Vec<&Line> = found.iter().filter(|l| !l.code && column(&l.rect, r)).collect();
+        // The base line of one character is not certain. Longer texts come first.
         let row = found.iter().filter(|l| !l.code && near(l.rect.center().y, r.center().y));
-        let Some(row) = row.min_by(|a, b| (a.rect.center().x - r.center().x).abs().total_cmp(&(b.rect.center().x - r.center().x).abs())) else { continue };
+        let far = |l: &Line| (l.text.chars().count() < 2, (l.rect.center().x - r.center().x).abs());
+        let Some(row) = row.min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal)) else { continue };
         let others = cells.iter().filter(|c| column(c, r) && near(c.h(), r.h())).count();
         if known.len() + others < 2 || new.len() > 60 {
             continue;
@@ -393,8 +408,8 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
             if r.w() > h * 0.7 { "\u{2014}" } else { "-" }.to_string()
         } else {
             // Icons are higher or lower than the letters of their row.
-            let base = refine::base(img, row.rect);
             let Some(ink) = refine::sharp(img, row.rect) else { continue };
+            let base = if row.text.len() == 1 && digits(row) { ink.b } else { refine::base(img, row.rect) };
             if (r.b - base).abs() > (h * 0.08).max(1.2) || r.t < ink.t - (h * 0.06).max(1.2) {
                 continue;
             }
@@ -441,6 +456,7 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
         }
     }
     found.extend(new);
+    zeros(found);
     Ok(())
 }
 
@@ -492,7 +508,8 @@ fn unread(img: &Image, lines: &[Line], small: bool) -> Vec<Rect> {
             }
         }
         let r = Rect { l: b.0 as f32 * c, t: b.1 as f32 * c, r: (b.2 + 1) as f32 * c, b: (b.3 + 1) as f32 * c };
-        let fits = if small { r.w() <= h * 1.2 && r.h() < h * 1.8 } else { n > 5 && r.h() > h * 0.5 && r.h() < h * 5.0 && r.w() > h * 1.2 };
+        // The squares are larger than the ink in them.
+        let fits = if small { r.w() <= h * 1.2 + c * 2.0 && r.h() < h * 1.8 } else { n > 5 && r.h() > h * 0.5 && r.h() < h * 5.0 && r.w() > h * 1.2 };
         if fits {
             found.push(r.inset2(-h * 0.6, -h * 0.4).intersect(&rect(0.0, 0.0, img.w as f32, img.h as f32)));
         }

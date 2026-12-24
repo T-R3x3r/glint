@@ -96,6 +96,13 @@ pub fn main(first: &str) {
         std::thread::sleep(Duration::from_secs(4));
         history::clean();
         util::clean_temp(false);
+        loop {
+            let old = history::old();
+            if !old.is_empty() {
+                app::post(move || old.iter().filter(|e| !in_use(e)).for_each(|e| e.delete()));
+            }
+            std::thread::sleep(testing::tidy_time().unwrap_or(Duration::from_secs(3600)));
+        }
     });
     app::run();
     // The views use thread data. They must end before the system removes that data.
@@ -110,6 +117,15 @@ pub fn main(first: &str) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Whether an editor has this entry of the history open.
+pub fn in_editor(id: &str) -> bool {
+    annotate::editor::find_open(id).is_some() || studio::editor::find_open(id).is_some()
+}
+/// Whether a window shows this entry of the history.
+fn in_use(e: &history::Entry) -> bool {
+    in_editor(&e.id) || quick::shows(&e.id) || pin::shows(&e.dir()) || strip::is_open()
 }
 
 /// Runs one command.

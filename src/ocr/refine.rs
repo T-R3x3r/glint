@@ -188,7 +188,12 @@ impl Ink {
             _ => 0.6,
         };
         // Without a tall letter, the word is only as high as an x or as the capital.
-        let after = from + (up * width * if tall { 1.0 } else { 1.48 }) as usize;
+        let mut after = from + (up * width * if tall { 1.0 } else { 1.48 }) as usize;
+        // A bold W is wider than that. The next letter comes after the first gap.
+        if !tall && (from + wide..=after).all(|x| x < cols.end && filled(&x)) {
+            let gap = (after..cols.end).find(|x| !filled(x));
+            after = gap.and_then(|g| (g..cols.end).find(filled)).unwrap_or(after);
+        }
         let (Some(a), Some(b)) = (self.extent(from..(from + wide).min(cols.end), rows.clone()), self.extent(after.min(cols.end)..cols.end, rows)) else { return w.text.clone() };
         let ratio = (self.base as f32 - a.0) / (self.base as f32 - b.0).max(1.0);
         // The usual heights are 0.5 for an x, 0.64 for a t and 0.72 for a capital or a k.
