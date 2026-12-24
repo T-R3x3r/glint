@@ -19,7 +19,7 @@ use crate::history::{self, Entry, Media};
 use crate::lang::tr;
 use crate::record::encode::{Mp4, Spec, SEC};
 use crate::record::events::Events;
-use crate::{app, clipboard, quick, settings, shot, toast, util};
+use crate::{app, clipboard, cloud, quick, settings, shot, toast, util};
 use decode::Reader;
 use export::{Format, Job};
 use project::{Clip, Project};
@@ -69,8 +69,8 @@ pub fn open_file(p: &Path) {
     load(e, p.to_path_buf(), p.to_path_buf());
 }
 
-/// Shows a card for a video or GIF file. The file itself does not change.
-pub fn add_to_overlay(p: &Path) {
+/// Shows a card for a video or GIF file, and can upload it. The file itself does not change.
+pub fn add_to_overlay(p: &Path, upload: bool) {
     let mut e = history::create(if is_gif(p) { Media::Gif } else { Media::Video });
     e.file = p.file_name().unwrap_or_default().to_string_lossy().to_string();
     e.title = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
@@ -92,6 +92,9 @@ pub fn add_to_overlay(p: &Path) {
                     e.save_thumb(&img);
                     e.save_meta();
                     quick::add(&e, &img, true);
+                    if upload {
+                        cloud::upload(&e, None);
+                    }
                 }
                 Err(m) => {
                     e.delete();
@@ -307,6 +310,8 @@ enum Then {
     Card,
     /// The same as `Card`, and the file goes to the clipboard.
     Copy,
+    /// The same as `Card`, and the file goes to the cloud.
+    Upload,
     /// The file goes to a path that the user selected.
     File(PathBuf),
 }
@@ -403,6 +408,9 @@ fn finish(o: Order, part: &Path, out: export::Out) -> Result<PathBuf, String> {
     let explicit = o.then == Then::Copy;
     if (explicit || settings::get().after_rec.copy) && clipboard::copy_files(&[e.path()]) && explicit {
         toast::show("check", tr("Copied to clipboard"), "");
+    }
+    if o.then == Then::Upload || settings::get().after_rec.upload && cloud::target().is_some() {
+        cloud::upload(&e, None);
     }
     Ok(to)
 }

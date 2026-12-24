@@ -23,6 +23,9 @@ circle-x dismiss_circle
 clipboard clipboard_paste
 clipboard-check clipboard_checkmark
 clock clock
+cloud cloud
+cloud-check cloud_checkmark
+cloud-up cloud_arrow_up
 copy copy
 corner-down-left arrow_enter_left
 crop crop

@@ -13,6 +13,7 @@ fn main() {
     for dll in [
         "d3d11", "d2d1", "dwrite", "dcomp", "dxgi", "mf", "mfplat", "mfreadwrite", "comdlg32", "gdi32",
         "dwmapi", "ole32", "oleaut32", "comctl32", "imm32", "propsys", "winmm", "psapi", "uxtheme", "avrt",
+        "winhttp", "ws2_32", "crypt32", "bcrypt",
     ] {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}.dll");
     }

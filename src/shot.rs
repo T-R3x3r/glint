@@ -5,7 +5,7 @@ use crate::gfx::*;
 use crate::history::{self, Entry, Media};
 use crate::lang::tr;
 use crate::settings::AfterCapture;
-use crate::{annotate, app, clipboard, files, pin, quick, settings, toast, util};
+use crate::{annotate, app, clipboard, cloud, files, pin, quick, settings, toast, util};
 use std::path::{Path, PathBuf};
 
 pub struct Shot {
@@ -31,15 +31,18 @@ pub struct Held {
 
 /// The steps for a capture. An explicit action replaces the steps from the settings.
 pub fn steps(action: Option<&str>, video: bool) -> AfterCapture {
-    let none = AfterCapture { overlay: false, copy: false, save: false, edit: false, pin: false };
+    let none = AfterCapture { overlay: false, copy: false, save: false, edit: false, pin: false, upload: false };
+    let own = |a: &AfterCapture| AfterCapture { upload: a.upload && cloud::target().is_some(), ..a.clone() };
     match action {
         Some("copy") => AfterCapture { copy: true, ..none },
         Some("save") => AfterCapture { save: true, ..none },
         Some("annotate" | "edit") => AfterCapture { edit: true, ..none },
         Some("pin") => AfterCapture { pin: true, ..none },
         Some("overlay") => AfterCapture { overlay: true, ..none },
-        _ if video => settings::get().after_rec.clone(),
-        _ => settings::get().after_shot.clone(),
+        // The card shows the progress and the link.
+        Some("upload") => AfterCapture { overlay: true, upload: true, ..none },
+        _ if video => own(&settings::get().after_rec),
+        _ => own(&settings::get().after_shot),
     }
 }
 
@@ -170,8 +173,15 @@ fn finish(mut e: Entry, img: Image, png: Vec<u8>, todo: AfterCapture) {
             Err(m) => toast::error(tr("The screenshot could not be saved"), &m),
         }
     }
+    end(e, &todo);
+}
+
+/// The last steps, which can use the new name of the capture.
+fn end(e: Entry, todo: &AfterCapture) {
     if settings::get().ask_name {
-        crate::prompt::rename(e, todo.copy);
+        crate::prompt::rename(e, todo.copy, todo.upload);
+    } else if todo.upload {
+        cloud::upload(&e, None);
     }
 }
 
@@ -196,9 +206,12 @@ pub fn deliver_recording(mut e: Entry, thumb: Image, todo: AfterCapture) {
         }
     }
     if todo.edit {
-        crate::studio::open_entry(e);
-    } else if settings::get().ask_name {
-        crate::prompt::rename(e, todo.copy);
+        crate::studio::open_entry(e.clone());
+        if todo.upload {
+            cloud::upload(&e, None);
+        }
+    } else {
+        end(e, &todo);
     }
 }
 

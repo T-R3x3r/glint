@@ -2,7 +2,7 @@
 # Makes the pictures of the README from the synthetic desktop. Needs a release build and Python
 # with Pillow.
 #
-#   bash tests/ui/pictures.sh [name ...]      # all-in-one annotate quick-access recording video-editor
+#   bash tests/ui/pictures.sh [name ...]      # all-in-one annotate quick-access cloud recording video-editor
 
 export OUT="${OUT:-$(cd "$(dirname "$0")/../.." && pwd -W)/target/ui}"
 export GLINT_DATA_DIR="$OUT/pictures"
@@ -67,6 +67,24 @@ P
 )
   rest "$H" 60 70
   keep quick-access
+fi
+
+if wanted cloud; then
+  export GLINT_CLOUD="http://127.0.0.1:47912"
+  python "$HERE/cloud.py" 47912 "$OUT/server" &
+  SERVER=$!
+  fresh '{"welcomed":true,"sounds":false,"cloud_keys":{"dropbox":"dbx-key","onedrive":"ms-id"}}'
+  for C in OneDrive Dropbox; do
+    g "settings?page=cloud"; sleep 1.5
+    press Settings "$C: Connect" 1
+    A=$(grep -o "test: open https://.*" "$GLINT_DATA_DIR/glint.log" | tail -1 | cut -c 20-)
+    curl -sL "$GLINT_CLOUD/$A" > /dev/null; sleep 1
+  done
+  g "capture-area?x=530&y=200&width=1300&height=920"; sleep 1.5
+  click "Quick Access" 210 143; sleep 5
+  rest Settings 700 20
+  keep cloud
+  quit; kill $SERVER; unset GLINT_CLOUD
 fi
 
 if wanted recording || wanted video-editor; then

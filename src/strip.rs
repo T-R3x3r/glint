@@ -5,7 +5,7 @@ use crate::history::{self, Entry, Media};
 use crate::lang::tr;
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
-use crate::{app, capture, clipboard, look, pin, quick, shot, toast, util};
+use crate::{app, capture, clipboard, cloud, look, pin, quick, shot, toast, util};
 use std::collections::HashMap;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -20,6 +20,8 @@ struct Strip {
     filter: usize,
     sel: usize,
     thumbs: HashMap<String, Option<Image>>,
+    /// The links of the uploaded captures that did not change since then.
+    links: HashMap<String, Option<cloud::Link>>,
     /// The screen content below the strip.
     behind: Option<Image>,
     leave: bool,
@@ -41,7 +43,7 @@ pub fn toggle() {
     let r = rect(m.rect.l, (m.rect.center().y - h / 2.0).round(), m.rect.w(), h);
     // The blur needs only a small copy of the screen.
     let behind = capture::screen(r, false).ok().map(|i| i.resize((i.w / 6).max(1), (i.h / 6).max(1)));
-    let s = Strip { all: history::list(), filter: 0, sel: 0, thumbs: HashMap::new(), behind, leave: false, dragged: false };
+    let s = Strip { all: history::list(), filter: 0, sel: 0, thumbs: HashMap::new(), links: HashMap::new(), behind, leave: false, dragged: false };
     let o = Opts { title: "Glint History".into(), activate: true, exclude: true, ..Opts::popup(r) };
     if let Err(e) = window::open(o, Box::new(s)) {
         crate::log!("history window: {e}");
@@ -119,6 +121,14 @@ impl Strip {
                     quick::close_id(&e.id);
                     e.trash();
                     toast::show("trash-2", tr("Moved to the Recycle Bin"), "");
+                });
+            }
+            8 => {
+                self.leave = true;
+                let link = self.links.get(&e.id).cloned().flatten();
+                ui.defer(move || match link {
+                    Some(l) if l.copy() => toast::show_long("cloud-check", tr("Link copied"), l.short()),
+                    _ => cloud::upload(&e, None),
                 });
             }
             _ => ui.defer(move || look::open(&e.path())),
@@ -309,15 +319,20 @@ impl View for Strip {
             c.text(&info, rect(full.w() * 0.2, top + CELL_H + 12.0, full.w() * 0.6, 20.0), &ts(12.0, white(0.66)).center());
             let y = top + CELL_H + 42.0;
             let image = e.media == Media::Image;
+            let load = || cloud::link(&e).filter(|l| l.1 && !l.0.url.is_empty()).map(|l| l.0);
+            let linked = self.links.entry(e.id.clone()).or_insert_with(load).is_some();
+            let up = if linked { ("link", tr("Copy link\tCtrl+U")) } else { ("cloud-up", tr("Upload and copy the link\tCtrl+U")) };
             let btns: Vec<(usize, &'static str, &'static str)> = vec![
                 (1, "copy", tr("Copy\tCtrl+C")),
                 (2, if image { "pencil" } else { "scissors" }, if image { tr("Annotate\tCtrl+E") } else { tr("Edit\tCtrl+E") }),
                 (3, "pin", tr("Pin to the Screen\tCtrl+P")),
                 (4, "download", tr("Save\tCtrl+S")),
+                (8, up.0, up.1),
                 (5, "folder-open", tr("Show in File Explorer")),
                 (6, "trash-2", tr("Delete\tDel")),
             ];
-            let btns: Vec<_> = btns.into_iter().filter(|b| b.0 != 3 || image).collect();
+            let cloud = linked || cloud::target().is_some();
+            let btns: Vec<_> = btns.into_iter().filter(|b| (b.0 != 3 || image) && (b.0 != 8 || cloud)).collect();
             let rw = (c.measure(tr("Restore"), &ts(14.0, Color::WHITE), 0.0).0.ceil() + 55.0).max(118.0);
             let total = rw + 14.0 + btns.len() as f32 * 42.0;
             let mut x = full.center().x - total / 2.0;
@@ -345,6 +360,7 @@ impl View for Strip {
                 (2, ui.key_ch('E', "c")),
                 (3, image && ui.key_ch('P', "c")),
                 (4, ui.key_ch('S', "c")),
+                (8, cloud && ui.key_ch('U', "c")),
                 (6, ui.key(VK_DELETE, "")),
                 (7, ui.key(VK_SPACE, "")),
             ] {

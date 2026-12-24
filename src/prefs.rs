@@ -2,6 +2,7 @@
 
 use crate::annotate::editor::{tool_key, TOOL_KEYS};
 use crate::annotate::picker::{panel, ColorPop, Pick};
+use crate::cloud::{self, Cloud};
 use crate::gfx::*;
 use crate::lang::{self, en, tr};
 use crate::settings::{self, Settings, ACTIONS};
@@ -18,10 +19,11 @@ const TOP: f32 = 48.0;
 const HEAD: f32 = 48.0;
 
 /// id, label and icon.
-const PAGES: [(&str, &str, &str); 9] = [
+const PAGES: [(&str, &str, &str); 10] = [
     ("general", en("General"), "settings"),
     ("shortcuts", en("Shortcuts"), "keyboard"),
     ("quick", en("Quick Access"), "gallery-horizontal-end"),
+    ("cloud", en("Cloud"), "cloud"),
     ("wallpaper", en("Wallpaper"), "image"),
     ("screenshots", en("Screenshots"), "camera"),
     ("recording", en("Screen Recording"), "video"),
@@ -66,6 +68,10 @@ struct Prefs {
     wall: Option<Image>,
     print_free: bool,
     history_size: Option<u64>,
+    /// The cloud whose fields are open, and the address of the server that the user types.
+    cloud_form: Option<Cloud>,
+    cloud_server: String,
+    cloud_wrong: bool,
 }
 
 pub fn open(page: &str) {
@@ -99,6 +105,9 @@ pub fn open(page: &str) {
         wall: background::desktop().map(|i| i.fit_within(520, 400)),
         print_free: install::print_screen_free(),
         history_size: None,
+        cloud_form: None,
+        cloud_server: String::new(),
+        cloud_wrong: false,
     };
     let o = Opts { min: (780, 480), ..Opts::app(tr("Glint Settings"), r.round()) };
     if let Err(e) = window::open(o, Box::new(p)) {
@@ -344,7 +353,7 @@ impl Prefs {
         f.gap();
 
         f.head(ui, tr("After Capture"), tr("What happens after a screenshot or a recording."));
-        let list = [
+        let mut list = vec![
             (tr("Show Quick Access Overlay"), true, true),
             (tr("Copy to clipboard"), true, true),
             (tr("Save to the export location"), true, true),
@@ -352,8 +361,11 @@ impl Prefs {
             (tr("Open Video Editor"), false, true),
             (tr("Pin to the screen"), true, false),
         ];
+        if cloud::target().is_some() {
+            list.push((tr("Upload to the cloud"), true, true));
+        }
         let mut hs = vec![36.0];
-        hs.extend([42.0; 6]);
+        hs.extend(vec![42.0; list.len()]);
         let r = f.table(ui, &hs);
         let st = ts(12.0, ui.th.text2);
         let col = |r: Rect, n: usize| rect(r.r - 208.0 + 108.0 * n as f32, r.t, 104.0, r.h());
@@ -370,8 +382,8 @@ impl Prefs {
                     continue;
                 }
                 let a = if k == 0 { &mut self.s.after_shot } else { &mut self.s.after_rec };
-                let v = [&mut a.overlay, &mut a.copy, &mut a.save, &mut a.edit, &mut a.pin];
-                let v = v.into_iter().nth([0, 1, 2, 3, 3, 4][i]).unwrap();
+                let v = [&mut a.overlay, &mut a.copy, &mut a.save, &mut a.edit, &mut a.pin, &mut a.upload];
+                let v = v.into_iter().nth([0, 1, 2, 3, 3, 4, 5][i]).unwrap();
                 ui.name_next(&format!("{name}, {}", [tr("Screenshot"), tr("Recording")][k]));
                 ui.checkbox(idn("after", i * 2 + k), Rect::centered(c, 18.0, 28.0), "", v);
             }
@@ -613,6 +625,198 @@ impl Prefs {
         );
         if let Some(n) = n {
             self.s.qa_ask_dest = n == 1;
+        }
+    }
+
+    fn cloud(&mut self, ui: &mut Ui, f: &mut Flow) {
+        f.head(ui, tr("Your Clouds"), tr("Glint sends a file only to your own account, and only when you upload it."));
+        let all = cloud::accounts();
+        for c in cloud::ALL {
+            self.cloud_row(ui, f, c, all.iter().find(|a| a.cloud == c));
+        }
+        f.gap();
+
+        f.head(ui, tr("Uploads"), "");
+        ui.enabled &= !all.is_empty();
+        let on = ui.enabled;
+        if all.len() > 1 {
+            let names: Vec<&str> = all.iter().map(|a| a.cloud.name()).collect();
+            let cur = all.iter().position(|a| Some(a.cloud) == cloud::target()).unwrap_or(0);
+            if let Some(n) = select(ui, f, "cloud-to", tr("Upload to"), "", &names, cur) {
+                self.s.cloud = all[n].cloud.key().into();
+            }
+        }
+        toggle(ui, f, "cloud-shot", tr("Upload each screenshot"), "", &mut self.s.after_shot.upload);
+        toggle(ui, f, "cloud-rec", tr("Upload each recording"), "", &mut self.s.after_rec.upload);
+        toggle(ui, f, "cloud-link", tr("Create a link"), tr("Everyone who has the link can open the file."), &mut self.s.cloud_link);
+        ui.enabled = on && self.s.cloud_link;
+        toggle(ui, f, "cloud-copy", tr("Copy the link"), tr("After an upload, the link replaces the content of the clipboard."), &mut self.s.cloud_copy);
+        ui.enabled = true;
+    }
+
+    /// One cloud with its account and the button for the sign-in.
+    fn cloud_row(&mut self, ui: &mut Ui, f: &mut Flow, c: Cloud, acc: Option<&cloud::Account>) {
+        let th = ui.th;
+        let (key, waits) = (c.key(), cloud::waiting() == Some(c));
+        let ready = c != Cloud::Mega || cloud::mega_installed();
+        let form = self.cloud_form == Some(c) && !waits;
+        let note = match acc {
+            _ if waits && c == Cloud::Mega => tr("Sign in to the window of MEGAcmd: login name@example.com").to_string(),
+            _ if waits => tr("Continue in your browser...").into(),
+            Some(a) if a.lost => tr("The sign-in is not valid any more.").into(),
+            Some(a) => a.name.clone(),
+            None if !ready => tr("Needs the free app MEGAcmd from MEGA.").into(),
+            None if c == Cloud::Nextcloud => tr("Your own server.").into(),
+            None => match c {
+                Cloud::Dropbox => tr("Files go to the folder Apps/Glint.").into(),
+                _ => tr("Files go to the folder Glint.").into(),
+            },
+        };
+        let high = 64.0 + if form { self.cloud_form_height(ui, f.w - 2.0 * PAD, c) } else { 0.0 };
+        let r = rect(f.x, f.y, f.w, high);
+        card(ui, r);
+        f.y += high + 4.0;
+        let q = rect(r.l + PAD, r.t, r.w() - 2.0 * PAD, 64.0);
+        let tile = rect(q.l, q.center().y - 18.0, 36.0, 36.0);
+        let color = match c {
+            Cloud::OneDrive => rgb(0x0f6cbd),
+            Cloud::Dropbox => rgb(0x0061ff),
+            Cloud::Google => rgb(0x1e8e3e),
+            Cloud::Mega => rgb(0xd9272e),
+            Cloud::Nextcloud => rgb(0x0082c9),
+        };
+        ui.c.fill_round(tile, PANEL_RADIUS, color);
+        ui.c.icon(if acc.is_some_and(|a| !a.lost) { "cloud-check" } else { "cloud" }, tile, 20.0, Color::WHITE);
+
+        // --- Buttons, from right to left ---
+        let mut x = q.r;
+        let mut button = |ui: &mut Ui, name: &str, label: &str, kind: Kind| {
+            let w = ui.button_width(label).max(96.0);
+            x -= w;
+            let b = rect(x, q.center().y - CTL / 2.0, w, CTL);
+            x -= 8.0;
+            // Without the name of the cloud, all these buttons sound the same in a screen reader.
+            ui.node(id(name) ^ id(key), b, Role::Button, &format!("{}: {label}", c.name()));
+            ui.button(id(name) ^ id(key), b, label, kind).clicked
+        };
+        let lost = acc.is_some_and(|a| a.lost);
+        if waits {
+            if button(ui, "cloud-stop", tr("Cancel"), Kind::Normal) {
+                cloud::cancel_sign_in();
+            }
+        } else if !ready && acc.is_none() {
+            if button(ui, "cloud-get", tr("Get MEGAcmd"), Kind::Normal) {
+                util::open_url(cloud::MEGA_PAGE);
+            }
+        } else {
+            if acc.is_some() && button(ui, "cloud-off", tr("Disconnect"), Kind::Normal) {
+                cloud::disconnect(c);
+            }
+            if (acc.is_none() || lost) && button(ui, "cloud-on", if lost { tr("Sign In") } else { tr("Connect") }, Kind::Normal) {
+                if c == Cloud::Nextcloud || !cloud::has_key(c) {
+                    self.cloud_form = if form { None } else { Some(c) };
+                    self.cloud_server = acc.map(|a| a.server.clone()).unwrap_or_default();
+                    self.cloud_wrong = false;
+                    ui.m.focus = Some(id("cloud-field"));
+                } else {
+                    self.cloud_form = None;
+                    cloud::connect(c, "");
+                }
+            }
+            // The user can change an own app key again.
+            if self.s.cloud_keys.get(key).is_some_and(|k| !k.is_empty()) {
+                x -= 32.0;
+                let b = rect(x, q.center().y - CTL / 2.0, 32.0, CTL);
+                x -= 8.0;
+                if ui.icon_button(id("cloud-key") ^ id(key), b, ib("settings", tr("App key"))).clicked {
+                    self.cloud_form = if form { None } else { Some(c) };
+                }
+            }
+        }
+        let text = rect(tile.r + 14.0, q.t, x - tile.r - 22.0, q.h());
+        ui.c.text(c.name(), rect(text.l, q.t + 13.0, text.w(), 20.0), &ts(14.0, th.text));
+        let warn = if th.dark { rgb(0xfce100) } else { rgb(0x9d5d00) };
+        ui.c.text(&note, rect(text.l, q.t + 34.0, text.w(), 17.0), &ts(12.0, if lost { warn } else { th.text2 }));
+        if form {
+            self.cloud_fields(ui, Rect { t: r.t + 64.0, l: q.l, r: q.r, b: r.b }, c);
+        }
+    }
+
+    fn key_note(c: Cloud) -> String {
+        trf!("{0} needs to know the app. Register Glint one time in your account. This is free, and Glint then uses your key.", c.name())
+    }
+    fn cloud_form_height(&self, ui: &Ui, w: f32, c: Cloud) -> f32 {
+        if c == Cloud::Nextcloud {
+            return if self.cloud_wrong { 72.0 } else { 48.0 };
+        }
+        let st = ts(12.0, ui.th.text2).wrap().top();
+        ui.c.measure(&Self::key_note(c), &st, w).1.ceil() + 12.0 + 40.0 * cloud::key_fields(c).len() as f32 + 52.0
+    }
+    /// The fields for the address of a server or for an own app key.
+    fn cloud_fields(&mut self, ui: &mut Ui, r: Rect, c: Cloud) {
+        let th = ui.th;
+        let connect = tr("Connect");
+        let bw = ui.button_width(connect).max(96.0);
+        if c == Cloud::Nextcloud {
+            let b = rect(r.r - bw, r.t, bw, CTL);
+            let hint = tr("Address, such as cloud.example.com");
+            let (changed, enter, _) = ui.text_field(id("cloud-field"), rect(r.l, r.t, r.w() - bw - 8.0, CTL), &mut self.cloud_server, hint, None);
+            self.cloud_wrong &= !changed;
+            if self.cloud_wrong {
+                let warn = if th.dark { rgb(0xfce100) } else { rgb(0x9d5d00) };
+                ui.c.text(tr("Enter the address of a server with https."), rect(r.l, r.t + CTL + 5.0, r.w(), 18.0), &ts(12.0, warn));
+            }
+            if ui.button(id("cloud-go"), b, connect, Kind::Primary).clicked || enter {
+                match cloud::nextcloud_server(&self.cloud_server) {
+                    Some(s) => {
+                        self.cloud_form = None;
+                        cloud::connect(c, &s);
+                    }
+                    None => self.cloud_wrong = true,
+                }
+            }
+            return;
+        }
+        let st = ts(12.0, th.text2).wrap().top();
+        let note = Self::key_note(c);
+        let nh = ui.c.measure(&note, &st, r.w()).1.ceil();
+        ui.c.text(&note, rect(r.l, r.t, r.w(), nh + 1.0), &st);
+        let mut y = r.t + nh + 12.0;
+        let mut full = true;
+        for (i, (name, label)) in cloud::key_fields(c).iter().enumerate() {
+            ui.c.text(tr(label), rect(r.l, y, 176.0, CTL), &ts(14.0, th.text));
+            let v = self.s.cloud_keys.entry(name.to_string()).or_default();
+            ui.name_next(tr(label));
+            ui.text_field(if i == 0 { id("cloud-field") } else { idn("cloud-field", i) }, rect(r.l + 184.0, y, r.w() - 184.0, CTL), v, "", None);
+            full &= !v.trim().is_empty();
+            y += 40.0;
+        }
+        let b = rect(r.r - bw, y, bw, CTL);
+        ui.enabled &= full;
+        let go = ui.button(id("cloud-go"), b, connect, Kind::Primary).clicked && full;
+        ui.enabled = true;
+        let mut x = r.l;
+        for (name, label) in [("cloud-steps", tr("Show the Steps")), ("cloud-page", tr("Open Web Page"))] {
+            let w = ui.button_width(label);
+            if ui.button(id(name), rect(x, y, w, CTL), label, Kind::Normal).clicked {
+                if name == "cloud-page" {
+                    util::open_url(cloud::key_page(c));
+                } else {
+                    let p = app::data_dir().join("cloud-setup.txt");
+                    if std::fs::write(&p, include_str!("../docs/cloud-setup.md")).is_ok() {
+                        util::open_path(&p);
+                    }
+                }
+            }
+            x += w + 8.0;
+        }
+        if go {
+            self.cloud_form = None;
+            // The sign-in uses the stored settings.
+            let s = self.s.clone();
+            settings::update(|x| *x = s);
+            notify();
+            cloud::connect(c, "");
         }
     }
 
@@ -1038,7 +1242,7 @@ impl Prefs {
             let h = ui.win;
             ui.defer(move || {
                 if util::confirm(h, tr("Reset all settings"), tr("Set all settings to their default values?"), tr("Reset")) {
-                    change(h, |s| *s = Settings { welcomed: true, presets: s.presets.clone(), wallpapers: s.wallpapers.clone(), ..Settings::default() });
+                    change(h, |s| *s = Settings { welcomed: true, presets: s.presets.clone(), wallpapers: s.wallpapers.clone(), cloud_keys: s.cloud_keys.clone(), ..Settings::default() });
                     install::set_autostart(settings::get().launch_at_login);
                 }
             });
@@ -1057,7 +1261,7 @@ impl Prefs {
         ui.c.text("Glint", rect(x, r.t + 17.0, 200.0, 28.0), &ts(20.0, th.text).w(600));
         let v = trf!("Version {0}", env!("CARGO_PKG_VERSION"));
         ui.c.text(&v, rect(x, r.t + 45.0, r.r - x, 17.0), &ts(12.0, th.text2));
-        let t = tr("Screenshots and screen recordings for Windows. All files stay on this computer.");
+        let t = tr("Screenshots and screen recordings for Windows. Your files stay on this computer, or go to the cloud that you connect.");
         ui.c.text(t, rect(x, r.t + 64.0, r.r - x, 34.0), &ts(12.0, th.text2).wrap().top());
         f.gap();
         if action(ui, f, "open-hist", tr("Capture history folder"), "", tr("Open Folder")) {
@@ -1073,7 +1277,7 @@ impl Prefs {
                 util::open_path(&p);
             }
         }
-        let note = tr("Glint never connects to the internet. The web page lists all versions.");
+        let note = tr("Glint does not look for new versions. The web page lists them.");
         if action(ui, f, "open-rel", tr("New versions"), note, tr("Open Web Page")) {
             util::open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases"));
         }
@@ -1294,19 +1498,20 @@ impl View for Prefs {
                 0 => self.general(ui, &mut f),
                 1 => self.shortcuts(ui, &mut f),
                 2 => self.quick(ui, &mut f),
-                3 => self.wallpaper(ui, &mut f),
-                4 => self.screenshots(ui, &mut f),
-                5 => self.recording(ui, &mut f),
-                6 => self.annotate(ui, &mut f),
-                7 => self.advanced(ui, &mut f),
+                3 => self.cloud(ui, &mut f),
+                4 => self.wallpaper(ui, &mut f),
+                5 => self.screenshots(ui, &mut f),
+                6 => self.recording(ui, &mut f),
+                7 => self.annotate(ui, &mut f),
+                8 => self.advanced(ui, &mut f),
                 _ => self.about(ui, &mut f),
             }
             f.y + 24.0 - top
         });
         ui.enabled = true;
         match page {
-            3 => self.wall_color(ui),
-            5 => self.sheets(ui),
+            4 => self.wall_color(ui),
+            6 => self.sheets(ui),
             _ => {}
         }
         caption_buttons(ui, rect(SIDE, 0.0, ui.size.w() - SIDE, TOP));

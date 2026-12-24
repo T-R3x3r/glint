@@ -16,10 +16,12 @@ pub struct AfterCapture {
     /// Opens the annotation window for screenshots or the video editor for recordings.
     pub edit: bool,
     pub pin: bool,
+    /// Uploads the file to the cloud of the user.
+    pub upload: bool,
 }
 impl Default for AfterCapture {
     fn default() -> Self {
-        AfterCapture { overlay: true, copy: true, save: false, edit: false, pin: false }
+        AfterCapture { overlay: true, copy: true, save: false, edit: false, pin: false, upload: false }
     }
 }
 
@@ -50,6 +52,15 @@ pub struct Settings {
     pub qa_auto_secs: u32,
     pub qa_close_after_drag: bool,
     pub qa_ask_dest: bool,
+
+    /// The cloud for uploads, or an empty text for the first connected one.
+    pub cloud: String,
+    /// An upload also makes a link that everyone can open.
+    pub cloud_link: bool,
+    /// The link goes to the clipboard.
+    pub cloud_copy: bool,
+    /// Own app ids for the sign-in, by the name of the cloud.
+    pub cloud_keys: BTreeMap<String, String>,
 
     /// "desktop", "#RRGGBB" or a file path.
     pub wallpaper: String,
@@ -187,6 +198,7 @@ pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
     ("capture-area?action=save", en("Capture Area & Save"), en("Screenshots"), ""),
     ("capture-area?action=annotate", en("Capture Area & Annotate"), en("Screenshots"), ""),
     ("capture-area?action=pin", en("Capture Area & Pin to the Screen"), en("Screenshots"), ""),
+    ("capture-area?action=upload", en("Capture Area & Upload"), en("Screenshots"), ""),
     ("record", en("Record Screen"), en("Screen Recording"), "Ctrl+Shift+5"),
     ("record-now", en("Record Now (last area, one click)"), en("Screen Recording"), "Ctrl+Shift+6"),
     ("record-pause", en("Pause / Resume Recording"), en("Screen Recording"), ""),
@@ -197,6 +209,7 @@ pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
     ("open", en("Open File..."), en("Annotate"), ""),
     ("open-clipboard", en("Annotate from Clipboard"), en("Annotate"), ""),
     ("pin-clipboard", en("Pin from Clipboard"), en("Annotate"), ""),
+    ("upload-last", en("Upload Last Capture"), en("Quick Access"), ""),
     ("overlays-save", en("Save All Overlays"), en("Quick Access"), ""),
     ("overlays-close", en("Close All Overlays"), en("Quick Access"), ""),
     ("overlays-toggle", en("Hide / Show Overlays"), en("Quick Access"), ""),
@@ -226,6 +239,10 @@ impl Default for Settings {
             qa_auto_secs: 30,
             qa_close_after_drag: true,
             qa_ask_dest: false,
+            cloud: String::new(),
+            cloud_link: true,
+            cloud_copy: true,
+            cloud_keys: BTreeMap::new(),
             wallpaper: "desktop".into(),
             format: "png".into(),
             jpg_quality: 90,

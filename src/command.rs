@@ -54,7 +54,7 @@ impl Command {
         match self.get("path") {
             _ if self.name == "test" => return Ok(()),
             Some(p) if !Path::new(p).is_file() => return Err(trf!("The file \"{0}\" does not exist.", p)),
-            None if self.name == "add-quick-access-overlay" => return Err(tr("The command needs the parameter path.").into()),
+            None if matches!(self.name.as_str(), "add-quick-access-overlay" | "upload") => return Err(tr("The command needs the parameter path.").into()),
             _ => {}
         }
         self.area().map(|_| ())
@@ -102,6 +102,8 @@ const NAMES: &[(&str, &str)] = &[
     ("overlays-close", "Close all cards"),
     ("pins-toggle", "Hide or show the pinned pictures"),
     ("pins-close", "Close the pinned pictures"),
+    ("upload", "Upload the file in path to your cloud and copy its link"),
+    ("upload-last", "Upload the last capture and copy its link"),
     ("history", "Open the capture history"),
     ("restore", "Show the last closed card again"),
     ("settings", "Open the settings"),
@@ -117,7 +119,7 @@ pub fn help() -> String {
         s += &format!("  {name:<26}{text}\n");
     }
     s += "\nx, y, width and height set the area of a capture in pixels.\n";
-    s += "action sets the next step: copy, save, annotate, pin or overlay.\n";
+    s += "action sets the next step: copy, save, annotate, pin, upload or overlay.\n";
     s + "The exit code is 0, or 2 for a wrong command, parameter or file.\n"
 }
 
@@ -185,7 +187,7 @@ mod tests {
     #[test]
     fn wrong_commands_have_an_error() {
         let check = |s: &str| Command::parse(s).check().is_ok();
-        assert!(NAMES.iter().all(|n| check(n.0) || n.0 == "add-quick-access-overlay"));
+        assert!(NAMES.iter().all(|n| check(n.0) || matches!(n.0, "add-quick-access-overlay" | "upload")));
         assert!(check("capture-area?x=1&y=2&width=30&height=40") && check("open?path=Cargo.toml"));
         for s in ["capture-everything", "open?path=no-such-file.png", "open?path=src", "capture-area?x=a", "add-quick-access-overlay"] {
             assert!(!check(s), "{s}");

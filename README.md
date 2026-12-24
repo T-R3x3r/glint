@@ -1,14 +1,18 @@
 <p align="center"><img src="assets/icon/app.png" width="96" alt=""></p>
 <h1 align="center">Glint</h1>
-<p align="center">Screenshots and screen recording for Windows. Native, fast and local.</p>
+<p align="center">Screenshots and screen recording for Windows. Native, fast and yours.</p>
 
 <p align="center"><img src="docs/demo.webp" width="860" alt="A recording with automatic zooms, a smooth cursor, keystrokes and a camera"></p>
 
 One key opens the capture bar. One click starts a recording. The result is in the clipboard at
 once, and a small card at the edge of the screen lets you copy, save, drag, pin or edit it.
 
-- **No cloud, no account, no network access.** All files stay on your computer. Thus Glint also
-  does not look for new versions: *Settings > About* opens the list of releases.
+- **Local, or in your own cloud.** Glint has no server and no account. All files stay on your
+  computer. If you connect OneDrive, Dropbox, Google Drive, MEGA or Nextcloud, one click uploads a
+  capture and copies the link.
+- **No other network access.** Glint sends nothing until you connect a cloud, and then only to that
+  cloud. Thus Glint also does not look for new versions: *Settings > About* opens the list of
+  releases.
 - **Light in the background.** The tray process has 1.7 MB of private memory and uses no CPU time.
 - **Instant.** The overlay is on the screen 15 to 40 ms after you press the key, or 70 ms after a
   long break.
@@ -49,6 +53,29 @@ videos and GIFs. The menu of the card turns, flips and scales the
 picture, prints it and copies its text. A long picture can use more than one page. The history
 keeps your last captures and the files that you opened, and restores them. Deleted captures go to
 the recycle bin.
+
+### Share with your own cloud
+
+![A card with the link of the cloud](docs/cloud.webp)
+
+Connect a cloud in *Settings > Cloud*. Then the cloud button of a card, or Ctrl+U, uploads the
+capture, and the link is in the clipboard. The card shows the progress, and then the link. If you
+change the capture later, Glint replaces the file and the link stays the same. The history and
+both editors have the same button.
+
+| Cloud | Sign-in | Link |
+| --- | --- | --- |
+| OneDrive | In the browser | Everyone with the link. A company can limit it to its own people |
+| Dropbox | In the browser | Everyone with the link |
+| Google Drive | In the browser | Everyone with the link |
+| Nextcloud | In the browser, with the address of your server | Everyone with the link, if the server permits it |
+| MEGA | In the free app MEGAcmd | Everyone with the link |
+
+*Settings > General > After Capture* can upload each screenshot or each recording automatically.
+You can also upload without a link, or delete a file from the cloud in the menu of its card.
+
+OneDrive, Dropbox and Google Drive must know the app. [docs/cloud-setup.md](docs/cloud-setup.md)
+tells you how to register Glint in your account, and what Glint can do there.
 
 ### Annotate
 
@@ -123,7 +150,8 @@ These keys operate during a capture:
 | Shift | Window: transparent background. Other captures: no background preset |
 | Ctrl | Also copy to the clipboard. While you move an edge: do not snap to windows |
 | Space | Select a window, or move the area while you draw it |
-| Ctrl+C, S, E, P, W, Space, Delete | On a card: copy, save, edit, pin, close, preview, delete. Move the mouse on the card first |
+| Ctrl+C, S, E, P, U, W, Space, Delete | On a card: copy, save, edit, pin, upload, close, preview, delete. Move the mouse on the card first |
+| Ctrl+U in the history and the editors | Upload to your cloud and copy the link |
 | Ctrl+C in the annotation editor | Copy the picture and close the window. With a selected object the window stays open, and Ctrl+V adds the object again |
 | Alt + Save on a card | Asks for the folder, or does not ask: the opposite of your setting |
 
@@ -144,12 +172,12 @@ start glint://ocr
 Names: `all-in-one`, `capture-area`, `capture-window`, `capture-fullscreen`,
 `capture-previous`, `scrolling`, `self-timer`, `ocr`, `record`, `record-now`, `record-stop`,
 `record-pause`, `annotate-last`, `open?path=`, `open-clipboard`, `pin?path=`, `history`,
-`overlays-toggle`, `pins-toggle`, `settings`.
+`overlays-toggle`, `pins-toggle`, `upload?path=`, `upload-last`, `settings`.
 
 `glint.exe --help` shows this list, and an unknown name gives an error with the nearest name.
 The exit code is 0, or 2 for a wrong command, parameter or file.
-`action` can be `copy`, `save`, `annotate`, `pin` or `overlay`. Links work only when *Allow the
-glint:// URL scheme* is on in the advanced settings.
+`action` can be `copy`, `save`, `annotate`, `pin`, `upload` or `overlay`. Links work only when
+*Allow the glint:// URL scheme* is on in the advanced settings.
 
 ## Build
 
@@ -172,12 +200,14 @@ minute, and the first capture takes about 0.3 s.
 | `src/annotate` | Annotation editor |
 | `src/record` | Screen, sound, camera, MP4 and GIF |
 | `src/studio` | Video editor and export |
+| `src/cloud`, `src/net.rs` | Sign-in, uploads and links for each cloud, on the HTTP client of Windows |
 | `src/lang` | The texts in German, French and Spanish. A new language needs one more file |
 | `tests/ui` | A synthetic desktop and scripts that drive the real interface without a visible window |
 
 ```
 cargo test
 bash tests/ui/smoke.sh      # Git Bash, needs a release build
+bash tests/ui/cloud.sh      # uploads to a server on this computer that imitates the clouds
 bash tests/ui/pictures.sh   # makes the pictures of this page
 ```
 

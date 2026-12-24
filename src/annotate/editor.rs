@@ -13,7 +13,7 @@ use crate::lang::{self, en, tr};
 use crate::shot::SendBox;
 use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
 use crate::ui::*;
-use crate::{app, clipboard, files, ocr, pin, quick, settings, share, shot, toast, util};
+use crate::{app, clipboard, cloud, files, ocr, pin, quick, settings, share, shot, toast, util};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -1207,6 +1207,9 @@ impl Editor {
         if btn(ui, "share", "share", tr("Share")).0.clicked {
             self.with_file(ui, |win, p| share::files(win, &[p]));
         }
+        if cloud::target().is_some() && btn(ui, "upload", "cloud-up", tr("Upload and copy the link\tCtrl+U")).0.clicked {
+            self.upload(ui);
+        }
         let (o, r) = btn(ui, "rotate", "rotate-cw", tr("Rotate and Flip"));
         if o.pressed {
             let i = |l: &str, k: &'static str| MenuItem::new(l).icon(k);
@@ -1430,6 +1433,9 @@ impl Editor {
         let h = ui.win;
         self.output(ui, move |w, e, img| e.store(w, &img, false, move |e| f(h, e.path())));
     }
+    fn upload(&mut self, ui: &mut Ui) {
+        self.output(ui, |w, e, img| e.store(w, &img, false, |e| cloud::upload(e, None)));
+    }
     fn drag_out(&mut self, ui: &mut Ui) {
         ui.m.active = None;
         let alt = ui.i.alt;
@@ -1549,6 +1555,9 @@ impl Editor {
         }
         if ui.key_ch('P', "c") {
             self.with_file(ui, |_, p| util::print(&p));
+        }
+        if ui.key_ch('U', "c") && cloud::target().is_some() {
+            self.upload(ui);
         }
         if ui.key_ch('W', "c") {
             let h = ui.win;

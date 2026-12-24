@@ -5,7 +5,7 @@ use crate::history::Media;
 use crate::lang::tr;
 use crate::select::{self, Frozen, Mode, Request};
 use crate::ui::window;
-use crate::{annotate, app, capture, clipboard, dnd, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, testing, toast, util};
+use crate::{annotate, app, capture, clipboard, cloud, dnd, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, testing, toast, util};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -130,7 +130,7 @@ pub fn in_editor(id: &str) -> bool {
 }
 /// Whether a window shows this entry of the history.
 fn in_use(e: &history::Entry) -> bool {
-    in_editor(&e.id) || quick::shows(&e.id) || pin::shows(&e.dir()) || strip::is_open()
+    in_editor(&e.id) || quick::shows(&e.id) || pin::shows(&e.dir()) || cloud::progress(&e.id).is_some() || strip::is_open()
 }
 
 /// Runs one command.
@@ -241,10 +241,18 @@ pub fn run(text: &str) {
         }
         "add-quick-access-overlay" => {
             match c.get("path") {
-                Some(p) => add_to_overlay(Path::new(p)),
+                Some(p) => add_to_overlay(Path::new(p), false),
                 None => toast::error(tr("The file could not be opened"), tr("The command needs the parameter path.")),
             }
         }
+        "upload" => match c.get("path") {
+            Some(p) => add_to_overlay(Path::new(p), true),
+            None => toast::error(tr("The file could not be opened"), tr("The command needs the parameter path.")),
+        },
+        "upload-last" => match history::last(|_| true) {
+            Some(e) => cloud::upload(&e, None),
+            None => toast::show("history", tr("No captures yet"), ""),
+        },
         "overlays-save" => quick::save_all(),
         "overlays-close" => quick::close_all(),
         "overlays-show" => quick::restore(),
@@ -295,6 +303,9 @@ pub fn quit(ask: bool) {
             w.show();
             return toast::show_long("clock", tr("An export is still running"), tr("Wait for its end or cancel it, and then quit Glint."));
         }
+        if cloud::active() {
+            return toast::show_long("cloud-up", tr("An upload is still running"), tr("Wait for its end or cancel it on the card, and then quit Glint."));
+        }
         LEAVING.set(true);
         if annotate::editor::ask_next() {
             return;
@@ -341,9 +352,10 @@ pub fn open_file(p: PathBuf) {
     }
 }
 
-fn add_to_overlay(p: &Path) {
+/// Shows a file as a card, and can upload it.
+fn add_to_overlay(p: &Path, upload: bool) {
     if util::is_video(p) || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif")) {
-        return studio::add_to_overlay(p);
+        return studio::add_to_overlay(p, upload);
     }
     let r = (|| -> Result<(), String> {
         let img = crate::files::load(p)?;
@@ -360,6 +372,9 @@ fn add_to_overlay(p: &Path) {
         e.save_thumb(&img);
         e.save_meta();
         quick::add(&e, &img, true);
+        if upload {
+            cloud::upload(&e, None);
+        }
         Ok(())
     })();
     if let Err(m) = r {

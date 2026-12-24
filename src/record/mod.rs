@@ -347,10 +347,11 @@ fn finished(id: u64, r: Result<Option<Done>, String>) {
             e.save_thumb(&d.thumb);
             let mut todo = shot::steps(None, true);
             if s.quit.is_some() {
-                (todo.overlay, todo.edit) = (false, false);
+                (todo.overlay, todo.edit, todo.upload) = (false, false, false);
             } else if s.kind == Kind::Studio {
                 todo.edit = true;
-                todo.overlay = false;
+                // The upload comes after the export.
+                (todo.overlay, todo.upload) = (false, false);
             }
             shot::deliver_recording(e, d.thumb, todo);
         }

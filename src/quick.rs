@@ -1,12 +1,13 @@
 //! The Quick Access overlay: a stack of cards with the latest captures.
 
 use crate::annotate::background::soft_blur;
+use crate::cloud::Cloud;
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
 use crate::lang::tr;
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
-use crate::{annotate, app, clipboard, files, pin, settings, share, shot, studio, toast, util};
+use crate::{annotate, app, clipboard, cloud, files, pin, settings, share, shot, studio, toast, util};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -43,6 +44,12 @@ struct Card {
     target: Pt,
     status: Option<(&'static str, String, f64)>,
     info: Option<Info>,
+    /// The uploaded version, and whether the capture did not change since then.
+    link: Option<(cloud::Link, bool)>,
+    /// A message from another part of the app for the next frame.
+    news: Option<(&'static str, String)>,
+    /// The entries of the open menu.
+    acts: Vec<Act>,
     leave: Option<Leave>,
     leave_after: Option<f64>,
     dragging: bool,
@@ -119,6 +126,9 @@ pub fn add(e: &Entry, img: &Image, ready: bool) {
         target,
         status: None,
         info: None,
+        link: cloud::link(e),
+        news: None,
+        acts: vec![],
         leave: None,
         leave_after: None,
         dragging: false,
@@ -211,12 +221,21 @@ pub fn update(e: &Entry, img: &Image, changed: bool) {
         c.blur = soft_blur(&c.thumb, 48);
         c.e = e.clone();
         c.info = None;
+        c.link = cloud::link(e);
         c.ready = true;
     });
 }
 /// Uses new metadata after the user gave the capture another name.
 pub fn renamed(e: &Entry) {
     by_id(&e.id, |c| c.e = e.clone());
+}
+/// Shows the start or the end of an upload.
+pub fn cloud_changed(id: &str) {
+    by_id(id, |c| c.link = cloud::link(&c.e));
+}
+/// Shows a short message on a card.
+pub fn tell(id: &str, icon: &'static str, text: &str) {
+    by_id(id, |c| c.news = Some((icon, text.into())));
 }
 pub fn shows(id: &str) -> bool {
     let mut hit = false;
@@ -327,6 +346,12 @@ enum Act {
     OpenWith,
     Print,
     Share,
+    /// Without a cloud, the settings open.
+    Upload(Option<Cloud>),
+    CancelUpload,
+    CopyLink,
+    OpenLink,
+    Unshare,
     Hide,
     Delete,
     Close,
@@ -393,7 +418,7 @@ impl Card {
             return;
         }
         self.hot = on;
-        const KEYS: [(HOT_KEY_MODIFIERS, u16); 7] = [
+        const KEYS: [(HOT_KEY_MODIFIERS, u16); 8] = [
             (MOD_CONTROL, b'C' as u16),
             (MOD_CONTROL, b'S' as u16),
             (MOD_CONTROL, b'W' as u16),
@@ -401,11 +426,14 @@ impl Card {
             (MOD_CONTROL, b'P' as u16),
             (HOT_KEY_MODIFIERS(0), VK_SPACE.0),
             (HOT_KEY_MODIFIERS(0), VK_DELETE.0),
+            // The last key works only with a connected cloud.
+            (MOD_CONTROL, b'U' as u16),
         ];
+        let n = KEYS.len() - cloud::target().is_none() as usize;
         app::defer(move || unsafe {
             let h = windows::Win32::Foundation::HWND(win as _);
             for (i, (m, k)) in KEYS.iter().enumerate() {
-                if on {
+                if on && i < n {
                     let _ = RegisterHotKey(Some(h), 100 + i as i32, *m, *k as u32);
                 } else {
                     let _ = UnregisterHotKey(Some(h), 100 + i as i32);
@@ -417,7 +445,7 @@ impl Card {
     fn menu(&self) -> Vec<(Act, MenuItem)> {
         let img = self.e.media == Media::Image;
         let i = MenuItem::new;
-        vec![
+        let mut v = vec![
             (Act::Edit, i(if img { tr("Open Annotation Tool...") } else { tr("Open Video Editor...") }).icon(if img { "pencil" } else { "scissors" }).key("Ctrl+E")),
             (Act::Pin, i(tr("Pin to the Screen")).icon("pin").key("Ctrl+P").enable(img)),
             (Act::Turn, i(tr("Rotate Left")).icon("rotate-ccw").enable(img)),
@@ -431,6 +459,27 @@ impl Card {
             (Act::SaveAs, i(tr("Save As...")).icon("save")),
             (Act::SaveAll, i(tr("Save All")).icon("arrow-down-to-line").enable(order().len() > 1)),
             (Act::Line, MenuItem::sep()),
+        ];
+        let free = cloud::progress(&self.e.id).is_none();
+        // The menu shows the shortcut beside the function that the shortcut has now.
+        let main = self.cloud_button().2;
+        let with_key = |act: Act, m: MenuItem| if act == main { (act, m.key("Ctrl+U")) } else { (act, m) };
+        let accounts = cloud::accounts();
+        for a in &accounts {
+            let item = i(&trf!("Upload to {0}", a.cloud.name())).icon("cloud-up").enable(free);
+            v.push(with_key(Act::Upload(Some(a.cloud)), item));
+        }
+        if accounts.is_empty() {
+            v.push((Act::Upload(None), i(tr("Upload to the Cloud...")).icon("cloud-up")));
+        }
+        if let Some((l, _)) = &self.link {
+            let has = !l.url.is_empty();
+            v.push(with_key(Act::CopyLink, i(tr("Copy Link")).icon("link").enable(has)));
+            v.push((Act::OpenLink, i(tr("Open the Link")).icon("external-link").enable(has)));
+            v.push((Act::Unshare, i(&trf!("Delete from {0}", l.cloud.name())).icon("cloud").enable(free && l.connected())));
+        }
+        v.extend([
+            (Act::Line, MenuItem::sep()),
             (Act::Look, i(tr("Quick Look")).icon("eye").key("Space")),
             (Act::Reveal, i(tr("Show in File Explorer")).icon("folder-open")),
             (Act::OpenWith, i(tr("Open With...")).icon("external-link")),
@@ -441,7 +490,8 @@ impl Card {
             (Act::Delete, i(tr("Delete")).icon("trash-2").key("Del")),
             (Act::Close, i(tr("Close")).icon("x").key("Ctrl+W")),
             (Act::CloseAll, i(tr("Close All")).icon("circle-x")),
-        ]
+        ]);
+        v
     }
     fn run(&mut self, act: Act, ui: &mut Ui) {
         let p = self.path();
@@ -500,9 +550,32 @@ impl Card {
             Act::OpenWith => ui.defer(move || util::open_with(&p)),
             Act::Print => ui.defer(move || util::print(&p)),
             Act::Share => ui.defer(move || share::files(win, &[p])),
+            Act::Upload(to) => {
+                let e = self.e.clone();
+                ui.defer(move || cloud::upload(&e, to));
+            }
+            Act::CancelUpload => cloud::cancel(&self.e.id),
+            Act::CopyLink => {
+                if self.link.as_ref().is_some_and(|l| l.0.copy()) {
+                    self.done("clipboard-check", tr("Link copied"), ui.now, true);
+                } else {
+                    self.done("triangle-alert", tr("Clipboard is busy"), ui.now, true);
+                }
+                ui.animating = true;
+            }
+            Act::OpenLink => {
+                if let Some(u) = self.link.as_ref().map(|l| l.0.url.clone()).filter(|u| u.starts_with("https://")) {
+                    ui.defer(move || util::open_url(&u));
+                }
+            }
+            Act::Unshare => {
+                let e = self.e.clone();
+                ui.defer(move || cloud::delete(&e));
+            }
             Act::Hide => ui.defer(hide_temporarily),
             Act::Delete => {
                 self.leave = Some(Leave::Slide);
+                cloud::cancel(&self.e.id);
                 let e = self.e.clone();
                 ui.defer(move || {
                     e.trash();
@@ -625,6 +698,9 @@ impl View for Card {
         if left > 0.0 {
             ui.wake_in(left + 0.01);
         }
+        if let Some((icon, text)) = self.news.take() {
+            self.status = Some((icon, text, ui.now + 1.2));
+        }
         let show_status = self.status.as_ref().is_some_and(|x| ui.now < x.2);
         let h = ui.anim(id("hover"), if hover && !show_status { 1.0 } else { 0.0 }, 16.0);
         let st = ui.anim(id("status"), if show_status { 1.0 } else { 0.0 }, 18.0);
@@ -646,7 +722,9 @@ impl View for Card {
             let st = ts(12.0, rgba(0xffffff, 0.95 * a)).w(600).center();
             let sound = if self.info.as_ref().is_some_and(|i| i.sound) { 17.0 } else { 0.0 };
             let w = c.measure(&label, &st, 0.0).0 + 14.0 + sound;
-            let mut b = rect(r.r - w - 8.0, r.b - 28.0, w, 20.0);
+            // The line about the upload needs the lower edge.
+            let y = if self.link.is_some() || cloud::progress(&self.e.id).is_some() { r.t + 8.0 } else { r.b - 28.0 };
+            let mut b = rect(r.r - w - 8.0, y, w, 20.0);
             c.fill_round(b, RADIUS, rgba(0, 0.6 * a));
             if sound > 0.0 {
                 let i = b.cut_l(sound + 5.0);
@@ -669,6 +747,7 @@ impl View for Card {
         if h > 0.01 {
             self.buttons(ui, r, h);
         }
+        self.cloud_line(ui, r, 1.0 - st);
         if st > 0.01 {
             if let Some((icon, text, _)) = &self.status {
                 let mid = r.center();
@@ -718,9 +797,11 @@ impl View for Card {
         }
         if ui.i.rpressed && hover {
             let p = ui.i.mouse;
-            ui.open_menu(id("ctx"), rect(p.x, p.y, 1.0, 1.0), self.menu().into_iter().map(|m| m.1).collect(), 0.0);
+            let items;
+            (self.acts, items) = self.menu().into_iter().unzip();
+            ui.open_menu(id("ctx"), rect(p.x, p.y, 1.0, 1.0), items, 0.0);
         }
-        if let Some(act) = ui.menu_pick(id("ctx")).and_then(|n| self.menu().get(n).map(|m| m.0)) {
+        if let Some(act) = ui.menu_pick(id("ctx")).and_then(|n| self.acts.get(n).copied()) {
             self.run(act, ui);
         }
         if self.ready && hover && self.active() {
@@ -729,7 +810,7 @@ impl View for Card {
 
         // Automatic closing pauses while the pointer is on the card or its menu is open.
         if s.qa_auto_close && self.leave.is_none() {
-            if hover || self.dragging || ui.m.menu_open {
+            if hover || self.dragging || ui.m.menu_open || cloud::progress(&self.e.id).is_some() {
                 self.idle_since = ui.now;
             }
             let left = self.idle_since + s.qa_auto_secs as f64 - ui.now;
@@ -763,6 +844,12 @@ impl Card {
             self.edit();
             self.close(ui);
         }
+        if ui.key_ch('U', "c") {
+            let act = self.cloud_button().2;
+            if act != Act::Share {
+                self.run(act, ui);
+            }
+        }
         if ui.key(VK_DELETE, "") {
             self.run(Act::Delete, ui);
         }
@@ -771,8 +858,66 @@ impl Card {
         }
     }
 
+    /// The function of the button at the lower right side: icon, tooltip and action.
+    fn cloud_button(&self) -> (&'static str, String, Act) {
+        if cloud::progress(&self.e.id).is_some() {
+            return ("x", tr("Cancel the upload\tCtrl+U").into(), Act::CancelUpload);
+        }
+        match (&self.link, cloud::target()) {
+            (Some((l, true)), _) if !l.url.is_empty() => ("link", tr("Copy link\tCtrl+U").into(), Act::CopyLink),
+            (Some((l, false)), _) if l.connected() => ("cloud-up", tr("Upload the changes\tCtrl+U").into(), Act::Upload(Some(l.cloud))),
+            (_, Some(c)) => ("cloud-up", trf!("Upload to {0}\tCtrl+U", c.name()), Act::Upload(Some(c))),
+            _ => ("share", tr("Share").into(), Act::Share),
+        }
+    }
+
+    /// The progress of an upload or the link, between the two lower buttons.
+    fn cloud_line(&mut self, ui: &mut Ui, r: Rect, a: f32) {
+        let (m, q) = if r.w() < 190.0 { (8.0, 23.0) } else { (8.0, 26.0) };
+        let area = Rect { l: r.l + m + q + 5.0, r: r.r - m - q - 5.0, t: r.b - m - q + 2.0, b: r.b - m - 2.0 };
+        let now = cloud::progress(&self.e.id);
+        let shown = ui.anim(id("up"), if now.is_some() { 1.0 } else { 0.0 }, 14.0);
+        let v = ui.anim_from(id("up-bar"), 0.0, now.unwrap_or(if self.link.is_some() { 1.0 } else { 0.0 }), 12.0);
+        if shown > 0.01 {
+            let bar = Rect { t: r.b - 4.0, ..r };
+            ui.c.fill(bar, rgba(0, 0.45 * shown));
+            ui.c.fill(Rect { r: r.l + r.w() * v, ..bar }, ui.th.accent.alpha(shown));
+        }
+        if now.is_some() {
+            ui.wake_in(0.08);
+        }
+        let (icon, full, color) = match (&now, &self.link) {
+            (Some(p), _) => ("cloud-up", crate::lang::percent(p * 100.0), Color::WHITE),
+            (_, Some((l, _))) if l.url.is_empty() => ("cloud-check", l.cloud.name().to_string(), Color::WHITE),
+            (_, Some((l, same))) => ("link", l.short().to_string(), if *same { Color::WHITE } else { rgb(0xfce100) }),
+            _ => return,
+        };
+        if a < 0.01 {
+            return;
+        }
+        let st = ts(11.0, rgba(0xffffff, 0.95 * a)).w(600);
+        let room = area.w() - 28.0;
+        let text = shorten(&full, |s| ui.c.measure(s, &st, 0.0).0 <= room);
+        let w = ui.c.measure(&text, &st, 0.0).0 + 28.0;
+        let b = Rect::centered(area.center(), w, area.h()).round();
+        ui.c.fill_round(b, 5.0, rgba(0x1c1c1c, 0.86 * a));
+        ui.c.hairline_round(b, 5.0, rgba(0xffffff, 0.16 * a));
+        ui.c.icon(icon, rect(b.l + 7.0, b.t, 12.0, b.h()), 12.0, color.alpha(0.95 * a));
+        ui.c.text(&text, Rect { l: b.l + 22.0, r: b.r, ..b }, &st);
+        if icon != "link" {
+            return;
+        }
+        let o = ui.interact(id("chip"), b);
+        ui.node(o.id, b, Role::Button, tr("Copy Link"));
+        ui.c.fill_round(b, 5.0, rgba(0xffffff, 0.1 * o.h * a));
+        let old = self.link.as_ref().is_some_and(|l| !l.1);
+        ui.tooltip(&o, b, if old { tr("Copy the link. It shows the version before your last change") } else { tr("Copy link\tCtrl+U") });
+        if o.clicked && self.active() {
+            self.run(Act::CopyLink, ui);
+        }
+    }
+
     fn buttons(&mut self, ui: &mut Ui, r: Rect, h: f32) {
-        let win = ui.win;
         let active = self.active();
         let small = r.w() < 190.0;
         let q = if small { 23.0 } else { 26.0 };
@@ -807,9 +952,9 @@ impl Card {
             self.edit();
             self.close(ui);
         }
-        if corner_button(ui, id("share"), corner(rr, b), "share", tr("Share"), h).clicked && active {
-            let p = self.path();
-            ui.defer(move || share::files(win, &[p]));
+        let (icon, tip, act) = self.cloud_button();
+        if corner_button(ui, id("share"), corner(rr, b), icon, &tip, h).clicked && active {
+            self.run(act, ui);
         }
         let (pw, ph) = if small { (60.0, 25.0) } else { (66.0, 28.0) };
         let label = if self.saved { tr("Saved") } else { tr("Save") };
@@ -820,7 +965,8 @@ impl Card {
         if pill(ui, id("copy"), rect(mid.x - pw / 2.0, mid.y - ph - gap / 2.0, pw, ph), tr("Copy"), h).clicked && active {
             self.act_copy(ui, ui.i.alt);
         }
-        if let Some(i) = self.info.as_ref().filter(|i| !i.bytes.is_empty()) {
+        let busy = self.link.is_some() || cloud::progress(&self.e.id).is_some();
+        if let Some(i) = self.info.as_ref().filter(|i| !i.bytes.is_empty() && !busy) {
             // The text is between the two lower buttons.
             let area = rect(l + q + 4.0, b, rr - l - q - 8.0, q);
             let st = ts(10.5, rgba(0xffffff, 0.92 * h)).w(600).center();
@@ -837,7 +983,17 @@ impl Card {
     }
 }
 
-fn corner_button(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static str, a: f32) -> Resp {
+/// Cuts the end of a text until it fits.
+fn shorten(s: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(s) {
+        return s.into();
+    }
+    let ends: Vec<usize> = s.char_indices().map(|c| c.0).collect();
+    let n = ends.partition_point(|n| fits(&format!("{}…", &s[..*n])));
+    format!("{}…", &s[..ends[n.max(1) - 1]])
+}
+
+fn corner_button(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &str, a: f32) -> Resp {
     let o = ui.interact(wid, r);
     ui.c.fill_round(r, 5.0, rgba(0x2c2c2c, 0.62 * a).mix(rgba(0x4a4a4a, 0.9 * a), o.h).mix(rgba(0x383838, 0.9 * a), o.p));
     ui.c.hairline_round(r, 5.0, rgba(0xffffff, 0.16 * a));

@@ -5,7 +5,7 @@ use crate::history::{self, Entry, Media};
 use crate::lang::tr;
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
-use crate::{annotate, app, clipboard, files, pin, quick, studio, toast, util};
+use crate::{annotate, app, clipboard, cloud, files, pin, quick, studio, toast, util};
 use std::path::{Path, PathBuf};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -17,11 +17,13 @@ struct Prompt {
     ext: String,
     /// The clipboard contains the file. It needs the new path after the change.
     copied: bool,
+    /// The capture goes to the cloud when the window closes.
+    upload: bool,
     thumb: Option<Image>,
     started: bool,
 }
 
-pub fn rename(e: Entry, copied: bool) {
+pub fn rename(e: Entry, copied: bool, upload: bool) {
     if let Some(w) = window::find::<Prompt>() {
         w.close();
     }
@@ -31,7 +33,7 @@ pub fn rename(e: Entry, copied: bool) {
     let m = window::monitor_at(window::cursor_pos());
     let r = Rect::centered(m.work.center(), (420.0 + PAD * 2.0) * m.scale, (150.0 + PAD * 2.0) * m.scale).round();
     let thumb = e.thumb();
-    let v = Prompt { e, name, ext, copied, thumb, started: false };
+    let v = Prompt { e, name, ext, copied, upload, thumb, started: false };
     let o = Opts { title: "Glint Name".into(), activate: true, exclude: true, nav: true, ..Opts::popup(r) };
     if let Err(e) = window::open(o, Box::new(v)) {
         crate::log!("name window: {e}");
@@ -80,8 +82,18 @@ impl View for Prompt {
         Some(true)
     }
     fn event(&mut self, w: &Win, e: Event) -> bool {
-        if let Event::Deactivated = e {
-            w.close();
+        match e {
+            Event::Deactivated => w.close(),
+            Event::Destroyed if self.upload => {
+                let id = self.e.id.clone();
+                // The change of the name comes first.
+                app::defer(move || {
+                    if let Some(e) = history::load(&id) {
+                        cloud::upload(&e, None);
+                    }
+                });
+            }
+            _ => {}
         }
         false
     }
@@ -118,6 +130,7 @@ impl View for Prompt {
         let cancel = ui.button(id("cancel"), cr, tr("Cancel"), Kind::Normal).clicked || ui.key(VK_ESCAPE, "");
         if ui.button(id("discard"), rect(b.l, y, dw, 32.0), tr("Discard"), Kind::Normal).clicked {
             let e = self.e.clone();
+            self.upload = false;
             app::defer(move || {
                 quick::close_id(&e.id);
                 if let Some(p) = e.saved.as_ref().filter(|p| p.exists()) {

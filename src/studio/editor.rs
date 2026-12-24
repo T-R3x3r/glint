@@ -16,7 +16,7 @@ use crate::history::{self, Entry, Media};
 use crate::lang::{self, tr};
 use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
 use crate::ui::*;
-use crate::{app, settings, toast, util};
+use crate::{app, cloud, settings, toast, util};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
@@ -506,12 +506,20 @@ impl Studio {
         if ui.icon_button(id("copy"), cp, ib("copy", tip).bg().size(16.0)).clicked {
             self.export(ui, Then::Copy);
         }
+        let mut left = cp;
+        if cloud::target().is_some() {
+            left = cp.offset(-42.0, 0.0);
+            let tip = tr("Export, upload and copy the link\tCtrl+U");
+            if ui.icon_button(id("upload"), left, ib("cloud-up", tip).bg().size(16.0)).clicked || ui.key_ch('U', "c") {
+                self.export(ui, Then::Upload);
+            }
+        }
 
         let title = std::path::Path::new(&self.entry.file).file_stem().unwrap_or_default().to_string_lossy().to_string();
         let st = ts(14.0, th.text).w(600);
         let mark = if self.edited() { tr("Edited") } else { "" };
         let sm = ts(12.0, th.text3);
-        let room = Rect { l: 92.0, r: cp.l - 14.0, ..bar };
+        let room = Rect { l: 92.0, r: left.l - 14.0, ..bar };
         let mw = if mark.is_empty() { 0.0 } else { ui.c.measure(mark, &sm, 0.0).0 + 10.0 };
         let w = (ui.c.measure(&title, &st, 0.0).0 + 2.0).min(room.w() - mw);
         let x = (bar.center().x - (w + mw) / 2.0).clamp(room.l, (room.r - w - mw).max(room.l));
