@@ -6,9 +6,10 @@ import { createRequire } from "node:module";
 const require = createRequire(path.resolve(process.argv[2], "x.js"));
 const { Resvg } = require("@resvg/resvg-js");
 const render = (svg, w) => new Resvg(svg, { fitTo: { mode: "width", value: w } }).render().asPng();
-function ico(src, out, sizes) {
-  const svg = fs.readFileSync(src, "utf8");
-  const pngs = sizes.map((s) => render(svg, s));
+// `small` is the picture for widths up to 32 pixels.
+function ico(src, out, sizes, small = src) {
+  const [large, low] = [src, small].map((f) => fs.readFileSync(f, "utf8"));
+  const pngs = sizes.map((s) => render(s > 32 ? large : low, s));
   const head = Buffer.alloc(6 + 16 * sizes.length);
   head.writeUInt16LE(1, 2);
   head.writeUInt16LE(sizes.length, 4);
@@ -25,6 +26,6 @@ function ico(src, out, sizes) {
   });
   fs.writeFileSync(out, Buffer.concat([head, ...pngs]));
 }
-ico("assets/icon/app.svg", "assets/glint.ico", [16, 20, 24, 32, 40, 48, 64, 128, 256]);
+ico("assets/icon/app.svg", "assets/glint.ico", [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 128, 256], "assets/icon/app-small.svg");
 for (const n of ["light", "dark", "rec"]) ico(`assets/icon/tray-${n}.svg`, `assets/tray-${n}.ico`, [16, 20, 24, 28, 32, 40, 48]);
 fs.writeFileSync("assets/icon/app.png", render(fs.readFileSync("assets/icon/app.svg", "utf8"), 256));

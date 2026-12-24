@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <mask id="outside" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="#fff"/>
+      <rect x="6" y="60" width="190" height="190" rx="46" fill="#000"/>
+    </mask>
+    <clipPath id="on-sheet"><rect x="78" y="4" width="172" height="172" rx="44"/></clipPath>
+    <linearGradient id="sheet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38d9ff"/><stop offset="0.5" stop-color="#1a86ff"/><stop offset="1" stop-color="#3a35e6"/></linearGradient>
+    <radialGradient id="sheet-pink" cx="1" cy="1" r="0.95"><stop offset="0" stop-color="#ff5fc8" stop-opacity="0.95"/><stop offset="0.5" stop-color="#a24dff" stop-opacity="0.7"/><stop offset="1" stop-color="#a24dff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="sheet-light" cx="0.1" cy="0.05" r="0.6"><stop offset="0" stop-color="#9ffcff" stop-opacity="0.9"/><stop offset="1" stop-color="#9ffcff" stop-opacity="0"/></radialGradient>
+    <filter id="glass-shadow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <clipPath id="glass"><rect x="6" y="60" width="190" height="190" rx="46"/></clipPath>
+    <filter id="frost" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
+    <linearGradient id="glass-tint" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.46"/><stop offset="1" stop-color="#cfe4ff" stop-opacity="0.1"/></linearGradient>
+    <linearGradient id="glass-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="0.38" stop-color="#fff" stop-opacity="0.35"/><stop offset="0.62" stop-color="#fff" stop-opacity="0.12"/><stop offset="1" stop-color="#fff" stop-opacity="0.75"/></linearGradient>
+    <filter id="mark-shadow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+    <radialGradient id="glint" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#fff"/><stop offset="0.35" stop-color="#fffbe6"/><stop offset="0.75" stop-color="#ffe28a"/><stop offset="1" stop-color="#ffc24a"/></radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#fff2c0" stop-opacity="0.95"/><stop offset="0.4" stop-color="#ffe9a0" stop-opacity="0.4"/><stop offset="1" stop-color="#ffe9a0" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g mask="url(#outside)">
+    <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet)"/>
+    <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet-pink)"/>
+    <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet-light)"/>
+    <g clip-path="url(#on-sheet)">
+      <g filter="url(#glass-shadow)">
+        <rect x="6" y="63" width="190" height="190" rx="46" fill="#0a1a6a" fill-opacity="0.4"/>
+      </g>
+    </g>
+  </g>
+  <g clip-path="url(#glass)">
+    <rect x="6" y="60" width="190" height="190" rx="46" fill="#3f96ff" fill-opacity="0.72"/>
+    <g filter="url(#frost)">
+      <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet)"/>
+      <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet-pink)"/>
+      <rect x="78" y="4" width="172" height="172" rx="44" fill="url(#sheet-light)"/>
+    </g>
+    <rect x="6" y="60" width="190" height="190" rx="46" fill="url(#glass-tint)"/>
+  </g>
+  <rect x="7.75" y="61.75" width="186.5" height="186.5" rx="44.25" fill="none" stroke="url(#glass-rim)" stroke-width="3.5"/>
+  <path d="M48 136V118A16 16 0 0 1 64 102H82M120 102H138A16 16 0 0 1 154 118V136M154 174V192A16 16 0 0 1 138 208H120M82 208H64A16 16 0 0 1 48 192V174" fill="none" stroke="#0a3a9a" stroke-opacity=".35" stroke-width="22" stroke-linecap="round" filter="url(#mark-shadow)" transform="translate(0 3)"/>
+  <path d="M48 136V118A16 16 0 0 1 64 102H82M120 102H138A16 16 0 0 1 154 118V136M154 174V192A16 16 0 0 1 138 208H120M82 208H64A16 16 0 0 1 48 192V174" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="194" cy="62" r="60.90" fill="url(#glow)"/>
+  <path d="M194 4C199.42 43.27 212.73 56.58 252 62C212.73 67.42 199.42 80.73 194 120C188.58 80.73 175.27 67.42 136 62C175.27 56.58 188.58 43.27 194 4Z" fill="url(#glint)"/>
+</svg>
