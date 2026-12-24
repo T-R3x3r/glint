@@ -3,6 +3,7 @@
 use crate::annotate::background::Background;
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
+use crate::lang::tr;
 use crate::settings::AfterCapture;
 use crate::{annotate, app, clipboard, files, pin, quick, settings, toast, util};
 use std::path::{Path, PathBuf};
@@ -111,7 +112,7 @@ pub fn deliver(shot: Shot, action: Option<&str>) {
             let _keep = keep.take();
             match r {
                 Ok((e, png)) => finish(e, img, png, todo),
-                Err(m) => toast::error("The screenshot could not be stored", &m),
+                Err(m) => toast::error(tr("The screenshot could not be stored"), &m),
             }
         });
     });
@@ -153,20 +154,20 @@ fn finish(mut e: Entry, img: Image, png: Vec<u8>, todo: AfterCapture) {
     quick::renamed(&e);
     quick::ready(&e.id);
     if todo.copy && !clipboard::copy_image(&img, Some(png), Some(&e.path())) {
-        toast::error("The clipboard is in use", "Another app blocks the clipboard. Use Copy on the overlay to try again.");
+        toast::error(tr("The clipboard is in use"), tr("Another app blocks the clipboard. Use Copy on the overlay to try again."));
     } else if todo.copy && !todo.overlay && !todo.edit {
-        toast::show("check", "Copied to clipboard", "");
+        toast::show("check", tr("Copied to clipboard"), "");
     }
     if todo.save {
         match save_copy(&mut e) {
             Ok(p) => {
                 quick::saved(&e);
                 if !todo.overlay {
-                    toast::show("check", "Screenshot saved", &p.to_string_lossy());
+                    toast::show("check", tr("Screenshot saved"), &p.to_string_lossy());
                 }
             }
             Err(m) if m.is_empty() => {}
-            Err(m) => toast::error("The screenshot could not be saved", &m),
+            Err(m) => toast::error(tr("The screenshot could not be saved"), &m),
         }
     }
     if settings::get().ask_name {
@@ -180,18 +181,18 @@ pub fn deliver_recording(mut e: Entry, thumb: Image, todo: AfterCapture) {
         quick::add(&e, &thumb, true);
     }
     if todo.copy && clipboard::copy_files(&[e.path()]) && !todo.overlay && !todo.edit {
-        toast::show("check", "Recording copied to clipboard", "");
+        toast::show("check", tr("Recording copied to clipboard"), "");
     }
     if todo.save {
         match save_copy(&mut e) {
             Ok(p) => {
                 quick::saved(&e);
                 if !todo.overlay {
-                    toast::show("check", "Recording saved", &p.to_string_lossy());
+                    toast::show("check", tr("Recording saved"), &p.to_string_lossy());
                 }
             }
             Err(m) if m.is_empty() => {}
-            Err(m) => toast::error("The recording could not be saved", &m),
+            Err(m) => toast::error(tr("The recording could not be saved"), &m),
         }
     }
     if todo.edit {
@@ -212,12 +213,12 @@ pub fn scale_suffix(scale: f32) -> String {
 /// The name for the next file, without an extension.
 pub fn next_name(title: &str, app: &str) -> String {
     let s = settings::get();
-    let n = util::clean_name(&util::expand_name(&s.name_format, s.name_utc, s.name_counter, title, app));
+    let n = util::clean_name(&util::expand_name(s.name_format(), s.name_utc, s.name_counter, title, app));
     if s.name_format.contains("%i") {
         settings::update(|s| s.name_counter += 1);
     }
     if n.is_empty() {
-        "Capture".into()
+        tr("Capture").into()
     } else {
         n
     }
@@ -250,7 +251,7 @@ pub fn save_as(e: &Entry, owner: isize, dir: &Path) -> Option<PathBuf> {
     let types = match e.media {
         Media::Image => files::save_types(),
         Media::Gif => vec![("GIF", "*.gif")],
-        Media::Video => vec![("MP4 video", "*.mp4")],
+        Media::Video => vec![(tr("MP4 video"), "*.mp4")],
     };
     let p = util::pick_save(owner, &e.file, Some(dir), &types)?;
     if let Some(d) = p.parent() {

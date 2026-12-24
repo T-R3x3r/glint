@@ -1,6 +1,7 @@
 //! Text recognition with the engine of Windows, plus QR codes.
 
 use crate::gfx::{pt, rect, Image, Rect};
+use crate::lang::tr;
 use crate::{app, clipboard, settings, toast, util};
 use windows::core::{Result, HSTRING};
 use windows::Globalization::Language;
@@ -26,7 +27,7 @@ pub fn capture(img: Image, scale: f32, breaks: Option<bool>) {
     let keep = crate::shot::SendBox(app::KeepAlive::new());
     let breaks = breaks.unwrap_or(settings::get().ocr_breaks);
     if img.w as u64 * img.h as u64 > 6_000_000 {
-        toast::busy("scan-text", "Reading the text…", "A large picture can take some seconds.");
+        toast::busy("scan-text", tr("Reading the text…"), tr("A large picture can take some seconds."));
     }
     std::thread::spawn(move || {
         util::com_thread();
@@ -41,16 +42,16 @@ pub fn capture(img: Image, scale: f32, breaks: Option<bool>) {
                 if link && settings::get().ocr_links {
                     util::open_url(&c);
                 }
-                return toast::show("qr-code", "QR code copied to clipboard", &c);
+                return toast::show("qr-code", tr("QR code copied to clipboard"), &c);
             }
             match text {
-                Ok(t) if t.trim().is_empty() => toast::show("scan-text", "No text found", "Select an area that contains text."),
+                Ok(t) if t.trim().is_empty() => toast::show("scan-text", tr("No text found"), tr("Select an area that contains text.")),
                 Ok(t) => {
                     clipboard::copy_text(&t);
                     util::play(util::Sound::Done);
-                    toast::show("check", "Text copied to clipboard", &t);
+                    toast::show("check", tr("Text copied to clipboard"), &t);
                 }
-                Err(e) => toast::error("Text recognition is not available", &e.to_string()),
+                Err(e) => toast::error(tr("Text recognition is not available"), &e.to_string()),
             }
         });
     });

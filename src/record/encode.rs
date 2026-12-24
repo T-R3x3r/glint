@@ -8,6 +8,7 @@
 
 use crate::capture::stream::read_texture;
 use crate::gfx::*;
+use crate::lang::tr;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -378,7 +379,7 @@ impl Mp4 {
     pub fn finish(self) -> std::result::Result<(), String> {
         let Mp4 { path, writer, sounds, input, pictures, .. } = self;
         if pictures == 0 {
-            return Err("No picture was recorded.".into());
+            return Err(tr("No picture was recorded.").into());
         }
         let e = |e: windows::core::Error| e.message().to_string();
         unsafe {

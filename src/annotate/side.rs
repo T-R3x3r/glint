@@ -3,6 +3,7 @@
 use super::background::*;
 use super::picker::{checker, ColorPop, Pick};
 use crate::gfx::*;
+use crate::lang::{en, tr};
 use crate::ui::*;
 use crate::{settings, util};
 
@@ -59,17 +60,17 @@ impl Side {
         let t = ui.anim(tid ^ 0x91, if on { 1.0 } else { 0.0 }, 24.0);
         let q = r.inset(2.0 * t - 0.8 * o.h * (1.0 - t));
         let c = ui.c;
-        c.clip_round(q, 7.5, || draw(c, q));
-        c.hairline_round(q, 7.5, if ui.th.dark { rgba(0xffffff, 0.14) } else { rgba(0, 0.12) });
+        c.clip_round(q, 5.0, || draw(c, q));
+        c.hairline_round(q, 5.0, if ui.th.dark { rgba(0xffffff, 0.14) } else { rgba(0, 0.12) });
         if t > 0.01 {
-            c.stroke_round(r.inset(-0.6), 9.5, 2.2, ui.th.accent.alpha(t));
+            c.stroke_round(r.inset(-0.6), 6.5, 2.0, ui.th.accent.alpha(t));
         }
         o
     }
 
     pub fn ui(&mut self, ui: &mut Ui, r: Rect, bg: &mut Background, content: Option<&Image>) {
         let th = ui.th;
-        ui.c.fill(r, th.bar);
+        ui.bar(r);
         ui.c.fill(rect(r.r - 1.0, r.t, 1.0, r.h()), th.line);
         if let Some(i) = content {
             if self.soft.as_ref().is_none_or(|s| s.0 != i.id) {
@@ -80,14 +81,15 @@ impl Side {
         ui.scroll_area(id("side"), Rect { r: r.r - 1.0, ..r }, |ui, top| {
             let (l, w) = (r.l + 16.0, r.w() - 33.0);
             let mut y = top + 14.0;
-            let head = |ui: &mut Ui, y: f32, s: &str| ui.c.text(s, rect(l, y, w, 18.0), &ts(12.5, th.text2).w(500));
+            let head = |ui: &mut Ui, y: f32, s: &str| ui.c.text(s, rect(l, y, w, 18.0), &ts(12.0, th.text2));
 
             // Presets
             if let Some(name) = &mut self.naming {
-                let f = rect(l, y, w - 62.0, 28.0);
+                let bw = ui.button_width(tr("Save")).max(56.0);
+                let f = rect(l, y, w - bw - 6.0, 28.0);
                 let nid = id("preset-name");
-                let (_, submit, focus) = ui.text_field(nid, f, name, "Preset name", None);
-                let ok = ui.button(id("preset-ok"), rect(f.r + 6.0, y, 56.0, 28.0), "Save", Kind::Primary).clicked;
+                let (_, submit, focus) = ui.text_field(nid, f, name, tr("Preset name"), None);
+                let ok = ui.button(id("preset-ok"), rect(f.r + 6.0, y, bw, 28.0), tr("Save"), Kind::Primary).clicked;
                 let name = name.trim().to_string();
                 if (ok || submit) && !name.is_empty() {
                     let p = Preset { name: name.clone(), bg: bg.clone() };
@@ -102,20 +104,20 @@ impl Side {
             } else {
                 let list = settings::get().presets.clone();
                 let sel = list.iter().position(|p| p.bg == *bg);
-                let label = sel.map_or("Presets...".to_string(), |i| list[i].name.clone());
+                let label = sel.map_or(tr("Presets...").to_string(), |i| list[i].name.clone());
                 let f = rect(l, y, w - 34.0, 28.0);
                 let o = ui.interact(id("presets"), f);
-                ui.node(o.id, f, Role::Menu, "Presets").text = label.clone();
-                ui.c.fill_round(f, 7.0, th.ctl.mix(th.ctl_hover, o.h));
-                ui.c.text(&label, Rect { l: f.l + 10.0, r: f.r - 24.0, ..f }, &ts(13.0, th.text).w(600));
-                ui.c.icon("chevron-down", Rect { l: f.r - 24.0, r: f.r - 6.0, ..f }, 13.0, th.text2);
+                ui.node(o.id, f, Role::Menu, tr("Presets")).text = label.clone();
+                ui.raised(f, RADIUS, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), 1.0);
+                ui.c.text(&label, Rect { l: f.l + 11.0, r: f.r - 26.0, ..f }, &ts(14.0, th.text));
+                ui.c.icon("chevron-down", Rect { l: f.r - 26.0, r: f.r - 8.0, ..f }, 14.0, th.text2);
                 if o.pressed {
-                    let mut items: Vec<MenuItem> = list.iter().enumerate().map(|(i, p)| MenuItem::new(&p.name).check(sel == Some(i))).collect();
+                    let mut items: Vec<MenuItem> = list.iter().enumerate().map(|(i, p)| MenuItem::new(&p.name).pick(sel == Some(i))).collect();
                     if items.is_empty() {
-                        items.push(MenuItem::new("No presets yet").enable(false));
+                        items.push(MenuItem::new(tr("No presets yet")).enable(false));
                     } else {
                         items.push(MenuItem::sep());
-                        items.push(MenuItem::new(&format!("Delete \"{label}\"")).icon("trash-2").enable(sel.is_some()));
+                        items.push(MenuItem::new(&trf!("Delete \"{0}\"", label)).icon("trash-2").enable(sel.is_some()));
                     }
                     ui.open_menu(id("presets"), f, items, f.w());
                 }
@@ -129,8 +131,8 @@ impl Side {
                     }
                 }
                 let plus = rect(l + w - 28.0, y, 28.0, 28.0);
-                if ui.icon_button(id("preset-add"), plus, ib("plus", "Save as Preset")).clicked {
-                    self.naming = Some(format!("Preset {}", list.len() + 1));
+                if ui.icon_button(id("preset-add"), plus, ib("plus", tr("Save as Preset"))).clicked {
+                    self.naming = Some(trf!("Preset {0}", list.len() + 1));
                     ui.m.focus = Some(id("preset-name"));
                     let n = self.naming.clone().unwrap_or_default();
                     crate::ui::edit::select_all(ui, id("preset-name"), &n);
@@ -142,25 +144,25 @@ impl Side {
             let none = rect(l, y, w, 30.0);
             let o = ui.interact(id("bg-none"), none);
             let on = !bg.active();
-            ui.node(o.id, none, Role::Radio, "None").on = Some(on);
+            ui.node(o.id, none, Role::Radio, tr("None")).on = Some(on);
             let t = ui.anim(id("bg-none") ^ 0x91, if on { 1.0 } else { 0.0 }, 24.0);
-            ui.c.fill_round(none, 7.0, th.ctl.mix(th.ctl_hover, o.h));
+            ui.raised(none, RADIUS, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), 1.0 - t);
             if t > 0.01 {
-                ui.c.stroke_round(none.inset(0.8), 6.6, 1.8, th.accent.alpha(t));
+                ui.c.stroke_round(none.inset(1.0), RADIUS - 1.0, 2.0, th.accent.alpha(t));
             }
-            ui.c.text("None", none, &ts(13.0, th.text).w(600).center());
+            ui.c.text(tr("None"), none, &ts(14.0, th.text).center());
             if o.clicked {
                 bg.fill = Fill::None;
             }
             y += 42.0;
 
             // Gradients
-            head(ui, y, "Gradients");
+            head(ui, y, tr("Gradients"));
             let more = rect(l + w - 92.0, y - 3.0, 92.0, 24.0);
             let o = ui.interact(id("grad-more"), more);
-            ui.node(o.id, more, Role::Button, if self.more { "Show less gradients" } else { "Show more gradients" });
+            ui.node(o.id, more, Role::Button, if self.more { tr("Show less gradients") } else { tr("Show more gradients") });
             let col = th.text2.mix(th.text, o.h);
-            ui.c.text(if self.more { "Show less" } else { "Show more" }, Rect { r: more.r - 15.0, ..more }, &ts(12.0, col).right());
+            ui.c.text(if self.more { tr("Show less") } else { tr("Show more") }, Rect { r: more.r - 15.0, ..more }, &ts(12.0, col).right());
             ui.c.icon(if self.more { "chevron-up" } else { "chevron-down" }, Rect { l: more.r - 13.0, ..more }, 12.0, col);
             if o.clicked {
                 self.more = !self.more;
@@ -173,19 +175,19 @@ impl Side {
             for i in 0..shown.min(self.thumbs.len()) {
                 let on = bg.fill == Fill::Gradient(i as u32);
                 let q = cell(i, y);
-                if self.tile(ui, idn("grad", i), q, on, &format!("Gradient {}", i + 1), |c, q| c.image(&self.thumbs[i], q, 1.0)).clicked {
+                if self.tile(ui, idn("grad", i), q, on, &trf!("Gradient {0}", i + 1), |c, q| c.image(&self.thumbs[i], q, 1.0)).clicked {
                     pick(bg, Fill::Gradient(i as u32), &fallback);
                 }
             }
             y += (s + 10.0) * shown.div_ceil(COLS) as f32 + 4.0;
 
             // Wallpapers
-            head(ui, y, "Wallpapers");
+            head(ui, y, tr("Wallpapers"));
             y += 25.0;
             let own = settings::get().wallpapers.clone();
             let mut i = 0;
             if let Some(img) = &self.wall {
-                if self.tile(ui, id("wall-desk"), cell(0, y), bg.fill == Fill::Desktop, "Desktop wallpaper", |c, q| c.image_cover(img, q, 0.0, 1.0)).clicked {
+                if self.tile(ui, id("wall-desk"), cell(0, y), bg.fill == Fill::Desktop, tr("Desktop wallpaper"), |c, q| c.image_cover(img, q, 0.0, 1.0)).clicked {
                     pick(bg, Fill::Desktop, &fallback);
                 }
                 i = 1;
@@ -199,7 +201,7 @@ impl Side {
                         c.image_cover(&p, q, 0.0, 1.0)
                     }
                 });
-                ui.tooltip(&o, cell(i, y), "Right-click to remove");
+                ui.tooltip(&o, cell(i, y), tr("Right-click to remove"));
                 if o.clicked {
                     pick(bg, f, &fallback);
                 }
@@ -214,7 +216,7 @@ impl Side {
             let o = ui.interact(id("wall-add"), plus);
             ui.c.dashed_round(plus.inset(0.5), 8.0, 1.0, th.text3.mix(th.text, o.h), 3.5, 3.0);
             ui.c.icon("plus", plus, 16.0, th.text.alpha(0.8));
-            ui.tooltip(&o, plus, "Add your own background");
+            ui.tooltip(&o, plus, tr("Add your own background"));
             if o.clicked {
                 let h = ui.win;
                 ui.defer(move || {
@@ -235,12 +237,12 @@ impl Side {
             y += (s + 10.0) * (i / COLS + 1) as f32 + 4.0;
 
             // Blurred
-            head(ui, y, "Blurred");
+            head(ui, y, tr("Blurred"));
             y += 25.0;
             let mut i = 0;
             for (k, (f, img)) in [(Fill::BlurredDesktop, self.wall_blur.as_ref()), (Fill::Blurred, self.soft.as_ref().map(|s| &s.1))].into_iter().enumerate() {
                 let Some(img) = img else { continue };
-                if self.tile(ui, idn("blur", k), cell(i, y), bg.fill == f, ["Blurred wallpaper", "Blurred picture"][k], |c, q| c.image_cover(img, q, 0.0, 1.0)).clicked {
+                if self.tile(ui, idn("blur", k), cell(i, y), bg.fill == f, [tr("Blurred wallpaper"), tr("Blurred picture")][k], |c, q| c.image_cover(img, q, 0.0, 1.0)).clicked {
                     pick(bg, f, &fallback);
                 }
                 i += 1;
@@ -248,7 +250,7 @@ impl Side {
             y += s + 14.0;
 
             // Plain colors: 16 colors, transparent, and a free color.
-            head(ui, y, "Plain color");
+            head(ui, y, tr("Plain color"));
             y += 32.0;
             let dx = (w - 18.0) / 8.0;
             let cur = if let Fill::Color(c) = bg.fill { Some(c) } else { None };
@@ -262,7 +264,7 @@ impl Side {
                         let c = ui.c;
                         c.clip_round(q, 9.0, || checker(c, q, 6.0, false));
                         c.stroke_circle(at, 9.0, if on { 2.0 } else { 1.0 }, if on { th.accent } else { th.line });
-                        ui.tooltip(&o, q, "Transparent");
+                        ui.tooltip(&o, q, tr("Transparent"));
                         if o.clicked {
                             pick(bg, Fill::Color(Color::CLEAR), &fallback);
                         }
@@ -270,7 +272,7 @@ impl Side {
                     17 => {
                         let on = cur.is_some_and(|c| c.a > 0.0 && !PLAIN_COLORS.iter().any(|k| rgb(*k) == c));
                         if ui.wheel_swatch(id("plain-wheel"), at, 9.0, on).clicked {
-                            self.pop = Some((ColorPop::full(cur.unwrap_or(rgb(0x0a7aff))), Rect::centered(at, 18.0, 18.0)));
+                            self.pop = Some((ColorPop::full(cur.unwrap_or(rgb(0x0078d4))), Rect::centered(at, 18.0, 18.0)));
                         }
                     }
                     _ => {
@@ -289,20 +291,20 @@ impl Side {
             // Spacing
             ui.enabled = bg.active();
             let half = (w - 18.0) / 2.0;
-            slider(ui, "Padding", rect(l, y, w, 40.0), &mut bg.padding, 100.0);
+            slider(ui, tr("Padding"), rect(l, y, w, 40.0), &mut bg.padding, 100.0);
             y += 48.0;
-            slider(ui, "Inset", rect(l, y, half, 40.0), &mut bg.inset, 100.0);
+            slider(ui, tr("Inset"), rect(l, y, half, 40.0), &mut bg.inset, 100.0);
             if !self.video {
-                ui.checkbox(id("balance"), rect(l + half + 18.0, y + 19.0, half, 22.0), "Auto-balance", &mut bg.balance);
+                ui.checkbox(id("balance"), rect(l + half + 14.0, y + 19.0, half + 12.0, 22.0), tr("Auto-balance"), &mut bg.balance);
             } else {
-                slider(ui, "Shadow", rect(l + half + 18.0, y, half, 40.0), &mut bg.shadow, 100.0);
+                slider(ui, tr("Shadow"), rect(l + half + 18.0, y, half, 40.0), &mut bg.shadow, 100.0);
             }
             y += 48.0;
             if !self.video {
-                slider(ui, "Shadow", rect(l, y, half, 40.0), &mut bg.shadow, 100.0);
-                slider(ui, "Corners", rect(l + half + 18.0, y, half, 40.0), &mut bg.corners, 60.0);
+                slider(ui, tr("Shadow"), rect(l, y, half, 40.0), &mut bg.shadow, 100.0);
+                slider(ui, tr("Corners"), rect(l + half + 18.0, y, half, 40.0), &mut bg.corners, 60.0);
             } else {
-                slider(ui, "Corners", rect(l, y, w, 40.0), &mut bg.corners, 100.0);
+                slider(ui, tr("Corners"), rect(l, y, w, 40.0), &mut bg.corners, 100.0);
             }
             y += 50.0;
             ui.c.fill(rect(l, y, w, 1.0), th.line);
@@ -313,35 +315,36 @@ impl Side {
             let open = ui.enabled || self.video;
             ui.enabled |= self.still && bg.ratio.is_some();
             let a = if ui.enabled { 1.0 } else { 0.45 };
-            let st = |a: f32| ts(12.5, th.text2.alpha(a)).w(500);
-            ui.c.text("Alignment", rect(l, y, half, 18.0), &st(a));
+            let st = |a: f32| ts(12.0, th.text2.alpha(a));
+            ui.c.text(tr("Alignment"), rect(l, y, half, 18.0), &st(a));
             let ra = if open { 1.0 } else { 0.45 };
-            ui.c.text("Ratio / Size", rect(l + half + 18.0, y, half, 18.0), &st(ra));
+            ui.c.text(tr("Ratio / Size"), rect(l + half + 18.0, y, half, 18.0), &st(ra));
             y += 25.0;
             let g = rect(l, y, 87.0, 63.0);
-            ui.c.fill_round(g, 7.0, th.ctl);
+            ui.c.fill_round(g, RADIUS, th.subtle);
+            ui.c.hairline_round(g, RADIUS, th.ctl_line);
             for i in 0..9u32 {
                 let (cx, cy) = (i % 3, i / 3);
                 let q = rect(g.l + 3.0 + 27.0 * cx as f32, g.t + 3.0 + 19.0 * cy as f32, 27.0, 19.0);
                 let o = ui.interact(idn("align", i as usize), q);
                 let on = bg.align == (cx, cy);
-                ui.node(o.id, q, Role::Radio, PLACES[i as usize]).on = Some(on);
+                ui.node(o.id, q, Role::Radio, tr(PLACES[i as usize])).on = Some(on);
                 if on {
-                    ui.c.fill_round(q.inset(1.0), 5.0, th.accent.alpha(a));
+                    ui.c.fill_round(q.inset(1.0), RADIUS - 1.0, th.accent.alpha(a));
                 }
                 let k = Rect::centered(q.center(), 9.0, 6.0);
-                ui.c.fill_round(k, 1.5, if on { Color::WHITE } else { th.text3.mix(th.text, o.h) });
+                ui.c.fill_round(k, 1.5, if on { th.on_accent } else { th.text3.mix(th.text, o.h) });
                 if o.clicked && ui.enabled {
                     bg.align = (cx, cy);
                 }
             }
             ui.enabled = open;
-            let mut names: Vec<&str> = RATIOS.iter().map(|r| r.0).collect();
-            names.push("Custom...");
+            let mut names: Vec<&str> = RATIOS.iter().map(|r| tr(r.0)).collect();
+            names.push(tr("Custom..."));
             let sel = RATIOS.iter().position(|r| r.1 == bg.ratio).filter(|_| !self.free);
-            let label = sel.map_or("Custom", |i| names[i]);
+            let label = sel.map_or(tr("Custom"), |i| names[i]);
             let x = l + half + 18.0;
-            ui.name_next("Ratio or size");
+            ui.name_next(tr("Ratio or size"));
             if let Some(n) = ui.dropdown(id("ratio"), rect(x, y, half, 28.0), label, &names, sel.or(Some(RATIOS.len()))) {
                 self.free = n == RATIOS.len();
                 if self.free {
@@ -363,15 +366,15 @@ impl Side {
                 }
                 for (i, wid) in ids.into_iter().enumerate() {
                     let f = rect(x + (fw + 14.0) * i as f32, y + 35.0, fw, 28.0);
-                    ui.name_next(["Width", "Height"][i]);
-                    self.typed |= ui.text_field(wid, f, &mut self.sides[i], "", Some(ts(12.5, th.text).center())).0;
+                    ui.name_next([tr("Width"), tr("Height")][i]);
+                    self.typed |= ui.text_field(wid, f, &mut self.sides[i], "", Some(ts(12.0, th.text).center())).0;
                 }
                 let both = rect(x, y + 35.0, half, 28.0);
                 if !self.video && ui.hovering(both) {
                     let o = Resp { hover: true, ..Default::default() };
-                    ui.tooltip(&o, both, "A ratio such as 21 × 9, or a size in pixels such as 1200 × 630");
+                    ui.tooltip(&o, both, tr("A ratio such as 21 × 9, or a size in pixels such as 1200 × 630"));
                 }
-                ui.c.text("\u{d7}", rect(x + fw, y + 35.0, 14.0, 28.0), &ts(12.5, th.text2.alpha(ra)).center());
+                ui.c.text("\u{d7}", rect(x + fw, y + 35.0, 14.0, 28.0), &ts(12.0, th.text2.alpha(ra)).center());
                 let v = self.sides.each_ref().map(|s| s.trim().replace(',', ".").parse::<f32>().unwrap_or(0.0));
                 // An unusual ratio is often only half of the input. It waits for the end of the input.
                 let usual = (0.25..=4.0).contains(&(v[0] / v[1].max(0.01)));
@@ -385,7 +388,7 @@ impl Side {
             ui.enabled = true;
             y += 63.0 + 18.0;
             if self.video && bg.ratio.is_some() && bg.active() {
-                ui.checkbox(id("crop-fill"), rect(l, y - 4.0, w, 22.0), "Crop the video to fill the ratio", &mut bg.crop);
+                ui.checkbox(id("crop-fill"), rect(l, y - 4.0, w, 22.0), tr("Crop the video to fill the ratio"), &mut bg.crop);
                 y += 30.0;
             }
             y - top
@@ -406,7 +409,7 @@ impl Side {
 
 /// The names of the nine places in a 3 × 3 grid.
 pub const PLACES: [&str; 9] =
-    ["Top left", "Top center", "Top right", "Left", "Center", "Right", "Bottom left", "Bottom center", "Bottom right"];
+    [en("Top left"), en("Top center"), en("Top right"), en("Left"), en("Center"), en("Right"), en("Bottom left"), en("Bottom center"), en("Bottom right")];
 
 /// Changes the fill. A background without space around the content gets the defaults.
 fn pick(bg: &mut Background, f: Fill, fallback: &Background) {
@@ -423,7 +426,7 @@ thread_local!(static NUMBER: std::cell::RefCell<String> = const { std::cell::Ref
 fn slider(ui: &mut Ui, label: &str, r: Rect, v: &mut f32, max: f32) {
     let th = ui.th;
     let a = if ui.enabled { 1.0 } else { 0.45 };
-    ui.c.text(label, rect(r.l, r.t, r.w(), 18.0), &ts(12.5, th.text2.alpha(a)).w(500));
+    ui.c.text(label, rect(r.l, r.t, r.w(), 18.0), &ts(12.0, th.text2.alpha(a)));
     let sid = id(label) ^ id("side-slider");
     let mut n = (*v * max).round();
     ui.name_next(label);
@@ -446,7 +449,7 @@ fn slider(ui: &mut Ui, label: &str, r: Rect, v: &mut f32, max: f32) {
     }
     let o = ui.interact(fid, b);
     let t = ui.anim(sid ^ 0x99, if held { 1.0 } else { 0.0 }, 16.0).max(o.h);
-    ui.c.fill_round(b, 5.0, th.ctl.alpha(t * a));
+    ui.c.fill_round(b, RADIUS, th.subtle.alpha(t * a));
     let st = ts(12.0, th.text3.mix(th.text, t).alpha(a));
     ui.c.text(&format!("{n:.0}"), Rect { r: b.r - 7.0, ..b }, &st.right());
     if o.hover && ui.enabled {

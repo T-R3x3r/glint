@@ -1,5 +1,6 @@
 //! Small system helpers: folders, time, file names, sounds and shell actions.
 
+use crate::lang::{self, en, tr};
 use std::path::{Path, PathBuf};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -88,8 +89,8 @@ fn process_runs(pid: u32) -> bool {
 }
 
 const MONTHS: [&str; 12] =
-    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    [en("January"), en("February"), en("March"), en("April"), en("May"), en("June"), en("July"), en("August"), en("September"), en("October"), en("November"), en("December")];
+const DAYS: [&str; 7] = [en("Sunday"), en("Monday"), en("Tuesday"), en("Wednesday"), en("Thursday"), en("Friday"), en("Saturday")];
 
 /// Expands a file name template such as `Glint %y-%m-%d at %H.%M.%S`.
 pub fn expand_name(format: &str, utc: bool, counter: u32, window: &str, app: &str) -> String {
@@ -106,9 +107,9 @@ pub fn expand_name(format: &str, utc: bool, counter: u32, window: &str, app: &st
         match it.next() {
             Some('y') => out += &t.wYear.to_string(),
             Some('m') => out += &format!("{:02}", t.wMonth),
-            Some('n') => out += MONTHS[(t.wMonth as usize + 11) % 12],
+            Some('n') => out += tr(MONTHS[(t.wMonth as usize + 11) % 12]),
             Some('d') => out += &format!("{:02}", t.wDay),
-            Some('w') => out += DAYS[t.wDayOfWeek as usize % 7],
+            Some('w') => out += tr(DAYS[t.wDayOfWeek as usize % 7]),
             Some('H') => out += &format!("{hour:02}"),
             Some('M') => out += &format!("{:02}", t.wMinute),
             Some('S') => out += &format!("{:02}", t.wSecond),
@@ -210,8 +211,8 @@ pub fn print(p: &Path) {
     let Ok(img) = crate::files::load(p) else { return one() };
     // The page has the ratio of A4 and an overlap of some lines, so that no text is lost.
     let page = (img.w as f32 * std::f32::consts::SQRT_2) as u32;
-    let text = "This picture is longer than a page.\n\nDivide it into more than one page?";
-    if img.h as f32 <= page as f32 * 1.4 || !confirm(0, "Print", text) {
+    let text = tr("This picture is longer than a page.\n\nDivide it into more than one page?");
+    if img.h as f32 <= page as f32 * 1.4 || !confirm(0, tr("Print"), text, tr("Divide")) {
         return one();
     }
     let dir = crate::app::data_dir().join("Temp").join("Print");
@@ -286,19 +287,19 @@ pub fn recycle(p: &Path) {
 pub fn plain_error(m: &str) -> String {
     let code = |c: &str| m.contains(c);
     if code("0x88982F50") || code("0x88982F07") || code("0x88982F04") || code("0x88982F61") || code("0x88982F60") {
-        return "The format is not supported or the file is damaged.".into();
+        return tr("The format is not supported or the file is damaged.").into();
     }
     if code("0x80070070") || code("(os error 112)") {
-        return "The disk is full.".into();
+        return tr("The disk is full.").into();
     }
     if code("0x80070005") || code("(os error 5)") {
-        return "Windows does not permit access to this file or folder.".into();
+        return tr("Windows does not permit access to this file or folder.").into();
     }
     if code("0x80070020") || code("(os error 32)") {
-        return "Another app uses this file.".into();
+        return tr("Another app uses this file.").into();
     }
     if code("0x80070002") || code("0x80070003") || code("(os error 2)") || code("(os error 3)") {
-        return "The file or folder does not exist.".into();
+        return tr("The file or folder does not exist.").into();
     }
     let cut = [" (0x", " (os error"].iter().filter_map(|k| m.rfind(k)).min().unwrap_or(m.len());
     m[..cut].trim().to_string()
@@ -318,9 +319,9 @@ pub fn human_size(bytes: u64) -> String {
     if b < 1024.0 * 1024.0 {
         format!("{:.0} KB", (b / 1024.0).max(1.0))
     } else if b < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", b / 1048576.0)
+        format!("{} MB", lang::number(b / 1048576.0, 1))
     } else {
-        format!("{:.2} GB", b / 1073741824.0)
+        format!("{} GB", lang::number(b / 1073741824.0, 2))
     }
 }
 /// Writes a text to the console from which the program was started, or to its redirected output.
@@ -351,10 +352,10 @@ pub fn clock(secs: f64) -> String {
 pub fn ago(ms: u64) -> String {
     let d = unix_ms().saturating_sub(ms) / 1000;
     match d {
-        0..=59 => "Just now".into(),
-        60..=3599 => format!("{} min ago", d / 60),
-        3600..=86399 => format!("{} h ago", d / 3600),
-        _ => format!("{} d ago", d / 86400),
+        0..=59 => tr("Just now").into(),
+        60..=3599 => trf!("{0} min ago", d / 60),
+        3600..=86399 => trf!("{0} h ago", d / 3600),
+        _ => trf!("{0} d ago", d / 86400),
     }
 }
 
@@ -474,12 +475,12 @@ pub fn pick_save(owner: isize, name: &str, dir: Option<&Path>, types: &[(&str, &
     }
 }
 
-pub fn pick_open(owner: isize, folder: bool, types: &[(&str, &str)]) -> Vec<PathBuf> {
+pub fn pick_open(owner: isize, folder: bool, types: &[(&'static str, &str)]) -> Vec<PathBuf> {
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     let run = || -> windows::core::Result<Vec<PathBuf>> {
         unsafe {
             let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
-            let strs: Vec<(HSTRING, HSTRING)> = types.iter().map(|(a, b)| (HSTRING::from(*a), HSTRING::from(*b))).collect();
+            let strs: Vec<(HSTRING, HSTRING)> = types.iter().map(|(a, b)| (HSTRING::from(tr(a)), HSTRING::from(*b))).collect();
             let spec: Vec<COMDLG_FILTERSPEC> =
                 strs.iter().map(|(a, b)| COMDLG_FILTERSPEC { pszName: PCWSTR(a.as_ptr()), pszSpec: PCWSTR(b.as_ptr()) }).collect();
             let mut o = d.GetOptions()? | FOS_FORCEFILESYSTEM;
@@ -506,9 +507,9 @@ pub fn pick_open(owner: isize, folder: bool, types: &[(&str, &str)]) -> Vec<Path
     run().unwrap_or_default()
 }
 
-pub const IMAGE_TYPES: (&str, &str) = ("Images", "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.glint");
+pub const IMAGE_TYPES: (&str, &str) = (en("Images"), "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.glint");
 pub const MEDIA_TYPES: (&str, &str) =
-    ("Images and videos", "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.glint;*.mp4;*.mov;*.m4v;*.wmv;*.mkv");
+    (en("Images and videos"), "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.glint;*.mp4;*.mov;*.m4v;*.wmv;*.mkv");
 
 pub fn is_video(p: &Path) -> bool {
     let e = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -516,12 +517,39 @@ pub fn is_video(p: &Path) -> bool {
 }
 
 pub fn message(owner: isize, title: &str, text: &str) {
-    unsafe {
-        MessageBoxW(Some(HWND(owner as _)), &HSTRING::from(text), &HSTRING::from(title), MB_OK | MB_ICONINFORMATION);
-    }
+    dialog(owner, title, "", text, &[(IDOK, tr("OK"))]);
 }
-pub fn confirm(owner: isize, title: &str, text: &str) -> bool {
-    unsafe {
-        MessageBoxW(Some(HWND(owner as _)), &HSTRING::from(text), &HSTRING::from(title), MB_OKCANCEL | MB_ICONQUESTION) == IDOK
+/// Asks a question. The first paragraph is the heading, and `yes` is the name of the action.
+pub fn confirm(owner: isize, title: &str, text: &str, yes: &str) -> bool {
+    let (head, more) = text.split_once("\n\n").unwrap_or((text, ""));
+    dialog(owner, title, head, more, &[(IDOK, yes), (IDCANCEL, tr("Cancel"))]) == IDOK.0
+}
+/// Shows a dialog of Windows with buttons in the language of the app.
+fn dialog(owner: isize, title: &str, head: &str, text: &str, buttons: &[(MESSAGEBOX_RESULT, &str)]) -> i32 {
+    use windows::Win32::UI::Controls::*;
+    if let Some(yes) = crate::testing::answer(title, &format!("{head} {text}")) {
+        return if yes { buttons[0].0 .0 } else { 0 };
     }
+    let strs: Vec<HSTRING> = buttons.iter().map(|b| HSTRING::from(b.1)).collect();
+    let list: Vec<TASKDIALOG_BUTTON> =
+        buttons.iter().zip(&strs).map(|(b, s)| TASKDIALOG_BUTTON { nButtonID: b.0 .0, pszButtonText: PCWSTR(s.as_ptr()) }).collect();
+    let (title, head, text) = (HSTRING::from(title), HSTRING::from(head), HSTRING::from(text));
+    let c = TASKDIALOGCONFIG {
+        cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+        hwndParent: HWND(owner as _),
+        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT,
+        pszWindowTitle: PCWSTR(title.as_ptr()),
+        pszMainInstruction: PCWSTR(head.as_ptr()),
+        pszContent: PCWSTR(text.as_ptr()),
+        cButtons: list.len() as u32,
+        pButtons: list.as_ptr(),
+        nDefaultButton: buttons[0].0 .0,
+        ..Default::default()
+    };
+    let mut pick = 0;
+    let r = unsafe { TaskDialogIndirect(&c, Some(&mut pick), None, None) };
+    if let Err(e) = r {
+        crate::log!("dialog: {e}");
+    }
+    pick
 }

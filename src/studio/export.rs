@@ -7,6 +7,7 @@ use super::motion::Motion;
 use super::scene::{bitmap, motion, placement, Pics, Scene, Source, Tracks};
 use crate::capture::stream::{read_texture, texture};
 use crate::gfx::*;
+use crate::lang::tr;
 use crate::record::audio::to_i16;
 use crate::record::encode::{fit_size, Mp4, Spec, AAC_RATE, RATE, SEC};
 use crate::record::gif::GifWriter;
@@ -180,7 +181,7 @@ pub fn run(src: &Source, p: &Project, tracks: &Tracks, f: Format, to: PathBuf, j
         Sink::Video(m) => m.finish()?,
         Sink::Gif(g) => g.finish(total)?,
     }
-    let thumb = thumb.ok_or("The video has no pictures.")?;
+    let thumb = thumb.ok_or(tr("The video has no pictures."))?;
     Ok(Some(Out { w, h, secs: total, thumb }))
 }
 

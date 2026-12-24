@@ -12,6 +12,7 @@ use super::Kind;
 use crate::capture::stream::{read_texture, texture, Stream};
 use crate::capture;
 use crate::gfx::*;
+use crate::lang::tr;
 use crate::ui::window;
 use crate::{files, testing, util};
 use std::path::PathBuf;
@@ -615,7 +616,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
             }
             last = n;
             if g.lost() {
-                return Err("The graphics device was reset.".into());
+                return Err(tr("The graphics device was reset.").into());
             }
         }
         write_audio(&mut mixer, &mut sink, &mut wavs, t - LAG).map_err(e)?;
@@ -667,7 +668,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         Sink::Gif(tx, j) => {
             let _ = tx.send((None, total as f64 / SEC as f64));
             drop(tx);
-            j.join().map_err(|_| "The GIF could not be written.".to_string())??;
+            j.join().map_err(|_| tr("The GIF could not be written.").to_string())??;
         }
     }
     if cfg.kind != Kind::Gif {
@@ -681,6 +682,6 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         }
         ev.save(&cfg.studio).map_err(|e| e.to_string())?;
     }
-    let thumb = thumb.ok_or("No picture was recorded.")?;
+    let thumb = thumb.ok_or(tr("No picture was recorded."))?;
     Ok(Some(Done { secs: total as f64 / SEC as f64, w: main.w, h: main.h, thumb }))
 }

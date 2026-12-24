@@ -1,4 +1,6 @@
 #include <winver.h>
+#define TEXT_OF(x) #x
+#define VERSION_TEXT(a, b, c) TEXT_OF(a) "." TEXT_OF(b) "." TEXT_OF(c)
 1 ICON "glint.ico"
 2 ICON "tray-light.ico"
 3 ICON "tray-dark.ico"
@@ -6,8 +8,8 @@
 1 24 "glint.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH,0
+PRODUCTVERSION VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -17,11 +19,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Glint"
       VALUE "FileDescription", "Glint"
-      VALUE "FileVersion", "1.0.0"
+      VALUE "FileVersion", VERSION_TEXT(VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH)
       VALUE "InternalName", "glint"
       VALUE "OriginalFilename", "glint.exe"
       VALUE "ProductName", "Glint"
-      VALUE "ProductVersion", "1.0.0"
+      VALUE "ProductVersion", VERSION_TEXT(VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH)
     END
   END
   BLOCK "VarFileInfo"

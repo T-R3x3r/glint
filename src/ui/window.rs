@@ -6,6 +6,7 @@ use super::core::*;
 use super::{menu, theme};
 use crate::{app, testing};
 use crate::gfx::*;
+use crate::lang::tr;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -99,7 +100,7 @@ impl Opts {
             click_through: false,
             click_focus: false,
             exclude: false,
-            backdrop: Backdrop::None,
+            backdrop: Backdrop::Mica,
             round: true,
             shadow: None,
             min: (480, 320),
@@ -132,6 +133,7 @@ impl Opts {
 pub struct WinCore {
     pub hwnd: HWND,
     pub opts: Opts,
+    title: RefCell<String>,
     view: RefCell<Box<dyn View>>,
     canvas: Canvas,
     swap: IDXGISwapChain1,
@@ -301,7 +303,12 @@ pub fn open(mut opts: Opts, view: Box<dyn View>) -> Result<Win> {
             }
         }
         if opts.backdrop != Backdrop::None {
-            let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+            // A frame that covers the complete window also contains the title bar buttons of the
+            // system. The material is visible in the complete window with one line of frame too.
+            let m = match opts.backdrop {
+                Backdrop::Mica => MARGINS { cyBottomHeight: 1, ..Default::default() },
+                _ => MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 },
+            };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
             let v = if opts.backdrop == Backdrop::Mica { DWMSBT_MAINWINDOW } else { DWMSBT_TRANSIENTWINDOW };
             NO_BACKDROP.set(!dwm_u32(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, v.0 as u32));
@@ -340,6 +347,7 @@ pub fn open(mut opts: Opts, view: Box<dyn View>) -> Result<Win> {
         let scale = opts.scale.unwrap_or(dpi);
         let win = Rc::new(WinCore {
             hwnd,
+            title: RefCell::new(opts.title.clone()),
             view: RefCell::new(view),
             canvas: Canvas::new(g)?,
             swap,
@@ -392,6 +400,12 @@ pub fn open(mut opts: Opts, view: Box<dyn View>) -> Result<Win> {
 impl WinCore {
     pub fn is_hidden(&self) -> bool {
         self.hidden.get()
+    }
+    pub fn set_title(&self, title: &str) {
+        *self.title.borrow_mut() = title.into();
+        unsafe {
+            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(title));
+        }
     }
     pub fn opacity(&self) -> f32 {
         self.alpha.get() as f32 / 255.0
@@ -575,8 +589,8 @@ impl WinCore {
         self.input.borrow_mut().end_frame();
         self.framed_at.set(input.mouse);
         let th = match view.dark() {
-            Some(true) => &theme::DARK,
-            Some(false) => &theme::LIGHT,
+            Some(true) => theme::dark(),
+            Some(false) => theme::light(),
             None => theme::current(),
         };
         let s = self.scale.get();
@@ -587,6 +601,7 @@ impl WinCore {
         let size = rect(0.0, 0.0, pw as f32 / s, ph as f32 / s);
         let mut ui = Ui::new(c, &input, &mut mem, th, size, self.hwnd.0 as isize);
         ui.nav = self.opts.nav;
+        ui.mica = self.opts.backdrop == Backdrop::Mica && has_backdrop() && !testing::headless();
         view.ui(&mut ui);
         ui.finish();
         let (anim, wake, cursor, deferred, close, menu_req, caret) =
@@ -645,7 +660,7 @@ impl WinCore {
         }
         access.as_mut()?.update(|| {
             *told = (mem.nodes_last.clone(), focus);
-            access::tree(&self.opts.title, &told.0, focus, self.scale.get())
+            access::tree(&self.title.borrow(), &told.0, focus, self.scale.get())
         })
     }
 
@@ -658,12 +673,14 @@ impl WinCore {
             let Some(w) = get(h) else { return };
             let mut mem = w.mem.borrow_mut();
             mem.menu_closed = Some((id, std::time::Instant::now()));
+            mem.menu_open = false;
             if let Some(n) = pick {
                 mem.menu_result = Some((id, n));
             }
             drop(mem);
             w.invalidate();
         };
+        self.mem.borrow_mut().menu_open = true;
         app::defer(move || menu::open(anchor, m.items, m.min_w, done));
     }
 
@@ -752,8 +769,8 @@ impl WinCore {
         let s = self.scale.get();
         let (w, h) = self.size.get();
         let th = match view.dark() {
-            Some(true) => &theme::DARK,
-            Some(false) => &theme::LIGHT,
+            Some(true) => theme::dark(),
+            Some(false) => theme::light(),
             None => theme::current(),
         };
         let live = self.input.borrow();
@@ -963,8 +980,8 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             let answer = {
                 let mut a = win.access.try_borrow_mut().ok()?;
                 let tree = match win.mem.try_borrow() {
-                    Ok(m) => access::tree(&win.opts.title, &m.nodes_last, m.focus.or(m.kb), win.scale.get()),
-                    Err(_) => access::tree(&win.opts.title, &[], None, 1.0),
+                    Ok(m) => access::tree(&win.title.borrow(), &m.nodes_last, m.focus.or(m.kb), win.scale.get()),
+                    Err(_) => access::tree(&win.title.borrow(), &[], None, 1.0),
                 };
                 a.as_mut()?.answer(wp, lp, tree)
             };
@@ -1158,6 +1175,9 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         WM_DESTROY => {
             win.closing.set(true);
             super::drop::revoke(h);
+            if win.mem.try_borrow().is_ok_and(|m| m.menu_open) {
+                app::defer(menu::close);
+            }
             win.event(Event::Destroyed);
             None
         }
@@ -1172,10 +1192,10 @@ unsafe fn handle(win: &Win, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
 
 /// Minimize, maximize and close buttons in the Windows 11 style. Returns the used width.
 pub fn caption_buttons(ui: &mut Ui, bar: Rect) -> f32 {
-    let (w, h) = (44.0, bar.h().min(56.0));
+    let (w, h) = (46.0, bar.h().min(56.0));
     let zoomed = unsafe { ui.win != 0 && IsZoomed(HWND(ui.win as _)).as_bool() };
     let hwnd = ui.win;
-    let names = ["Minimize", if zoomed { "Restore" } else { "Maximize" }, "Close"];
+    let names = [tr("Minimize"), if zoomed { tr("Restore") } else { tr("Maximize") }, tr("Close")];
     for (n, name) in ["min", "max", "close"].iter().enumerate() {
         let r = rect(bar.r - w * (3 - n) as f32, bar.t, w, h);
         let o = ui.interact(id(name) ^ 0xca, r);
@@ -1186,9 +1206,9 @@ pub fn caption_buttons(ui: &mut Ui, bar: Rect) -> f32 {
             _ => o.h,
         };
         let (bg, fg) = if n == 2 {
-            (rgb(0xc42b1c).alpha(hot), ui.th.text.mix(Color::WHITE, hot))
+            (rgb(0xc42b1c).alpha(hot * (1.0 - 0.1 * o.p)), ui.th.text.mix(Color::WHITE, hot))
         } else {
-            (ui.th.ctl_hover.alpha(hot), ui.th.text)
+            (ui.th.subtle.alpha(hot).mix(ui.th.subtle_press, o.p), ui.th.text)
         };
         ui.c.fill(r, bg);
         let px = 1.0 / ui.c.px_scale();

@@ -210,12 +210,16 @@ impl Color {
     pub const WHITE: Color = rgb(0xffffff);
     pub const BLACK: Color = rgb(0);
 
-    pub fn alpha(self, a: f32) -> Color {
+    pub const fn alpha(self, a: f32) -> Color {
         Color { a: self.a * a, ..self }
     }
-    pub fn mix(self, o: Color, t: f32) -> Color {
-        let l = |a: f32, b: f32| a + (b - a) * t;
-        Color { r: l(self.r, o.r), g: l(self.g, o.g), b: l(self.b, o.b), a: l(self.a, o.a) }
+    pub const fn mix(self, o: Color, t: f32) -> Color {
+        Color {
+            r: self.r + (o.r - self.r) * t,
+            g: self.g + (o.g - self.g) * t,
+            b: self.b + (o.b - self.b) * t,
+            a: self.a + (o.a - self.a) * t,
+        }
     }
     pub fn d2d(self) -> D2D1_COLOR_F {
         D2D1_COLOR_F { r: self.r, g: self.g, b: self.b, a: self.a }

@@ -3,6 +3,7 @@
 use super::editor::{Drag, Sel, Studio, Trim};
 use super::project::{Project, Zoom, MIN_ZOOM};
 use crate::gfx::*;
+use crate::lang::tr;
 use crate::ui::*;
 use crate::util;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -180,7 +181,7 @@ impl Studio {
             c.fill(rect(at.round(), r.t + RULER, 1.0, r.h() - RULER - 14.0), th.line.alpha(0.55));
             let s = if step < 1.0 { precise(t) } else { util::clock(t) };
             let color = if t > secs + 1e-6 { th.text3 } else { th.text.alpha(0.8) };
-            c.text(&s, rect(at - 40.0, r.t + 8.0, 80.0, 18.0), &ts(11.5, color).w(500).center());
+            c.text(&s, rect(at - 40.0, r.t + 8.0, 80.0, 18.0), &ts(12.0, color).center());
         }
 
         // --- Zoom track ---
@@ -209,7 +210,7 @@ impl Studio {
             let w = (t.w() * r.w() / wide).max(40.0);
             let b = rect(t.l + (t.w() - w) * (self.scroll / max).clamp(0.0, 1.0), t.t, w, t.h());
             let o = ui.interact(id("tl-bar"), b.inset2(0.0, -4.0));
-            c.fill_round(b, 3.0, th.text.alpha(0.2 + 0.15 * o.h.max(o.p)));
+            c.fill_round(b, 3.0, th.strong.alpha(0.55 + 0.45 * o.h.max(o.p)));
             if o.held {
                 self.scroll = (self.scroll + o.drag.x * max / (t.w() - w)).clamp(0.0, max);
             }
@@ -263,8 +264,8 @@ impl Studio {
         let c = ui.c;
         let mouse = ui.i.mouse;
         let secs = self.p.secs();
-        c.fill_round(track, 7.0, th.ctl.alpha(0.35));
-        c.stroke_round(track.inset(0.5), 7.0, 1.0, th.line);
+        c.fill_round(track, RADIUS, th.ctl.alpha(0.35));
+        c.stroke_round(track.inset(0.5), RADIUS, 1.0, th.line);
         let to_src = |p: &Project, t: f64| p.source(t.clamp(0.0, secs)).1;
         for n in 0..self.p.zooms.len() {
             self.zoom_block(ui, view, track, n, ax);
@@ -273,13 +274,13 @@ impl Studio {
         let span = |p: &Project, z: &Zoom| (ax.x(p.timeline(z.a)) - 2.0)..(ax.x(p.timeline(z.b)) + 2.0);
         let over = self.p.zooms.iter().any(|z| span(&self.p, z).contains(&mouse.x));
         if !self.p.zooms.iter().any(|z| self.p.shows(z)) && !o.hover {
-            let s = "Click or drag to add zoom";
+            let s = tr("Click or drag to add zoom");
             let vis = track.intersect(&view);
-            let w = c.measure(s, &ts(12.5, th.text2), 0.0).0;
+            let w = c.measure(s, &ts(12.0, th.text2), 0.0).0;
             let m = vis.center();
             if vis.w() > w + 40.0 {
                 c.icon("plus", rect(m.x - w / 2.0 - 20.0, vis.t, 14.0, vis.h()), 13.0, th.text2);
-                c.text(s, rect(m.x - w / 2.0, vis.t, w + 4.0, vis.h()), &ts(12.5, th.text2));
+                c.text(s, rect(m.x - w / 2.0, vis.t, w + 4.0, vis.h()), &ts(12.0, th.text2));
             }
         }
         if o.hover && !over && matches!(self.drag, Drag::None) {
@@ -287,8 +288,8 @@ impl Studio {
             let end = self.free_until(t, usize::MAX).min(t + 3.0);
             if end - t >= MIN_ZOOM {
                 let g = Rect { l: ax.x(t), r: ax.x(end), ..track };
-                c.fill_round(g, 7.0, th.ctl_hover);
-                c.clip(g, || c.text("+ Zoom", g, &ts(12.5, th.text2).w(500).center()));
+                c.fill_round(g, RADIUS, th.ctl_hover);
+                c.clip(g, || c.text(tr("+ Zoom"), g, &ts(12.0, th.text2).center()));
                 if o.pressed {
                     let s = to_src(&self.p, t);
                     self.p.zooms.push(Zoom { a: s, b: s, level: self.last_level, ..Default::default() });
@@ -342,21 +343,21 @@ impl Studio {
         let oa = ui.interact(idn("zoom-a", n), Rect { r: r.l + edge, ..r });
         let ob = ui.interact(idn("zoom-b", n), Rect { l: r.r - edge, ..r });
         let o = ui.interact_below(idn("zoom", n), r);
-        ui.node(o.id, r.intersect(&view), Role::Radio, &format!("Zoom {}", n + 1)).on = Some(self.sel == Sel::Zoom(n));
+        ui.node(o.id, r.intersect(&view), Role::Radio, &trf!("Zoom {0}", n + 1)).on = Some(self.sel == Sel::Zoom(n));
         let h = o.h.max(oa.h).max(ob.h);
         let c = ui.c;
-        c.fill_round(r, 7.0, th.accent.mix(th.accent_hover, h * 0.7));
+        c.fill_round(r, RADIUS, th.accent.mix(th.accent_hover, h));
         if self.sel == Sel::Zoom(n) {
-            c.stroke_round(r.inset(-1.5), 8.5, 2.0, if th.dark { rgba(0xffffff, 0.9) } else { rgba(0, 0.75) });
+            c.stroke_round(r.inset(-1.5), RADIUS + 1.5, 2.0, if th.dark { rgba(0xffffff, 0.9) } else { rgba(0, 0.75) });
         }
         let v = r.intersect(&view);
         if v.w() > 30.0 {
-            let s = format!("Zoom {:.0}%", z.level * 100.0);
-            c.clip(v, || c.text(&s, v, &ts(12.0, Color::WHITE).w(600).center()));
+            let s = trf!("Zoom {0}%", (z.level * 100.0).round());
+            c.clip(v, || c.text(&s, v, &ts(12.0, th.on_accent).w(600).center()));
         }
         if h > 0.01 && r.w() > 40.0 {
             for q in [r.l + 4.5, r.r - 6.0] {
-                c.fill_round(rect(q, r.center().y - 6.0, 1.5, 12.0), 0.75, rgba(0xffffff, 0.7 * h));
+                c.fill_round(rect(q, r.center().y - 6.0, 1.5, 12.0), 0.75, th.on_accent.alpha(0.7 * h));
             }
         }
         if oa.hover || ob.hover || matches!(self.drag, Drag::ZoomA(..) | Drag::ZoomB(..)) {
@@ -403,7 +404,7 @@ impl Studio {
         }
         if o.rclicked {
             self.sel = Sel::Zoom(n);
-            let items = vec![MenuItem::new("Delete Zoom").key("Del").icon("trash-2")];
+            let items = vec![MenuItem::new(tr("Delete Zoom")).key("Del").icon("trash-2")];
             ui.open_menu(id("zoom-menu"), Rect::centered(ui.i.mouse, 1.0, 1.0), items, 150.0);
         }
     }
@@ -414,7 +415,7 @@ impl Studio {
         let oa = ui.interact(idn("clip-a", i), Rect { r: r.l + edge, ..r });
         let ob = ui.interact(idn("clip-b", i), Rect { l: r.r - edge, ..r });
         let o = ui.interact_below(idn("clip", i), r);
-        ui.node(o.id, r.intersect(&view), Role::Radio, &format!("Clip {}", i + 1)).on = Some(self.sel == Sel::Clip(i));
+        ui.node(o.id, r.intersect(&view), Role::Radio, &trf!("Clip {0}", i + 1)).on = Some(self.sel == Sel::Clip(i));
         let c = ui.c;
         let th = ui.th;
         let vis = r.intersect(&view.inset(-20.0));
@@ -450,9 +451,9 @@ impl Studio {
             }
             c.fill(vis, rgba(0xffffff, 0.07 * o.h));
         });
-        c.stroke_round(r.inset(0.5), 7.5, 1.0, rgba(0xffffff, 0.14));
+        c.stroke_round(r.inset(0.5), RADIUS + 0.5, 1.0, rgba(0xffffff, 0.14));
         if self.sel == Sel::Clip(i) {
-            c.stroke_round(r.inset(1.0), 7.5, 2.5, th.accent);
+            c.stroke_round(r.inset(1.0), RADIUS, 2.5, th.accent);
         }
         let h = oa.h.max(ob.h);
         if h > 0.01 {
@@ -481,8 +482,8 @@ impl Studio {
         if o.rclicked {
             self.sel = Sel::Clip(i);
             let items = vec![
-                MenuItem::new("Split at the Playhead").key("S").icon("scissors"),
-                MenuItem::new("Delete Clip").key("Del").icon("trash-2").enable(self.p.clips.len() > 1),
+                MenuItem::new(tr("Split at the Playhead")).key("S").icon("scissors"),
+                MenuItem::new(tr("Delete Clip")).key("Del").icon("trash-2").enable(self.p.clips.len() > 1),
             ];
             ui.open_menu(id("clip-menu"), Rect::centered(ui.i.mouse, 1.0, 1.0), items, 190.0);
         }
@@ -492,8 +493,8 @@ impl Studio {
     fn edge_hint(&self, ui: &mut Ui, at: Pt, t: f64) {
         let x = at.x.clamp(37.0, (ui.size.w() - 37.0).max(37.0));
         let r = Rect::centered(pt(x, at.y - 16.0), 66.0, 22.0);
-        ui.c.fill_round(r, 6.0, rgba(0x0c0c0e, 0.92));
-        ui.c.text(&precise(t), r, &ts(11.5, Color::WHITE).w(600).center());
+        ui.c.fill_round(r, RADIUS, rgba(0x1c1c1c, 0.94));
+        ui.c.text(&precise(t), r, &ts(12.0, Color::WHITE).w(600).center());
     }
 
     /// The chips below the cuts. A click brings the removed part back.
@@ -510,7 +511,7 @@ impl Studio {
         if secs - self.p.clips[n - 1].b > 0.05 {
             list.push((self.p.secs(), secs - self.p.clips[n - 1].b, n));
         }
-        let st = ts(11.5, ui.th.text2).w(600);
+        let st = ts(12.0, ui.th.text2).w(600);
         let place = |t: f64, i: usize, w: f32| {
             let side = if i == 0 { 0.5 } else if i == n { -0.5 } else { 0.0 };
             Rect::centered(pt(ax.x(t) + w * side, r.t + CLIP_T + CLIP_H + 17.0), w, 21.0)
@@ -543,12 +544,12 @@ impl Studio {
                 continue;
             }
             let tip = match (s.is_empty(), tight) {
-                (true, _) => "Join the clips".to_string(),
-                (_, true) => format!("Bring this part back ({s})"),
-                _ => "Bring this part back".to_string(),
+                (true, _) => tr("Join the clips").to_string(),
+                (_, true) => trf!("Bring this part back ({0})", s),
+                _ => tr("Bring this part back").to_string(),
             };
             let o = ui.interact(idn("cut", i), q);
-            ui.c.fill_round(q, 6.0, ui.th.ctl.mix(ui.th.ctl_hover, o.h));
+            ui.raised(q, RADIUS, ui.th.ctl.mix(ui.th.ctl_hover, o.h).mix(ui.th.ctl_press, o.p), 1.0);
             ui.c.icon("scissors", rect(q.l + 6.0, q.t, 14.0, q.h()), 12.0, ui.th.text2.mix(ui.th.text, o.h));
             if !tight {
                 ui.c.text(&s, Rect { l: q.l + 23.0, ..q }, &st);

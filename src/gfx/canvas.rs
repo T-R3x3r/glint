@@ -589,19 +589,21 @@ impl Canvas {
 
     /// Draws an icon centered in `r`. The icon is `size` units wide.
     pub fn icon(&self, name: &'static str, r: Rect, size: f32, c: Color) {
-        self.icon_w(name, r, size, c, 1.8)
+        self.icon_with(name, r, size, c, 0.0)
     }
-    pub fn icon_w(&self, name: &'static str, r: Rect, size: f32, c: Color, stroke: f32) {
-        let Ok((g, solid)) = icons::geometry(&self.g.factory, name) else { return };
-        let k = size / 24.0;
+    /// An icon with heavier lines, for small sizes and for icons on pictures.
+    pub fn icon_bold(&self, name: &'static str, r: Rect, size: f32, c: Color) {
+        self.icon_with(name, r, size, c, 0.55)
+    }
+    fn icon_with(&self, name: &'static str, r: Rect, size: f32, c: Color, extra: f32) {
+        let Ok((g, grid)) = icons::geometry(&self.g.factory, name) else { return };
         let s = self.scale.get();
         let snap = |v: f32| (v * s).round() / s;
         let o = pt(snap(r.center().x - size / 2.0), snap(r.center().y - size / 2.0));
-        self.with(scale_translate(k, o.x, o.y), || {
-            if solid {
-                self.fill_geo(&g, c)
-            } else {
-                self.stroke_geo(&g, stroke, c)
+        self.with(scale_translate(size / grid, o.x, o.y), || {
+            self.fill_geo(&g, c);
+            if extra > 0.0 {
+                self.stroke_geo(&g, extra, c);
             }
         });
     }
@@ -666,6 +668,10 @@ impl Canvas {
         }
     }
     pub fn text(&self, s: &str, r: Rect, st: &TextStyle) {
+        if crate::testing::checks_texts() {
+            let (w, h) = self.measure(s, st, r.w());
+            crate::testing::text_fits(s, if st.wrap { h - r.h() } else { w - r.w() });
+        }
         if let Some(l) = self.layout(s, st, r.w(), r.h()) {
             self.draw_layout(&l, r.tl(), st.color);
         }

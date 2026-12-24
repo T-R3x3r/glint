@@ -13,6 +13,7 @@ use crate::annotate::picker::{panel, ColorPop, Pick};
 use crate::annotate::side::{Side, PLACES};
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
+use crate::lang::tr;
 use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
 use crate::ui::*;
 use crate::{app, settings, toast, util};
@@ -238,7 +239,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
     let (w, h) = ((1240.0 * s).min(m.work.w() * 0.94), (860.0 * s).min(m.work.h() * 0.94));
     let cascade = window::all().iter().filter(|w| w.is::<Studio>()).count() as f32 * 28.0 * s;
     let r = Rect::centered(m.work.center(), w, h).offset(cascade, cascade).clamp_into(&m.work).round();
-    let o = Opts { min: (900, 640), ..Opts::app("Video Editor - Glint", r) };
+    let o = Opts { min: (900, 640), ..Opts::app(tr("Video Editor - Glint"), r) };
     let w = match window::open(o, Box::new(st)) {
         Ok(w) => w,
         Err(e) => return crate::log!("video editor: {e}"),
@@ -266,7 +267,7 @@ pub(super) fn open(e: Entry, l: Loaded) {
         app::post(move || {
             let Some(w) = window::get(h) else { return };
             if let Some(m) = error {
-                toast::error("The sound of the video could not be read", &format!("The video plays and exports without it. {m}"));
+                toast::error(tr("The sound of the video could not be read"), &trf!("The video plays and exports without it. {0}", m));
             }
             w.with::<Studio, _>(|s| {
                 s.player.set_tracks(t);
@@ -299,12 +300,12 @@ impl Rows<'_, '_> {
     }
     fn label(&mut self, s: &str) {
         let c = self.ui.th.text2.alpha(self.alpha());
-        self.ui.c.text(s, rect(self.l, self.y, self.w, 18.0), &ts(12.5, c).w(500));
+        self.ui.c.text(s, rect(self.l, self.y, self.w, 18.0), &ts(12.0, c));
         self.y += 24.0;
     }
     fn toggle(&mut self, s: &str, v: &mut bool) {
-        let r = rect(self.l, self.y, self.w, 26.0);
-        self.ui.c.text(s, r, &ts(13.0, self.ui.th.text.alpha(self.alpha())).w(500));
+        let r = rect(self.l, self.y, self.w - 2.0, 26.0);
+        self.ui.c.text(s, r, &ts(14.0, self.ui.th.text.alpha(self.alpha())));
         self.ui.name_next(s);
         self.ui.toggle(id(s) ^ 0x701, r, v);
         self.y += 38.0;
@@ -318,8 +319,8 @@ impl Rows<'_, '_> {
         let th = self.ui.th;
         let a = self.alpha();
         let r = rect(self.l, self.y, self.w, 18.0);
-        self.ui.c.text(s, r, &ts(12.5, th.text2.alpha(a)).w(500));
-        self.ui.c.text(&value, r, &ts(12.5, th.text.alpha(a)).w(500).right());
+        self.ui.c.text(s, r, &ts(12.0, th.text2.alpha(a)));
+        self.ui.c.text(&value, r, &ts(12.0, th.text.alpha(a)).right());
         self.ui.name_next(s);
         let hit = self.ui.slider_ticks(id(s) ^ 0x703, rect(self.l, self.y + 21.0, self.w, 24.0), v, min, max, step, ticks);
         self.y += 58.0;
@@ -335,7 +336,7 @@ impl Rows<'_, '_> {
         self.y += 15.0;
     }
     fn note(&mut self, s: &str) {
-        let st = ts(12.5, self.ui.th.text2).wrap().top();
+        let st = ts(12.0, self.ui.th.text2).wrap().top();
         let h = self.ui.c.measure(s, &st, self.w).1;
         self.ui.c.text(s, rect(self.l, self.y, self.w, h + 4.0), &st);
         self.y += h + 16.0;
@@ -393,10 +394,10 @@ impl Studio {
         let n = self.p.zooms.len();
         self.p.zoom_to_clicks(&self.src.ev, self.src.secs);
         match self.p.zooms.len() - n {
-            0 if self.src.ev.clicks.is_empty() => toast::show("info", "No clicks found", "This recording contains no mouse clicks."),
-            0 => toast::show("info", "All clicks have a zoom", ""),
-            1 => toast::show("wand-sparkles", "1 zoom added", ""),
-            k => toast::show("wand-sparkles", &format!("{k} zooms added"), ""),
+            0 if self.src.ev.clicks.is_empty() => toast::show("info", tr("No clicks found"), tr("This recording contains no mouse clicks.")),
+            0 => toast::show("info", tr("All clicks have a zoom"), ""),
+            1 => toast::show("wand-sparkles", tr("1 zoom added"), ""),
+            k => toast::show("wand-sparkles", &trf!("{0} zooms added", k), ""),
         }
     }
 
@@ -427,7 +428,7 @@ impl Studio {
                 match &r {
                     Ok(path) => {
                         if let Then::File(_) = then {
-                            toast::show("check", "Video saved", &path.to_string_lossy());
+                            toast::show("check", tr("Video saved"), &path.to_string_lossy());
                             return false;
                         }
                         p.save(&exported_file(&s.entry));
@@ -437,7 +438,7 @@ impl Studio {
                     }
                     Err(m) => {
                         if !m.is_empty() {
-                            toast::error("The video could not be exported", m);
+                            toast::error(tr("The video could not be exported"), m);
                         }
                         false
                     }
@@ -456,7 +457,7 @@ impl Studio {
         self.menu = false;
         self.player.pause();
         let stem = std::path::Path::new(&self.entry.file).file_stem().unwrap_or_default().to_string_lossy().to_string();
-        let (name, kind) = if self.gif { (format!("{stem}.gif"), ("GIF", "*.gif")) } else { (format!("{stem}.mp4"), ("MP4 video", "*.mp4")) };
+        let (name, kind) = if self.gif { (format!("{stem}.gif"), ("GIF", "*.gif")) } else { (format!("{stem}.mp4"), (tr("MP4 video"), "*.mp4")) };
         ui.defer(move || {
             let s = settings::get();
             let dir = if s.last_save_dir.is_empty() { s.export_path() } else { PathBuf::from(&s.last_save_dir) };
@@ -476,38 +477,37 @@ impl Studio {
     fn toolbar(&mut self, ui: &mut Ui) {
         let th = ui.th;
         let bar = rect(0.0, 0.0, ui.size.w(), BAR);
-        ui.c.fill(bar, th.bar);
+        ui.bar(bar);
         ui.c.fill(rect(0.0, BAR - 1.0, bar.w(), 1.0), th.line);
         ui.caption(bar);
         let cw = caption_buttons(ui, bar);
         let cy = BAR / 2.0;
 
         let b = |i, t, on: bool| ib(i, t).enabled(on).size(16.0);
-        if ui.icon_button(id("undo"), rect(12.0, cy - 15.0, 32.0, 30.0), b("undo-2", "Undo\tCtrl+Z", !self.undo.is_empty())).clicked {
+        if ui.icon_button(id("undo"), rect(12.0, cy - 16.0, 34.0, 32.0), b("undo-2", tr("Undo\tCtrl+Z"), !self.undo.is_empty())).clicked {
             self.step_history(true);
         }
-        if ui.icon_button(id("redo"), rect(46.0, cy - 15.0, 32.0, 30.0), b("redo-2", "Redo\tCtrl+Y", !self.redo.is_empty())).clicked {
+        if ui.icon_button(id("redo"), rect(48.0, cy - 16.0, 34.0, 32.0), b("redo-2", tr("Redo\tCtrl+Y"), !self.redo.is_empty())).clicked {
             self.step_history(false);
         }
 
-        let ex = rect(bar.r - cw - 10.0 - 82.0, cy - 15.0, 82.0, 30.0);
-        let o = ui.interact(id("export"), ex);
-        ui.c.fill_round(ex, 15.0, th.accent.mix(th.accent_hover, o.h).mix(rgb(0x0062d6), o.p));
-        ui.c.text("Export", ex, &ts(13.0, Color::WHITE).w(600).center());
-        ui.tooltip(&o, ex, "Export\tCtrl+E");
+        let ew = ui.button_width(tr("Export")).max(82.0);
+        let ex = rect(bar.r - cw - 10.0 - ew, cy - 16.0, ew, 32.0);
+        let o = ui.button(id("export"), ex, tr("Export"), Kind::Primary);
+        ui.tooltip(&o, ex, tr("Export\tCtrl+E"));
         if o.clicked || ui.key_ch('E', "c") {
             self.menu = !self.menu;
         }
-        let cp = rect(ex.l - 40.0, cy - 15.0, 32.0, 30.0);
-        let tip = if self.gif { "Export and copy as GIF\tCtrl+C" } else { "Export and copy as MP4\tCtrl+C" };
+        let cp = rect(ex.l - 42.0, cy - 16.0, 36.0, 32.0);
+        let tip = if self.gif { tr("Export and copy as GIF\tCtrl+C") } else { tr("Export and copy as MP4\tCtrl+C") };
         if ui.icon_button(id("copy"), cp, ib("copy", tip).bg().size(16.0)).clicked {
             self.export(ui, Then::Copy);
         }
 
         let title = std::path::Path::new(&self.entry.file).file_stem().unwrap_or_default().to_string_lossy().to_string();
-        let st = ts(13.5, th.text).w(600);
-        let mark = if self.edited() { "Edited" } else { "" };
-        let sm = ts(12.5, th.text3).w(500);
+        let st = ts(14.0, th.text).w(600);
+        let mark = if self.edited() { tr("Edited") } else { "" };
+        let sm = ts(12.0, th.text3);
         let room = Rect { l: 92.0, r: cp.l - 14.0, ..bar };
         let mw = if mark.is_empty() { 0.0 } else { ui.c.measure(mark, &sm, 0.0).0 + 10.0 };
         let w = (ui.c.measure(&title, &st, 0.0).0 + 2.0).min(room.w() - mw);
@@ -519,16 +519,16 @@ impl Studio {
     // --- Tool rail and settings ---
 
     fn rail(&mut self, ui: &mut Ui, r: Rect) {
-        ui.c.fill(r, ui.th.bar);
+        ui.bar(r);
         ui.c.fill(rect(r.r - 1.0, r.t, 1.0, r.h()), ui.th.line);
         let raw = self.src.raw;
         let all = [
-            (Tab::Cursor, "mouse-pointer-2", "Cursor", raw),
-            (Tab::Keys, "keyboard", "Keystrokes", raw && self.src.ev.keys.iter().any(|k| !k.keys.is_empty())),
-            (Tab::Audio, "volume-2", "Audio", true),
-            (Tab::Camera, "video", "Camera", self.src.camera.is_some()),
-            (Tab::Background, "image", "Background", true),
-            (Tab::Blur, "blend", "Motion Blur", true),
+            (Tab::Cursor, "mouse-pointer-2", tr("Cursor"), raw),
+            (Tab::Keys, "keyboard", tr("Keystrokes"), raw && self.src.ev.keys.iter().any(|k| !k.keys.is_empty())),
+            (Tab::Audio, "volume-2", tr("Audio"), true),
+            (Tab::Camera, "video", tr("Camera"), self.src.camera.is_some()),
+            (Tab::Background, "image", tr("Background"), true),
+            (Tab::Blur, "blend", tr("Motion Blur"), true),
         ];
         let mut y = r.t + 10.0;
         for (t, icon, tip, on) in all {
@@ -537,25 +537,25 @@ impl Studio {
             }
             let b = rect(r.l + 8.0, y, 38.0, 36.0);
             let active = self.tab == t && !matches!(self.sel, Sel::Zoom(_));
-            if ui.icon_button(id(tip) ^ 0x31, b, ib(icon, tip).on(active).size(18.0).radius(9.0)).clicked {
+            if ui.icon_button(id(tip) ^ 0x31, b, ib(icon, tip).page(active).size(18.0)).clicked {
                 self.select_tab(t);
             }
             y += 42.0;
         }
         let mut y = r.b - 46.0;
         let b = rect(r.l + 8.0, y, 38.0, 36.0);
-        if ui.icon_button(id("split"), b, ib("scissors", "Split at the Playhead\tS").size(18.0).radius(9.0)).clicked {
+        if ui.icon_button(id("split"), b, ib("scissors", tr("Split at the Playhead\tS")).size(18.0)).clicked {
             self.split();
         }
         y -= 42.0;
         let b = rect(r.l + 8.0, y, 38.0, 36.0);
-        if ui.icon_button(id("add-zoom"), b, ib("zoom-in", "Add Zoom at the Playhead\tZ").size(18.0).radius(9.0)).clicked {
+        if ui.icon_button(id("add-zoom"), b, ib("zoom-in", tr("Add Zoom at the Playhead\tZ")).size(18.0)).clicked {
             self.zoom_here();
         }
         if !self.src.ev.path.is_empty() {
             y -= 42.0;
             let b = rect(r.l + 8.0, y, 38.0, 36.0);
-            if ui.icon_button(id("auto-zoom"), b, ib("wand-sparkles", "Add Zooms to All Clicks").size(18.0).radius(9.0)).clicked {
+            if ui.icon_button(id("auto-zoom"), b, ib("wand-sparkles", tr("Add Zooms to All Clicks")).size(18.0)).clicked {
                 self.auto_zoom();
             }
         }
@@ -573,7 +573,7 @@ impl Studio {
             return;
         }
         let th = ui.th;
-        ui.c.fill(r, th.bar);
+        ui.bar(r);
         ui.c.fill(rect(r.r - 1.0, r.t, 1.0, r.h()), th.line);
         let area = zoom.map_or(id("panel") ^ self.tab as u64, |_| id("panel-zoom"));
         ui.scroll_area(area, Rect { r: r.r - 1.0, ..r }, |ui, top| {
@@ -599,23 +599,23 @@ impl Studio {
     }
 
     fn cursor_panel(&mut self, v: &mut Rows) {
-        v.head("Cursor");
-        v.toggle("Show cursor", &mut self.p.cursor);
+        v.head(tr("Cursor"));
+        v.toggle(tr("Show cursor"), &mut self.p.cursor);
         v.ui.enabled = self.p.cursor;
         let s = format!("{:.1}\u{d7}", self.p.cursor_size);
-        v.slider("Size", s, &mut self.p.cursor_size, 0.5, 3.5, 0.1, 7);
-        v.label("Style");
+        v.slider(tr("Size"), s, &mut self.p.cursor_size, 0.5, 3.5, 0.1, 7);
+        v.label(tr("Style"));
         let w = (v.w - 16.0) / 3.0;
         for n in 0..3usize {
             let r = rect(v.l + (w + 8.0) * n as f32, v.y, w, 54.0);
             let o = v.ui.interact(idn("cursor-style", n), r);
             let on = self.p.cursor_style == n as u32;
-            v.ui.node(o.id, r, Role::Radio, &format!("Cursor style {}", n + 1)).on = Some(on);
+            v.ui.node(o.id, r, Role::Radio, &trf!("Cursor style {0}", n + 1)).on = Some(on);
             let t = v.ui.anim(idn("cursor-style-on", n), if on { 1.0 } else { 0.0 }, 24.0);
             let (c, th) = (v.ui.c, v.ui.th);
-            c.fill_round(r, 9.0, th.ctl.mix(th.ctl_hover, o.h));
+            v.ui.raised(r, RADIUS, th.ctl.mix(th.ctl_hover, o.h), 1.0 - t);
             if t > 0.01 {
-                c.stroke_round(r.inset(1.0), 8.0, 2.0, th.accent.alpha(t));
+                c.stroke_round(r.inset(1.0), RADIUS - 1.0, 2.0, th.accent.alpha(t));
             }
             if let Some(a) = &self.samples[n] {
                 let k = 27.0 / a.h;
@@ -626,23 +626,23 @@ impl Studio {
             }
         }
         v.y += 70.0;
-        v.label("Motion");
-        if let Some(n) = v.seg("Motion", &["Natural", "Smooth"], self.p.cursor_smooth as usize) {
+        v.label(tr("Motion"));
+        if let Some(n) = v.seg(tr("Motion"), &[tr("Natural"), tr("Smooth")], self.p.cursor_smooth as usize) {
             self.p.cursor_smooth = n == 1;
         }
-        v.check("Hide the cursor when idle", &mut self.p.cursor_idle);
-        v.check("Hide the cursor while typing", &mut self.p.cursor_typing);
+        v.check(tr("Hide the cursor when idle"), &mut self.p.cursor_idle);
+        v.check(tr("Hide the cursor while typing"), &mut self.p.cursor_typing);
         v.y += 4.0;
         v.ui.enabled = true;
         v.line();
-        v.label("Clicks");
+        v.label(tr("Clicks"));
         v.ui.enabled = self.p.cursor;
-        v.check("Press effect", &mut self.p.press);
+        v.check(tr("Press effect"), &mut self.p.press);
         v.ui.enabled = true;
-        v.check("Ripple animation", &mut self.p.ripple);
+        v.check(tr("Ripple animation"), &mut self.p.ripple);
         if self.p.ripple {
             v.y += 6.0;
-            if let Some(n) = v.seg("Ripple style", &["Outline", "Filled"], self.p.ripple_filled as usize) {
+            if let Some(n) = v.seg(tr("Ripple style"), &[tr("Outline"), tr("Filled")], self.p.ripple_filled as usize) {
                 self.p.ripple_filled = n == 1;
             }
             let step = (v.w - 20.0) / COLORS.len() as f32;
@@ -660,31 +660,31 @@ impl Studio {
             }
             v.y += 36.0;
             let s = format!("{:.0}%", self.p.ripple_size * 100.0);
-            v.slider("Ripple size", s, &mut self.p.ripple_size, 0.0, 1.0, 0.05, 0);
+            v.slider(tr("Ripple size"), s, &mut self.p.ripple_size, 0.0, 1.0, 0.05, 0);
         }
     }
 
     fn keys_panel(&mut self, v: &mut Rows) {
-        v.head("Keystrokes");
-        v.toggle("Show keystrokes", &mut self.p.keys);
+        v.head(tr("Keystrokes"));
+        v.toggle(tr("Show keystrokes"), &mut self.p.keys);
         v.ui.enabled = self.p.keys;
         // Typed text is only there when the recording showed the keystrokes.
         if self.src.ev.keys.iter().any(|k| k.text()) {
-            v.label("Keys");
-            if let Some(n) = v.seg("Keys", &["Shortcuts", "All keys"], self.p.keys_all as usize) {
+            v.label(tr("Keys"));
+            if let Some(n) = v.seg(tr("Keys"), &[tr("Shortcuts"), tr("All keys")], self.p.keys_all as usize) {
                 self.p.keys_all = n == 1;
             }
         }
         let s = format!("{:.0}%", self.p.keys_size * 100.0);
-        v.slider("Keystroke size", s, &mut self.p.keys_size, 0.0, 1.0, 0.05, 0);
-        v.label("Appearance");
-        if let Some(n) = v.seg("Appearance", &["Dark", "Light"], self.p.keys_light as usize) {
+        v.slider(tr("Keystroke size"), s, &mut self.p.keys_size, 0.0, 1.0, 0.05, 0);
+        v.label(tr("Appearance"));
+        if let Some(n) = v.seg(tr("Appearance"), &[tr("Dark"), tr("Light")], self.p.keys_light as usize) {
             self.p.keys_light = n == 1;
         }
-        v.label("Position");
-        let names = ["Bottom center", "Bottom left", "Bottom right", "Top center"];
+        v.label(tr("Position"));
+        let names = [tr("Bottom center"), tr("Bottom left"), tr("Bottom right"), tr("Top center")];
         let sel = (self.p.keys_pos as usize).min(3);
-        v.ui.name_next("Position");
+        v.ui.name_next(tr("Position"));
         if let Some(n) = v.ui.dropdown(id("keys-pos"), rect(v.l, v.y, v.w, 28.0), names[sel], &names, Some(sel)) {
             self.p.keys_pos = n as u32;
         }
@@ -693,16 +693,16 @@ impl Studio {
     }
 
     fn audio_panel(&mut self, v: &mut Rows) {
-        v.head("Audio");
+        v.head(tr("Audio"));
         let mut any = false;
         let Some(t) = self.tracks.get() else {
-            return v.note("The sound is loading...");
+            return v.note(tr("The sound is loading..."));
         };
         // A video file does not tell what its tracks contain.
         let names = match (self.src.raw, t.mic.is_some()) {
-            (true, _) => ["Computer audio", "Microphone"],
-            (false, true) => ["Track 1", "Track 2"],
-            (false, false) => ["Volume", ""],
+            (true, _) => [tr("Computer audio"), tr("Microphone")],
+            (false, true) => [tr("Track 1"), tr("Track 2")],
+            (false, false) => [tr("Volume"), ""],
         };
         let tracks = [
             (t.computer.is_some(), names[0], &mut self.p.vol_computer),
@@ -714,98 +714,99 @@ impl Studio {
             }
             any = true;
             let mut n = *vol * 100.0;
-            let s = if n < 0.5 { "Off".to_string() } else { format!("{n:.0}%") };
+            let s = if n < 0.5 { tr("Off").to_string() } else { format!("{n:.0}%") };
             if v.slider(name, s, &mut n, 0.0, 200.0, 5.0, 5) {
                 *vol = n / 100.0;
             }
         }
         if !any {
-            v.note("This recording has no sound.");
+            v.note(tr("This recording has no sound."));
         } else if self.gif {
-            v.note("A GIF has no sound. Export an MP4 file to keep it.");
+            v.note(tr("A GIF has no sound. Export an MP4 file to keep it."));
         }
     }
 
     fn camera_panel(&mut self, v: &mut Rows) {
-        v.head("Camera");
-        v.toggle("Show camera", &mut self.p.camera);
+        v.head(tr("Camera"));
+        v.toggle(tr("Show camera"), &mut self.p.camera);
         v.ui.enabled = self.p.camera;
         let s = format!("{:.0}%", self.p.cam_size * 100.0);
-        v.slider("Camera size", s, &mut self.p.cam_size, 0.0, 1.0, 0.05, 0);
-        v.label("Shape");
+        v.slider(tr("Camera size"), s, &mut self.p.cam_size, 0.0, 1.0, 0.05, 0);
+        v.label(tr("Shape"));
         let w = (v.w - 24.0) / 5.0;
         for (n, s) in ["circle", "square", "rounded", "rect", "vertical"].iter().enumerate() {
             let r = rect(v.l + (w + 6.0) * n as f32, v.y, w, 42.0);
             let o = v.ui.interact(idn("cam-shape", n), r);
             let on = self.p.cam_shape == *s;
-            let name = ["Circle", "Square", "Rounded square", "Wide", "Vertical"][n];
+            let name = [tr("Circle"), tr("Square"), tr("Rounded square"), tr("Wide"), tr("Vertical")][n];
             v.ui.node(o.id, r, Role::Radio, name).on = Some(on);
             let (c, th) = (v.ui.c, v.ui.th);
-            c.fill_round(r, 9.0, th.ctl.mix(th.ctl_hover, o.h));
+            v.ui.raised(r, RADIUS, th.ctl.mix(th.ctl_hover, o.h), if on { 0.0 } else { 1.0 });
             if on {
-                c.stroke_round(r.inset(1.0), 8.0, 2.0, th.accent);
+                c.stroke_round(r.inset(1.0), RADIUS - 1.0, 2.0, th.accent);
             }
             let (qw, qh) = [(19.0, 19.0), (19.0, 19.0), (19.0, 19.0), (27.0, 17.0), (17.0, 25.0)][n];
             let q = Rect::centered(r.center(), qw, qh);
             let radius = [9.5, 2.5, 6.0, 4.0, 4.0][n];
-            c.stroke_round(q, radius, 1.8, th.text.alpha(v.alpha()));
+            c.stroke_round(q, radius, 1.5, th.text.alpha(v.alpha()));
             if o.clicked && v.ui.enabled {
                 self.p.cam_shape = s.to_string();
             }
         }
         v.y += 58.0;
-        v.label("Position");
+        v.label(tr("Position"));
         let g = rect(v.l, v.y, 102.0, 69.0);
-        v.ui.c.fill_round(g, 8.0, v.ui.th.ctl);
+        v.ui.c.fill_round(g, RADIUS, v.ui.th.subtle);
+        v.ui.c.hairline_round(g, RADIUS, v.ui.th.ctl_line);
         for i in 0..9u32 {
             let (cx, cy) = (i % 3, i / 3);
             let q = rect(g.l + 3.0 + 32.0 * cx as f32, g.t + 3.0 + 21.0 * cy as f32, 32.0, 21.0);
             let o = v.ui.interact(idn("cam-pos", i as usize), q);
             let on = self.p.cam_pos == (cx, cy);
-            v.ui.node(o.id, q, Role::Radio, PLACES[i as usize]).on = Some(on);
+            v.ui.node(o.id, q, Role::Radio, tr(PLACES[i as usize])).on = Some(on);
             if on {
-                v.ui.c.fill_round(q.inset(1.0), 6.0, v.ui.th.accent.alpha(v.alpha()));
+                v.ui.c.fill_round(q.inset(1.0), RADIUS - 1.0, v.ui.th.accent.alpha(v.alpha()));
             }
-            let col = if on { Color::WHITE } else { v.ui.th.text3.mix(v.ui.th.text, o.h) };
+            let col = if on { v.ui.th.on_accent } else { v.ui.th.text3.mix(v.ui.th.text, o.h) };
             v.ui.c.fill_round(Rect::centered(q.center(), 10.0, 7.0), 2.0, col.alpha(v.alpha()));
             if o.clicked && v.ui.enabled {
                 self.p.cam_pos = (cx, cy);
             }
         }
         v.y += 84.0;
-        v.check("Mirror the picture", &mut self.p.cam_flip);
-        v.check("Smaller during a zoom", &mut self.p.cam_shrink);
+        v.check(tr("Mirror the picture"), &mut self.p.cam_flip);
+        v.check(tr("Smaller during a zoom"), &mut self.p.cam_shrink);
         if !self.src.ev.cam_full.is_empty() {
-            v.check("Full screen as recorded", &mut self.p.cam_full);
+            v.check(tr("Full screen as recorded"), &mut self.p.cam_full);
         }
         v.ui.enabled = true;
     }
 
     fn blur_panel(&mut self, v: &mut Rows) {
-        v.head("Motion Blur");
-        let s = if self.p.blur <= 0.0 { "Off".to_string() } else { format!("{:.0}%", self.p.blur * 100.0) };
-        v.slider("Intensity", s, &mut self.p.blur, 0.0, 1.0, 0.05, 5);
+        v.head(tr("Motion Blur"));
+        let s = if self.p.blur <= 0.0 { tr("Off").to_string() } else { format!("{:.0}%", self.p.blur * 100.0) };
+        v.slider(tr("Intensity"), s, &mut self.p.blur, 0.0, 1.0, 0.05, 5);
         v.ui.enabled = self.p.blur > 0.0;
         if self.src.raw {
-            v.check("Cursor movement", &mut self.p.blur_cursor);
+            v.check(tr("Cursor movement"), &mut self.p.blur_cursor);
         }
-        v.check("Zoom and pan", &mut self.p.blur_view);
+        v.check(tr("Zoom and pan"), &mut self.p.blur_view);
         v.ui.enabled = true;
         v.y += 4.0;
-        v.note("Motion blur makes fast movements look smooth, as in a film.");
+        v.note(tr("Motion blur makes fast movements look smooth, as in a film."));
     }
 
     fn zoom_panel(&mut self, v: &mut Rows, n: usize) {
-        v.head("Zoom");
+        v.head(tr("Zoom"));
         let mut k = self.p.zooms[n].level * 100.0;
-        if v.slider("Zoom level", format!("{k:.0}%"), &mut k, 110.0, 400.0, 5.0, 0) {
+        if v.slider(tr("Zoom level"), format!("{k:.0}%"), &mut k, 110.0, 400.0, 5.0, 0) {
             self.p.zooms[n].level = k / 100.0;
             self.last_level = k / 100.0;
         }
         let same = self.p.zooms.iter().all(|z| z.level == self.p.zooms[n].level);
         v.ui.enabled = !same;
         let r = rect(v.l, v.y - 4.0, v.w, 30.0);
-        if v.ui.button(id("zoom-all"), r, "Apply Zoom Level to All", Kind::Normal).clicked && !same {
+        if v.ui.button(id("zoom-all"), r, tr("Apply Zoom Level to All"), Kind::Normal).clicked && !same {
             for z in &mut self.p.zooms {
                 z.level = k / 100.0;
             }
@@ -813,12 +814,12 @@ impl Studio {
         v.ui.enabled = true;
         v.y += 40.0;
         v.line();
-        v.label("Zoom mode");
+        v.label(tr("Zoom mode"));
         let path = !self.src.ev.path.is_empty();
         let follow = self.p.zooms[n].follow && path;
-        if let Some(i) = v.seg("Zoom mode", &["Follow Cursor", "Manual"], !follow as usize) {
+        if let Some(i) = v.seg(tr("Zoom mode"), &[tr("Follow Cursor"), tr("Manual")], !follow as usize) {
             if i == 0 && !path {
-                toast::show("info", "No cursor data", "This video contains no cursor positions.");
+                toast::show("info", tr("No cursor data"), tr("This video contains no cursor positions."));
             } else {
                 self.p.zooms[n].follow = i == 0;
             }
@@ -860,12 +861,12 @@ impl Studio {
             v.y += m.h() + 16.0;
         }
         v.line();
-        v.label("Animation speed");
-        if let Some(i) = v.seg("Animation speed", &["Slow", "Normal", "Fast"], self.p.zoom_speed.min(2) as usize) {
+        v.label(tr("Animation speed"));
+        if let Some(i) = v.seg(tr("Animation speed"), &[tr("Slow"), tr("Normal"), tr("Fast")], self.p.zoom_speed.min(2) as usize) {
             self.p.zoom_speed = i as u32;
         }
         v.line();
-        if v.ui.button_icon(id("zoom-del"), rect(v.l, v.y, v.w, 30.0), "Delete Zoom", Some("trash-2"), Kind::Normal).clicked {
+        if v.ui.button_icon(id("zoom-del"), rect(v.l, v.y, v.w, 30.0), tr("Delete Zoom"), Some("trash-2"), Kind::Normal).clicked {
             self.delete_selection();
         }
         v.y += 40.0;
@@ -907,16 +908,16 @@ impl Studio {
         sc.draw(c, out, t, &pics);
         if self.player.failed.load(Ordering::Relaxed) {
             c.fill(out, rgba(0, 0.7));
-            c.text("This video cannot be shown.", out, &ts(14.0, Color::WHITE).w(500).center());
+            c.text(tr("This video cannot be shown."), out, &ts(14.0, Color::WHITE).center());
         } else if !ready {
             ui.animating = true;
         }
 
         let ex = rect(r.r - 42.0, r.t + 10.0, 32.0, 30.0);
-        let (icon, tip) = if self.big { ("minimize-2", "Show the Tools\tF") } else { ("maximize-2", "Large Preview\tF") };
+        let (icon, tip) = if self.big { ("minimize-2", tr("Show the Tools\tF")) } else { ("maximize-2", tr("Large Preview\tF")) };
         if self.big {
             // The button can be above a light picture.
-            c.fill_round(ex, 8.0, rgba(0x1c1c1e, 0.72));
+            c.fill_round(ex, RADIUS, rgba(0x202020, 0.78));
         }
         if ui.icon_button(id("expand"), ex, ib(icon, tip).size(15.0)).clicked {
             self.big = !self.big;
@@ -960,28 +961,28 @@ impl Studio {
         let cy = r.center().y - 2.0;
         let secs = self.p.secs();
         let pos = self.player.pos();
-        let st = ts(13.0, th.text).w(600);
+        let st = ts(14.0, th.text).w(600);
         // The player is at the start of a frame, which can be a little before the full second.
         let now = util::clock(pos + 0.02);
         let w = ui.c.measure(&now, &st, 0.0).0;
         ui.c.text(&now, rect(r.l + 22.0, r.t - 2.0, w + 4.0, r.h()), &st);
         let rest = format!("/ {}", util::clock(secs + 0.02));
-        ui.c.text(&rest, rect(r.l + 22.0 + w + 6.0, r.t - 2.0, 90.0, r.h()), &ts(13.0, th.text2).w(500));
+        ui.c.text(&rest, rect(r.l + 22.0 + w + 6.0, r.t - 2.0, 90.0, r.h()), &ts(14.0, th.text2));
 
         let m = r.center().x;
-        if ui.icon_button(id("to-start"), Rect::centered(pt(m - 48.0, cy), 36.0, 32.0), ib("skip-back", "Go to Start\tHome").size(17.0)).clicked {
+        if ui.icon_button(id("to-start"), Rect::centered(pt(m - 48.0, cy), 36.0, 32.0), ib("skip-back", tr("Go to Start\tHome")).size(17.0)).clicked {
             self.player.seek(0.0);
         }
         let playing = self.player.playing();
         let pr = Rect::centered(pt(m, cy), 42.0, 38.0);
         let o = ui.interact(id("play"), pr);
-        ui.c.fill_round(pr, 12.0, th.ctl_hover.alpha(o.h));
+        ui.c.fill_round(pr, RADIUS, th.subtle.alpha(o.h).mix(th.subtle_press, o.p));
         ui.c.icon(if playing { "f-pause" } else { "f-play" }, pr, 23.0 * (1.0 - 0.08 * o.p), th.text);
-        ui.tooltip(&o, pr, if playing { "Pause\tSpace" } else { "Play\tSpace" });
+        ui.tooltip(&o, pr, if playing { tr("Pause\tSpace") } else { tr("Play\tSpace") });
         if o.clicked {
             self.toggle_play();
         }
-        if ui.icon_button(id("to-end"), Rect::centered(pt(m + 48.0, cy), 36.0, 32.0), ib("skip-forward", "Go to End\tEnd").size(17.0)).clicked {
+        if ui.icon_button(id("to-end"), Rect::centered(pt(m + 48.0, cy), 36.0, 32.0), ib("skip-forward", tr("Go to End\tEnd")).size(17.0)).clicked {
             self.player.seek(secs);
         }
         if self.big {
@@ -995,7 +996,7 @@ impl Studio {
             ui.c.fill_round(Rect { r: q.l + q.w() * k, ..q }, h / 2.0, rgb(0xff453a));
             ui.c.circle(pt(q.l + q.w() * k, q.center().y), 4.0 + 3.0 * o.h.max(o.p), Color::WHITE);
             let mut at = pos as f32;
-            if ui.slider_keys(id("seek"), b, "Position", &mut at, 0.0, secs as f32) {
+            if ui.slider_keys(id("seek"), b, tr("Position"), &mut at, 0.0, secs as f32) {
                 self.player.seek(at as f64);
             }
             if o.held {
@@ -1004,13 +1005,13 @@ impl Studio {
             return;
         }
         let x = r.r - 22.0;
-        if ui.icon_button(id("tl-plus"), rect(x - 26.0, cy - 13.0, 26.0, 26.0), ib("plus", "Enlarge the Timeline").size(14.0)).clicked {
+        if ui.icon_button(id("tl-plus"), rect(x - 26.0, cy - 13.0, 26.0, 26.0), ib("plus", tr("Enlarge the Timeline")).size(14.0)).clicked {
             self.tl_zoom = (self.tl_zoom + 0.15).min(1.0);
         }
         let sr = rect(x - 26.0 - 6.0 - 96.0, cy - 12.0, 96.0, 24.0);
-        ui.name_next("Timeline zoom");
+        ui.name_next(tr("Timeline zoom"));
         ui.slider(id("tl-zoom"), sr, &mut self.tl_zoom, 0.0, 1.0, 0.0);
-        if ui.icon_button(id("tl-minus"), rect(sr.l - 32.0, cy - 13.0, 26.0, 26.0), ib("minus", "Reduce the Timeline").size(14.0)).clicked {
+        if ui.icon_button(id("tl-minus"), rect(sr.l - 32.0, cy - 13.0, 26.0, 26.0), ib("minus", tr("Reduce the Timeline")).size(14.0)).clicked {
             self.tl_zoom = (self.tl_zoom - 0.15).max(0.0);
         }
     }
@@ -1029,7 +1030,7 @@ impl Studio {
         let r = r.offset(0.0, -6.0 * (1.0 - t));
         ui.popover(r, |ui| {
             ui.block(r);
-            panel(ui, r, 14.0);
+            panel(ui, r, PANEL_RADIUS);
             let th = ui.th;
             let (l, w) = (r.l + 18.0, r.w() - 36.0);
             let mut y = r.t + 18.0;
@@ -1038,9 +1039,9 @@ impl Studio {
                 settings::update(|s| s.exp_gif = n == 1);
             }
             y += 46.0;
-            let label = |ui: &mut Ui, y: f32, s: &str| ui.c.text(s, rect(l, y, 110.0, 28.0), &ts(13.0, th.text).w(500));
+            let label = |ui: &mut Ui, y: f32, s: &str| ui.c.text(s, rect(l, y, 110.0, 28.0), &ts(14.0, th.text));
 
-            label(ui, y, "Resolution");
+            label(ui, y, tr("Resolution"));
             let pl = scene::placement(&self.src, &self.p);
             let side = pl.w.min(pl.h) as u32;
             let sizes: Vec<(String, u32)> = [("4K", 2160), ("1440p", 1440), ("1080p", 1080), ("720p", 720), ("480p", 480), ("360p", 360)]
@@ -1048,18 +1049,18 @@ impl Studio {
                 .filter(|s| s.1 < side)
                 .map(|s| (s.0.to_string(), s.1))
                 .collect();
-            let mut all = vec![("Original".to_string(), 0)];
+            let mut all = vec![(tr("Original").to_string(), 0)];
             all.extend(sizes);
             let names: Vec<&str> = all.iter().map(|s| s.0.as_str()).collect();
             let sel = all.iter().position(|s| s.1 == f.height).unwrap_or(0);
-            ui.name_next("Resolution");
+            ui.name_next(tr("Resolution"));
             if let Some(n) = ui.dropdown(id("exp-size"), rect(l + 110.0, y, w - 110.0, 28.0), names[sel], &names, Some(sel)) {
                 let v = all[n].1;
                 settings::update(|s| if f.gif { s.exp_gif_height = v } else { s.exp_height = v });
             }
             y += 40.0;
 
-            label(ui, y, "Frame rate");
+            label(ui, y, tr("Frame rate"));
             let list: &[u32] = match f.gif {
                 true => &[10, 15, 20, 25, 33, 50],
                 false if self.src.fps > 90.0 => &[120, 60, 30, 24],
@@ -1069,22 +1070,22 @@ impl Studio {
             let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
             let sel = list.iter().position(|n| *n == f.fps);
             let now = format!("{} FPS", f.fps);
-            ui.name_next("Frame rate");
+            ui.name_next(tr("Frame rate"));
             if let Some(n) = ui.dropdown(id("exp-fps"), rect(l + 110.0, y, w - 110.0, 28.0), &now, &names, sel) {
                 let v = list[n];
                 settings::update(|s| if f.gif { s.gif_fps = v } else { s.exp_fps = v });
             }
             y += 40.0;
 
-            label(ui, y, "Quality");
+            label(ui, y, tr("Quality"));
             let mut q = f.quality as f32;
-            ui.name_next("Quality");
+            ui.name_next(tr("Quality"));
             if ui.slider_ticks(id("exp-quality"), rect(l + 110.0, y + 2.0, w - 110.0, 24.0), &mut q, 30.0, 95.0, 1.0, 5) {
                 settings::update(|s| if f.gif { s.gif_quality = q / 100.0 } else { s.exp_quality = q as u32 });
             }
-            let st = ts(11.0, th.text3);
-            ui.c.text("Small file", rect(l + 110.0, y + 26.0, 90.0, 16.0), &st);
-            ui.c.text("Best picture", rect(r.r - 118.0, y + 26.0, 100.0, 16.0), &st.right());
+            let st = ts(12.0, th.text3);
+            ui.c.text(tr("Small file"), rect(l + 110.0, y + 26.0, 90.0, 16.0), &st);
+            ui.c.text(tr("Best picture"), rect(r.r - 118.0, y + 26.0, 100.0, 16.0), &st.right());
             y += 56.0;
 
             ui.c.fill(rect(l, y, w, 1.0), th.line);
@@ -1092,20 +1093,20 @@ impl Studio {
             let (ow, oh) = output_size(&self.src, &self.p, &f);
             let mut s = format!("{ow} \u{d7} {oh}  \u{b7}  {}", util::clock(self.p.secs()));
             s += "  \u{b7}  ";
-            s += &self.size(ui, f).map_or("\u{2026}".into(), |b| format!("about {}", util::human_size(b)));
-            ui.c.text(&s, rect(l, y, w, 20.0), &ts(12.5, th.text2).w(500).center());
+            s += &self.size(ui, f).map_or("\u{2026}".into(), |b| trf!("about {0}", util::human_size(b)));
+            ui.c.text(&s, rect(l, y, w, 20.0), &ts(12.0, th.text2).center());
             y += 34.0;
 
             let b = (w - 8.0) / 2.0;
-            if ui.button_icon(id("exp-as"), rect(l, y, b, 32.0), "Save as...", Some("folder"), Kind::Normal).clicked || ui.key_ch('S', "cs") {
+            if ui.button_icon(id("exp-as"), rect(l, y, b, 32.0), tr("Save as..."), Some("folder"), Kind::Normal).clicked || ui.key_ch('S', "cs") {
                 self.save_as(ui);
             }
-            if ui.button_icon(id("exp-copy"), rect(l + b + 8.0, y, b, 32.0), "Copy", Some("copy"), Kind::Normal).clicked {
+            if ui.button_icon(id("exp-copy"), rect(l + b + 8.0, y, b, 32.0), tr("Copy"), Some("copy"), Kind::Normal).clicked {
                 self.export(ui, Then::Copy);
             }
             y += 40.0;
-            let o = ui.button(id("exp-go"), rect(l, y, w, 34.0), "Export", Kind::Primary);
-            ui.tooltip(&o, rect(l, y, w, 34.0), "Update the recording and show it as a card\tCtrl+S");
+            let o = ui.button(id("exp-go"), rect(l, y, w, 32.0), tr("Export"), Kind::Primary);
+            ui.tooltip(&o, rect(l, y, w, 34.0), tr("Update the recording and show it as a card\tCtrl+S"));
             if o.clicked || (ui.key(VK_RETURN, "") && ui.m.focus.is_none()) {
                 self.export(ui, Then::Card);
             }
@@ -1142,18 +1143,18 @@ impl Studio {
             ui.block(full);
             ui.c.fill(full, rgba(0, 0.45 * t));
             let r = Rect::centered(full.center(), 360.0, 146.0).offset(0.0, -10.0 * (1.0 - t));
-            panel(ui, r, 14.0);
+            panel(ui, r, PANEL_RADIUS);
             let th = ui.th;
-            let title = if self.gif { "Exporting GIF..." } else { "Exporting video..." };
+            let title = if self.gif { tr("Exporting GIF...") } else { tr("Exporting video...") };
             let h = rect(r.l + 22.0, r.t + 20.0, r.w() - 44.0, 24.0);
-            ui.c.text(title, h, &ts(15.0, th.text).w(600));
-            ui.c.text(&format!("{:.0}%", v * 100.0), h, &ts(13.0, th.text2).w(500).right());
+            ui.c.text(title, h, &ts(16.0, th.text).w(600));
+            ui.c.text(&format!("{:.0}%", v * 100.0), h, &ts(14.0, th.text2).right());
             let b = rect(r.l + 22.0, r.t + 58.0, r.w() - 44.0, 6.0);
             ui.c.fill_round(b, 3.0, th.track);
             let w = ui.anim_from(id("job-bar"), 0.0, v, 14.0);
             ui.c.fill_round(Rect { r: b.l + (b.w() * w).max(6.0), ..b }, 3.0, th.accent);
-            let cancel = rect(r.r - 112.0, r.b - 48.0, 90.0, 30.0);
-            if ui.button(id("job-cancel"), cancel, "Cancel", Kind::Normal).clicked || ui.key(VK_ESCAPE, "") {
+            let [cancel] = ui.dialog_buttons(r.r - 22.0, r.b - 50.0, [tr("Cancel")]);
+            if ui.button(id("job-cancel"), cancel, tr("Cancel"), Kind::Normal).clicked || ui.key(VK_ESCAPE, "") {
                 job.cancel.store(true, Ordering::Relaxed);
             }
         });
@@ -1166,19 +1167,20 @@ impl Studio {
             ui.block(full);
             ui.c.fill(full, rgba(0, 0.4 * t));
             let r = Rect::centered(full.center(), 404.0, 172.0).offset(0.0, -12.0 * (1.0 - t));
-            panel(ui, r, 14.0);
-            ui.c.text("Export the changes?", rect(r.l + 22.0, r.t + 20.0, 320.0, 24.0), &ts(16.0, ui.th.text).w(600));
-            let msg = "Glint keeps your edits. But the video file does not contain them before you export it.";
-            ui.c.text(msg, rect(r.l + 22.0, r.t + 50.0, r.w() - 44.0, 40.0), &ts(13.0, ui.th.text2).wrap().top());
+            panel(ui, r, PANEL_RADIUS);
+            ui.c.text(tr("Export the changes?"), rect(r.l + 22.0, r.t + 20.0, 320.0, 24.0), &ts(16.0, ui.th.text).w(600));
+            let msg = tr("Glint keeps your edits. But the video file does not contain them before you export it.");
+            ui.c.text(msg, rect(r.l + 22.0, r.t + 50.0, r.w() - 44.0, 40.0), &ts(14.0, ui.th.text2).wrap().top());
             let y = r.b - 50.0;
-            if ui.button(id("sheet-save"), rect(r.r - 112.0, y, 90.0, 32.0), "Export", Kind::Primary).clicked || ui.key(VK_RETURN, "") {
+            let [save, cancel] = ui.dialog_buttons(r.r - 22.0, y, [tr("Export"), tr("Cancel")]);
+            if ui.button(id("sheet-save"), save, tr("Export"), Kind::Primary).clicked || ui.key(VK_RETURN, "") {
                 self.confirm = false;
                 self.export(ui, Then::Card);
             }
-            if ui.button(id("sheet-cancel"), rect(r.r - 210.0, y, 90.0, 32.0), "Cancel", Kind::Normal).clicked || ui.key(VK_ESCAPE, "") {
+            if ui.button(id("sheet-cancel"), cancel, tr("Cancel"), Kind::Normal).clicked || ui.key(VK_ESCAPE, "") {
                 self.confirm = false;
             }
-            if ui.button(id("sheet-later"), rect(r.l + 22.0, y, 112.0, 32.0), "Not Now", Kind::Normal).clicked {
+            if ui.button(id("sheet-later"), rect(r.l + 22.0, y, ui.button_width(tr("Not Now")).max(90.0), 32.0), tr("Not Now"), Kind::Normal).clicked {
                 self.leave = true;
                 ui.close = true;
             }
@@ -1289,7 +1291,7 @@ impl View for Studio {
         // The large preview is always dark.
         let th = ui.th;
         if self.big {
-            ui.th = &theme::DARK;
+            ui.th = theme::dark();
         }
         ui.clipped(view, |ui| self.preview(ui, view));
         self.transport(ui, tr);

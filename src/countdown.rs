@@ -94,7 +94,7 @@ impl View for Countdown {
             }
         }
         if o.hover {
-            c.icon_w("x", b, 40.0, rgba(0xffffff, 0.95), 2.0);
+            c.icon("x", b, 40.0, rgba(0xffffff, 0.95));
             ui.cursor = Cursor::Hand;
         } else {
             let st = ts(50.0 + 12.0 * (1.0 - pop), rgba(0xffffff, 0.4 + 0.58 * pop)).w(600).center();

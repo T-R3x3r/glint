@@ -132,7 +132,7 @@ impl Ui<'_> {
                 Some(n) => {
                     let (r, area) = (n.r.inset(-3.0), n.area);
                     let draw = || {
-                        let rad = (r.h() / 2.0).min(10.0);
+                        let rad = 6.0f32.min(r.h() / 2.0);
                         self.c.stroke_round(r, rad, 2.0, self.th.text);
                         self.c.stroke_round(r.inset(1.5), rad - 1.5, 1.0, self.th.bg);
                     };

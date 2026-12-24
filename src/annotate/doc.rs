@@ -3,6 +3,7 @@
 
 use super::background::Background;
 use crate::gfx::*;
+use crate::lang::en;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
@@ -13,10 +14,10 @@ pub enum Redact {
     BlackOut,
 }
 pub const REDACTS: [(Redact, &str, &str); 4] = [
-    (Redact::Pixelate, "Pixelate", "f-pixelate"),
-    (Redact::SecureBlur, "Secure Blur", "droplet"),
-    (Redact::SmoothBlur, "Smooth Blur", "blend"),
-    (Redact::BlackOut, "Black Out", "f-blackout"),
+    (Redact::Pixelate, en("Pixelate"), "f-pixelate"),
+    (Redact::SecureBlur, en("Secure Blur"), "droplet"),
+    (Redact::SmoothBlur, en("Smooth Blur"), "blend"),
+    (Redact::BlackOut, en("Black Out"), "f-blackout"),
 ];
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]

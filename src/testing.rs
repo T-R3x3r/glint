@@ -25,6 +25,29 @@ pub fn headless() -> bool {
     *ON.get_or_init(|| enabled() && std::env::var_os("GLINT_HEADLESS").is_some())
 }
 
+/// With `GLINT_CHECK_TEXTS`, the log contains each text that is larger than its place.
+pub fn checks_texts() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| headless() && std::env::var_os("GLINT_CHECK_TEXTS").is_some())
+}
+pub fn text_fits(text: &str, over: f32) {
+    static KNOWN: Mutex<Vec<String>> = Mutex::new(vec![]);
+    let mut known = KNOWN.lock().unwrap();
+    if over > 1.0 && !known.iter().any(|t| t == text) {
+        known.push(text.into());
+        crate::log!("text too large by {over}: {text}");
+    }
+}
+
+/// The answer to a dialog in a headless test, because a dialog of Windows would be visible.
+/// `GLINT_ANSWER=yes` selects the action, and all else cancels it.
+pub fn answer(title: &str, text: &str) -> Option<bool> {
+    headless().then(|| {
+        crate::log!("dialog \"{title}\": {text}");
+        std::env::var("GLINT_ANSWER").is_ok_and(|a| a == "yes")
+    })
+}
+
 /// A picture that replaces the real screen content: `GLINT_FAKE_SCREEN=file.png`. The
 /// optional file `file.png.json` lists windows and the scale of the monitor.
 pub struct Fake {

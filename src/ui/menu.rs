@@ -3,8 +3,10 @@
 
 use super::access::Role;
 use super::core::*;
+use super::widgets::RADIUS;
 use super::window::{self, Backdrop, Event, Opts, View, Win};
 use crate::gfx::*;
+use crate::lang;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Default)]
@@ -13,6 +15,9 @@ pub struct MenuItem {
     pub icon: Option<&'static str>,
     pub shortcut: String,
     pub checked: bool,
+    /// The entry is one value of a list. The current value has a colored mark at the left edge
+    /// in place of a check mark.
+    pub value: bool,
     pub disabled: bool,
     pub sep: bool,
     pub header: bool,
@@ -32,10 +37,14 @@ impl MenuItem {
         MenuItem { icon: Some(i), ..self }
     }
     pub fn key(self, k: &str) -> MenuItem {
-        MenuItem { shortcut: k.into(), ..self }
+        MenuItem { shortcut: lang::keys(k), ..self }
     }
     pub fn check(self, on: bool) -> MenuItem {
         MenuItem { checked: on, ..self }
+    }
+    /// An entry of a list from which the user selects one value.
+    pub fn pick(self, on: bool) -> MenuItem {
+        MenuItem { checked: on, value: true, ..self }
     }
     pub fn enable(self, on: bool) -> MenuItem {
         MenuItem { disabled: !on, ..self }
@@ -44,7 +53,7 @@ impl MenuItem {
         if self.sep {
             9.0
         } else {
-            30.0
+            32.0
         }
     }
 }
@@ -59,22 +68,22 @@ struct MenuView {
     has_marks: bool,
 }
 
-const PAD: f32 = 5.0;
+const PAD: f32 = 4.0;
 
 /// Opens a menu near `anchor` (screen pixels). `done` receives the selected index.
 pub fn open(anchor: Rect, items: Vec<MenuItem>, min_w: f32, done: impl FnOnce(Option<usize>) + 'static) {
     let mon = window::monitor_at(anchor.center());
     let s = mon.scale;
-    let has_marks = items.iter().any(|i| i.checked || i.icon.is_some());
+    let has_marks = items.iter().any(|i| i.checked && !i.value || i.icon.is_some());
     let w = crate::gfx::render_measure(|c| {
         let width = |i: &MenuItem| {
-            let l = c.measure(&i.label, &ts(13.0, Color::WHITE), 0.0).0;
+            let l = c.measure(&i.label, &ts(14.0, Color::WHITE), 0.0).0;
             let k = if i.shortcut.is_empty() { 0.0 } else { c.measure(&i.shortcut, &ts(12.0, Color::WHITE), 0.0).0 + 26.0 };
             l + k
         };
         items.iter().map(width).fold(0.0, f32::max)
     });
-    let w = (w + 2.0 * PAD + 22.0 + if has_marks { 26.0 } else { 0.0 }).max(min_w).min(460.0);
+    let w = (w + 2.0 * PAD + 26.0 + if has_marks { 27.0 } else { 0.0 }).max(min_w).min(460.0);
     let h = items.iter().map(|i| i.height()).sum::<f32>() + PAD * 2.0;
     let (pw, ph) = ((w * s).ceil(), (h * s).ceil());
     let mut r = rect(anchor.l, anchor.b + 4.0 * s, pw, ph);
@@ -87,6 +96,13 @@ pub fn open(anchor: Rect, items: Vec<MenuItem>, min_w: f32, done: impl FnOnce(Op
     let o = Opts { activate: true, round: true, backdrop: Backdrop::Acrylic, exclude: crate::record::active(), ..Opts::popup(r) };
     if let Err(e) = window::open(o, Box::new(view)) {
         crate::log!("menu: {e}");
+    }
+}
+
+/// Closes the open menu without a selection.
+pub fn close() {
+    if let Some(w) = window::find::<MenuView>() {
+        w.close();
     }
 }
 
@@ -113,7 +129,7 @@ impl View for MenuView {
 
     fn ui(&mut self, ui: &mut Ui) {
         let th = ui.th;
-        let alpha = if th.dark { 0.72 } else { 0.8 };
+        let alpha = if th.dark { 0.78 } else { 0.82 };
         ui.c.clear(th.popover.alpha(if super::window::has_backdrop() { alpha } else { 1.0 }));
         let mut y = PAD;
         let usable = |i: &MenuItem| !i.disabled && !i.sep;
@@ -148,11 +164,12 @@ impl View for MenuView {
             let r = rect(PAD, y, ui.size.w() - PAD * 2.0, it.height());
             y += it.height();
             if it.sep {
-                ui.c.fill(rect(r.l + 6.0, r.center().y.floor(), r.w() - 12.0, 1.0), th.line);
+                // The line goes from edge to edge.
+                ui.c.fill(rect(0.0, r.center().y.floor(), ui.size.w(), 1.0), th.line);
                 continue;
             }
             if it.header {
-                ui.c.text(&it.label, r.inset2(9.0, 0.0), &ts(11.5, th.text2).w(600));
+                ui.c.text(&it.label, r.inset2(11.0, 0.0), &ts(12.0, th.text2).w(600));
                 continue;
             }
             let o = ui.interact(idn("mi", k), r);
@@ -164,25 +181,30 @@ impl View for MenuView {
             } else if !self.key_nav && self.hot == Some(k) && !o.hover {
                 self.hot = None;
             }
-            let on = self.hot == Some(k);
-            if on {
-                ui.c.fill_round(r, 5.0, th.accent);
+            let hot = self.hot == Some(k);
+            let current = it.value && it.checked;
+            let q = r.inset2(0.0, 1.0);
+            if hot || current {
+                let press = hot && o.held;
+                ui.c.fill_round(q, RADIUS, if press { th.subtle_press } else { th.subtle });
             }
-            let a = if it.disabled { 0.4 } else { 1.0 };
-            let fg = if on { Color::WHITE } else { th.text.alpha(a) };
-            let mut tr = r.inset2(9.0, 0.0);
+            if current {
+                ui.c.fill_round(Rect::centered(pt(q.l + 1.5, q.center().y), 3.0, 16.0), 1.5, th.accent);
+            }
+            let fg = th.text.alpha(if it.disabled { 0.4 } else { 1.0 });
+            let mut tr = r.inset2(11.0, 0.0);
             if self.has_marks {
                 let m = tr.cut_l(16.0);
-                tr.l += 9.0;
+                tr.l += 11.0;
                 if it.checked {
-                    ui.c.icon_w("check", m, 14.0, fg, 2.4);
+                    ui.c.icon("check", m, 16.0, fg);
                 } else if let Some(i) = it.icon {
-                    ui.c.icon(i, m, 15.0, fg);
+                    ui.c.icon(i, m, 16.0, fg);
                 }
             }
-            ui.c.text(&it.label, tr, &ts(13.0, fg));
+            ui.c.text(&it.label, tr, &ts(14.0, fg));
             if !it.shortcut.is_empty() {
-                ui.c.text(&it.shortcut, tr, &ts(12.0, if on { fg.alpha(0.8) } else { th.text3 }).right());
+                ui.c.text(&it.shortcut, tr, &ts(12.0, th.text3.alpha(if it.disabled { 0.6 } else { 1.0 })).right());
             }
             if o.clicked && usable(it) {
                 pick = Some(k);

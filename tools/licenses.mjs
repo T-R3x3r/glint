@@ -1,7 +1,7 @@
 // Collects the license texts of all components of the program into THIRD-PARTY.txt.
-// Usage: node tools/licenses.mjs [folder of the lucide-static package]
-// Without the folder, the text for the icons stays as it is. The folder tools/licenses has the
-// texts of components that do not contain their license.
+// Usage: node tools/licenses.mjs
+// The folder tools/licenses has the text for the icons and the texts of components that do not
+// contain their license.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -29,11 +29,8 @@ for (const p of meta.packages) {
 }
 const line = '='.repeat(78)
 let out = 'Glint contains the following open source components.\n'
-const title = `\n${line}\nLucide icons  https://lucide.dev\n${line}\n\n`
-const old = readFileSync('THIRD-PARTY.txt', 'utf8').split(title)[1]?.split(`\n${line}\n`)[0]
-const icons = process.argv[2] ? readFileSync(join(process.argv[2], 'LICENSE'), 'utf8') : old
-if (!icons) throw new Error('no license text for the icons')
-out += `${title}${icons.trim()}\n`
+const icons = readFileSync(join('tools', 'licenses', 'fluent-icons.txt'), 'utf8')
+out += `\n${line}\nFluent System Icons  https://github.com/microsoft/fluentui-system-icons\n${line}\n\n${icons.trim()}\n`
 for (const [body, names] of texts) out += `\n${line}\n${names.join('\n')}\n${line}\n\n${body}\n`
 writeFileSync('THIRD-PARTY.txt', out)
 console.log(`${texts.size} texts`)

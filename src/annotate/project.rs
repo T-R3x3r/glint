@@ -4,6 +4,7 @@
 
 use super::doc::{Doc, State};
 use crate::files;
+use crate::lang::tr;
 use std::path::Path;
 
 const MAGIC: &[u8; 8] = b"GLINT\x01\r\n";
@@ -24,16 +25,16 @@ pub fn save(st: &State, path: &Path) -> Result<(), String> {
 
 pub fn load(path: &Path) -> Result<State, String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let mut rest = data.strip_prefix(MAGIC.as_slice()).ok_or("The file is not a Glint project.")?;
+    let mut rest = data.strip_prefix(MAGIC.as_slice()).ok_or(tr("The file is not a Glint project."))?;
     let mut blocks = vec![];
     while rest.len() >= 4 {
         let n = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-        let b = rest.get(4..4 + n).ok_or("The file is not complete.")?;
+        let b = rest.get(4..4 + n).ok_or(tr("The file is not complete."))?;
         blocks.push(b);
         rest = &rest[4 + n..];
     }
     if blocks.len() < 2 {
-        return Err("The file is not complete.".into());
+        return Err(tr("The file is not complete.").into());
     }
     let doc: Doc = serde_json::from_slice(blocks[0]).map_err(|e| e.to_string())?;
     let base = files::decode(blocks[1])?;

@@ -9,6 +9,7 @@ use super::stage::{line_at, text_bars};
 use super::{background, project};
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
+use crate::lang::{en, tr};
 use crate::shot::SendBox;
 use crate::ui::window::{self, caption_buttons, Event, Opts, View, Win};
 use crate::ui::*;
@@ -60,21 +61,21 @@ pub const TOOLS: [ToolInfo; 12] = [
 
 /// The editor functions with a one-letter shortcut: name, label and default letter.
 pub const TOOL_KEYS: [(&str, &str, char); 15] = [
-    ("select", "Select", 'V'),
-    ("rect", "Rectangle", 'R'),
-    ("rect-fill", "Filled Rectangle", 'F'),
-    ("ellipse", "Ellipse", 'E'),
-    ("line", "Line", 'L'),
-    ("arrow", "Arrow", 'A'),
-    ("text", "Text", 'T'),
-    ("redact", "Pixelate / Blur", 'X'),
-    ("spotlight", "Spotlight", 'S'),
-    ("counter", "Counter", 'N'),
-    ("pencil", "Pencil", 'P'),
-    ("highlight", "Highlighter", 'H'),
-    ("crop", "Crop and Resize", 'C'),
-    ("add-image", "Add Image", 'I'),
-    ("background", "Background", 'B'),
+    ("select", en("Select"), 'V'),
+    ("rect", en("Rectangle"), 'R'),
+    ("rect-fill", en("Filled Rectangle"), 'F'),
+    ("ellipse", en("Ellipse"), 'E'),
+    ("line", en("Line"), 'L'),
+    ("arrow", en("Arrow"), 'A'),
+    ("text", en("Text"), 'T'),
+    ("redact", en("Pixelate / Blur"), 'X'),
+    ("spotlight", en("Spotlight"), 'S'),
+    ("counter", en("Counter"), 'N'),
+    ("pencil", en("Pencil"), 'P'),
+    ("highlight", en("Highlighter"), 'H'),
+    ("crop", en("Crop and Resize"), 'C'),
+    ("add-image", en("Add Image"), 'I'),
+    ("background", en("Background"), 'B'),
 ];
 /// The letter of an editor function. The settings contain only the letters that the user changed.
 pub fn tool_key(s: &settings::Settings, name: &str) -> Option<char> {
@@ -85,7 +86,7 @@ pub fn tool_key(s: &settings::Settings, name: &str) -> Option<char> {
 }
 /// The label of an editor function with its letter, for a tooltip.
 fn tool_tip(name: &str) -> String {
-    let label = TOOL_KEYS.iter().find(|t| t.0 == name).map_or("", |t| t.1);
+    let label = TOOL_KEYS.iter().find(|t| t.0 == name).map_or("", |t| tr(t.1));
     tool_key(&settings::get(), name).map_or(label.to_string(), |k| format!("{label}\t{k}"))
 }
 
@@ -200,7 +201,7 @@ pub fn open_state(st: State, entry: Entry, origin: Option<PathBuf>, dirty: bool)
         refit: vec![],
         fresh: dirty,
     };
-    let o = Opts { min: (1000, 460), topmost: cfg.annotate_top, ..Opts::app("Annotate - Glint", r) };
+    let o = Opts { min: (1000, 460), topmost: cfg.annotate_top, ..Opts::app(tr("Annotate - Glint"), r) };
     if let Err(e) = window::open(o, Box::new(ed)) {
         crate::log!("annotation window: {e}");
     }
@@ -244,7 +245,7 @@ fn put_image(e: &Entry, img: &Image) -> bool {
     let png = if e.file.ends_with(".png") { std::fs::read(e.path()).ok() } else { None };
     let ok = clipboard::copy_image(img, png, Some(&e.path()));
     if !ok {
-        toast::error("The clipboard is in use", "Another app blocks the clipboard. The changes are stored in the history.");
+        toast::error(tr("The clipboard is in use"), tr("Another app blocks the clipboard. The changes are stored in the history."));
     }
     ok
 }
@@ -581,7 +582,7 @@ impl Editor {
                 Ok(i) => self.add_picture(i, at),
                 Err(e) => {
                     let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                    app::defer(move || toast::error(&format!("{name} could not be opened"), &e));
+                    app::defer(move || toast::error(&trf!("{0} could not be opened", name), &e));
                 }
             }
         }
@@ -646,31 +647,33 @@ impl Editor {
     fn toolbar(&mut self, ui: &mut Ui) {
         let th = ui.th;
         let bar = rect(0.0, 0.0, ui.size.w(), BAR);
-        ui.c.fill(bar, th.bar);
+        ui.bar(bar);
         ui.c.fill(rect(0.0, BAR - 1.0, bar.w(), 1.0), th.line);
         ui.caption(bar);
         let cw = caption_buttons(ui, bar);
         let mut right = rect(0.0, 0.0, bar.w() - cw - 10.0, BAR);
         let cy = BAR / 2.0;
 
-        let done = right.cut_r(66.0);
-        let o = ui.button(id("done"), Rect::centered(done.center(), 62.0, 30.0), "Done", Kind::Primary);
-        ui.tooltip(&o, done, "Save the changes and copy\tCtrl+S");
+        let w = ui.button_width(tr("Done")).max(64.0);
+        let done = Rect::centered(right.cut_r(w + 4.0).center(), w, 32.0);
+        let o = ui.button(id("done"), done, tr("Done"), Kind::Primary);
+        ui.tooltip(&o, done, tr("Save the changes and copy\tCtrl+S"));
         if o.clicked {
             self.finish(ui, true);
         }
-        right.cut_r(8.0);
-        let b = right.cut_r(84.0);
-        let o = ui.button(id("save-as"), Rect::centered(b.center(), 82.0, 30.0), "Save as...", Kind::Normal);
-        ui.tooltip(&o, b, "Save as\tCtrl+Shift+S");
+        right.cut_r(6.0);
+        let w = ui.button_width(tr("Save as..."));
+        let b = Rect::centered(right.cut_r(w).center(), w, 32.0);
+        let o = ui.button(id("save-as"), b, tr("Save as..."), Kind::Normal);
+        ui.tooltip(&o, b, tr("Save as\tCtrl+Shift+S"));
         if o.clicked {
             self.save_as(ui, ui.i.alt);
         }
 
         let mut x = 14.0;
         let mut round = |ui: &mut Ui, name: &str, b: IconBtn| {
-            let r = rect(x, cy - 15.0, 38.0, 30.0);
-            x += 45.0;
+            let r = rect(x, cy - 16.0, 38.0, 32.0);
+            x += 43.0;
             let tip = tool_tip(name);
             ui.name_next(tip.split('\t').next().unwrap_or(name));
             let o = ui.icon_button(id(name), r, b.bg().size(17.0));
@@ -690,33 +693,33 @@ impl Editor {
         if let Some(n) = ui.menu_pick(id("add-image")) {
             self.image_menu_pick(ui, n);
         }
-        x += 3.0;
+        x += 9.0;
 
         // The tools
         // The widest set of option chips needs 188 units next to the tools.
         let step = ((right.r - 12.0 - 188.0 - 14.0 - 4.0 - x) / TOOLS.len() as f32).clamp(24.0, 38.0).floor();
         let group = rect(x, cy - 16.0, step * TOOLS.len() as f32 + 4.0, 32.0);
-        ui.c.fill_round(group, 16.0, th.ctl);
+        ui.c.fill_round(group, RADIUS, th.subtle);
+        ui.c.hairline_round(group, RADIUS, th.ctl_line);
         let sel = TOOLS.iter().position(|t| t.tool == self.tool).unwrap_or(0);
         let pos = ui.anim(id("tool-pos"), sel as f32, 34.0);
-        ui.c.fill_round(rect(group.l + 2.0 + step * pos, group.t + 2.0, step, 28.0), 14.0, th.accent);
+        ui.c.fill_round(rect(group.l + 2.0 + step * pos, group.t + 2.0, step, 28.0), RADIUS, th.accent);
         for (i, t) in TOOLS.iter().enumerate() {
             let r = rect(group.l + 2.0 + step * i as f32, group.t + 2.0, step, 28.0);
             let o = ui.interact(idn("tool", i), r);
             let on = (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0);
             if o.h > 0.01 && on < 0.5 {
-                ui.c.fill_round(r.inset(1.0), 13.0, th.ctl_hover.alpha(o.h));
+                ui.c.fill_round(r, RADIUS, th.ctl_hover.mix(th.subtle_press, o.p).alpha(o.h));
             }
             if i > 0 {
                 let k = 1.0 - (1.0 - (pos - i as f32 + 0.5).abs()).clamp(0.0, 1.0);
                 ui.c.fill(rect(r.l - 0.5, cy - 7.0, 1.0, 14.0), th.line.alpha(k));
             }
             let size = match t.tool {
-                Tool::Select | Tool::Counter | Tool::Spotlight => 17.0,
-                Tool::Rect | Tool::Ellipse | Tool::RectFill => 15.0,
-                _ => 16.5,
+                Tool::Redact | Tool::Spotlight => 16.0,
+                _ => 18.0,
             };
-            ui.c.icon_w(t.icon, r, size, th.text.mix(Color::WHITE, on), 2.2);
+            ui.c.icon(t.icon, r, size, th.text.mix(th.on_accent, on));
             let tip = tool_tip(t.name);
             ui.node(o.id, r, Role::Radio, tip.split('\t').next().unwrap_or(t.name)).on = Some(t.tool == self.tool);
             ui.tooltip(&o, r, &tip);
@@ -737,11 +740,11 @@ impl Editor {
             return;
         }
         let mut chip = |ui: &mut Ui, name: &str, w: f32, tip: &str| {
-            let r = rect(x, cy - 15.0, w, 30.0);
-            x += w + 8.0;
+            let r = rect(x, cy - 16.0, w, 32.0);
+            x += w + 6.0;
             let o = ui.interact(id(name), r);
-            ui.c.fill_round(r, 15.0, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p));
-            ui.c.icon("chevron-down", rect(r.r - 19.0, r.t + 0.5, 12.0, 30.0), 11.0, th.text2);
+            ui.raised(r, RADIUS, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), 1.0);
+            ui.c.icon("chevron-down", rect(r.r - 19.0, r.t, 12.0, r.h()), 12.0, th.text2);
             ui.tooltip(&o, r, tip);
             // The picture is at the left side of the arrow.
             (o, Rect { r: r.r - 17.0, ..r }, r)
@@ -750,7 +753,7 @@ impl Editor {
         let has_color = !matches!(kind, Tool::Spotlight) && !(kind == Tool::Redact && style != 3);
         if has_color {
             let c = self.color();
-            let (o, r, all) = chip(ui, "opt-color", 50.0, "Color");
+            let (o, r, all) = chip(ui, "opt-color", 50.0, tr("Color"));
             self.anchors[0] = all;
             let at = pt(r.center().x + 1.0, cy);
             ui.c.circle(at, 8.5, c);
@@ -765,17 +768,17 @@ impl Editor {
                 Some(Shape::Text { size, .. }) => size / k,
                 _ => settings::get().text_size,
             };
-            let (o, r, all) = chip(ui, "opt-size", 68.0, "Text Size\t1 - 6");
-            ui.c.text(&format!("{size:.0} pt"), Rect { l: r.l + 2.0, ..r }, &ts(13.0, th.text).w(500).center());
+            let (o, r, all) = chip(ui, "opt-size", 68.0, tr("Text Size\t1 - 6"));
+            ui.c.text(&format!("{size:.0} pt"), Rect { l: r.l + 2.0, ..r }, &ts(14.0, th.text).center());
             if o.pressed {
-                let items = TEXT_SIZES.iter().map(|s| MenuItem::new(&format!("{s:.0} pt")).check((s - size).abs() < 0.6)).collect();
+                let items = TEXT_SIZES.iter().map(|s| MenuItem::new(&format!("{s:.0} pt")).pick((s - size).abs() < 0.6)).collect();
                 ui.open_menu(id("opt-size"), all, items, 90.0);
             }
             if let Some(n) = ui.menu_pick(id("opt-size")) {
                 self.set_text_size(TEXT_SIZES[n]);
             }
         } else if !matches!(kind, Tool::Redact | Tool::Spotlight | Tool::RectFill) && !(kind == Tool::Ellipse && style == 1) {
-            let (o, r, all) = chip(ui, "opt-width", 50.0, "Size\t1 - 6");
+            let (o, r, all) = chip(ui, "opt-width", 50.0, tr("Size\t1 - 6"));
             self.anchors[1] = all;
             let k = self.st.doc.scale;
             let w = self.sel.first().and_then(|i| self.st.obj(*i)).map_or(settings::get().stroke, |o| o.width / k);
@@ -786,12 +789,12 @@ impl Editor {
             }
         }
         let tip = match kind {
-            Tool::Arrow => "Arrow Style",
-            Tool::Text => "Text Style",
-            Tool::Redact => "Type and Intensity",
-            Tool::Spotlight => "Form and Intensity",
-            Tool::Counter => "Number Style",
-            Tool::Ellipse => "Outline or Filled",
+            Tool::Arrow => tr("Arrow Style"),
+            Tool::Text => tr("Text Style"),
+            Tool::Redact => tr("Type and Intensity"),
+            Tool::Spotlight => tr("Form and Intensity"),
+            Tool::Counter => tr("Number Style"),
+            Tool::Ellipse => tr("Outline or Filled"),
             _ => "",
         };
         if !tip.is_empty() {
@@ -809,7 +812,7 @@ impl Editor {
                 Tool::Ellipse => ui.c.icon(if style == 1 { "f-circle" } else { "circle" }, q, 15.0, th.text),
                 _ => {
                     let s = ["123", "ABC", "abc", "I II"][style as usize % 4];
-                    ui.c.text(s, q.inset(-6.0), &ts(11.5, th.text).w(700).center());
+                    ui.c.text(s, q.inset(-6.0), &ts(12.0, th.text).w(600).center());
                 }
             }
             if o.pressed {
@@ -817,9 +820,9 @@ impl Editor {
             }
         }
         if kind == Tool::Highlight {
-            let r = rect(x, cy - 15.0, 34.0, 30.0);
+            let r = rect(x, cy - 16.0, 36.0, 32.0);
             let on = settings::get().smart_highlight;
-            if ui.icon_button(id("smart"), r, ib("scan-text", "Snap to Text\tHold Ctrl to draw freely").bg().on(on)).clicked {
+            if ui.icon_button(id("smart"), r, ib("scan-text", tr("Snap to Text\tHold Ctrl to draw freely")).bg().on(on)).clicked {
                 settings::update(|s| s.smart_highlight = !on);
                 self.lines_for = 0;
                 self.lines = None;
@@ -847,21 +850,21 @@ impl Editor {
             }
             Pop::Width => {
                 let a = self.anchors[1];
-                let r = rect(a.center().x - 26.0, a.b + 7.0, 52.0, 6.0 * 36.0 + 12.0).clamp_into(&ui.size.inset(8.0));
+                let r = rect(a.center().x - 26.0, a.b + 6.0, 52.0, 6.0 * 36.0 + 8.0).clamp_into(&ui.size.inset(8.0));
                 let k = self.st.doc.scale;
                 let cur = self.sel.first().and_then(|i| self.st.obj(*i)).map_or(settings::get().stroke, |o| o.width / k);
                 let mut pick = None;
                 ui.popover(r, |ui| {
                     ui.block(r);
-                    panel(ui, r, 14.0);
+                    panel(ui, r, PANEL_RADIUS);
                     for (i, w) in WIDTHS.iter().enumerate() {
-                        let q = rect(r.l + 6.0, r.t + 6.0 + 36.0 * i as f32, 40.0, 36.0);
+                        let q = rect(r.l + 4.0, r.t + 4.0 + 36.0 * i as f32, 44.0, 36.0);
                         let o = ui.interact(idn("width", i), q);
                         let on = (cur - w).abs() < 0.4;
-                        ui.node(o.id, q, Role::Radio, &format!("Width {}", i + 1)).on = Some(on);
-                        ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(o.h).mix(th.accent, on as u32 as f32));
+                        ui.node(o.id, q, Role::Radio, &trf!("Width {0}", i + 1)).on = Some(on);
+                        ui.list_entry(q.inset2(0.0, 1.0), o.h, o.p, on);
                         let c = q.center();
-                        ui.c.line(c + pt(-9.0, 0.0), c + pt(9.0, 0.0), (w * 0.85 + 0.3).min(11.0), if on { Color::WHITE } else { th.text });
+                        ui.c.line(c + pt(-9.0, 0.0), c + pt(9.0, 0.0), (w * 0.85 + 0.3).min(11.0), th.text);
                         if o.clicked {
                             pick = Some(i);
                         }
@@ -880,15 +883,15 @@ impl Editor {
                 let area = self.st.doc.area;
                 ui.popover(r, |ui| {
                     ui.block(r);
-                    panel(ui, r, 14.0);
+                    panel(ui, r, PANEL_RADIUS);
                     let b = r.inset(16.0);
-                    ui.c.text("Resize Image", rect(b.l, b.t - 2.0, b.w(), 20.0), &ts(13.0, th.text).w(600));
+                    ui.c.text(tr("Resize Image"), rect(b.l, b.t - 2.0, b.w(), 20.0), &ts(14.0, th.text).w(600));
                     let fw = (b.w() - 26.0) / 2.0;
                     let y = b.t + 28.0;
-                    let st = ts(13.0, th.text).center();
-                    ui.name_next("Width");
+                    let st = ts(14.0, th.text).center();
+                    ui.name_next(tr("Width"));
                     let (cw, s1, _) = ui.text_field(id("rw"), rect(b.l, y, fw, 30.0), w, "", Some(st));
-                    ui.name_next("Height");
+                    ui.name_next(tr("Height"));
                     let (ch, s2, _) = ui.text_field(id("rh"), rect(b.r - fw, y, fw, 30.0), h, "", Some(st));
                     ui.c.icon("link", rect(b.l + fw, y, 26.0, 30.0), 13.0, th.text3);
                     let k = area.w() / area.h().max(1.0);
@@ -907,7 +910,7 @@ impl Editor {
                             *h = format!("{:.0}", (area.h() * *p as f32 / 100.0).round());
                         }
                     }
-                    let ok = ui.button(id("resize-ok"), rect(b.l, b.b - 30.0, b.w(), 30.0), "Resize", Kind::Primary).clicked;
+                    let ok = ui.button(id("resize-ok"), rect(b.l, b.b - 30.0, b.w(), 30.0), tr("Resize"), Kind::Primary).clicked;
                     if ok || s1 || s2 {
                         apply = Some(w.trim().parse::<f32>().unwrap_or(0.0));
                     }
@@ -928,12 +931,12 @@ impl Editor {
                 let mut pick = None;
                 ui.popover(r, |ui| {
                     ui.block(r);
-                    panel(ui, r, 14.0);
+                    panel(ui, r, PANEL_RADIUS);
                     for (i, e) in EMOJI.iter().enumerate() {
                         let q = rect(r.l + 6.0 + 32.0 * (i % cols) as f32, r.t + 6.0 + 32.0 * (i / cols) as f32, 32.0, 32.0);
                         let o = ui.interact(idn("emoji", i), q);
                         ui.node(o.id, q, Role::Button, e);
-                        ui.c.fill_round(q, 8.0, th.ctl_hover.alpha(o.h));
+                        ui.c.fill_round(q, RADIUS, th.subtle.alpha(o.h));
                         ui.c.text(e, q, &ts(19.0 + 2.0 * o.h, th.text).font("Segoe UI Emoji").center());
                         if o.clicked {
                             pick = Some(*e);
@@ -959,17 +962,19 @@ impl Editor {
         let a = self.anchors[2];
         let cur = self.style();
         let (names, slider): (Vec<&str>, Option<&str>) = match kind {
-            Tool::Arrow => (ARROW_STYLES.to_vec(), None),
-            Tool::Text => (TEXT_STYLES.iter().map(|t| t.name).collect(), None),
-            Tool::Redact => (REDACTS.iter().map(|r| r.1).collect(), (cur != 3).then_some("Intensity")),
-            Tool::Spotlight => (vec!["Rounded Rectangle", "Ellipse"], Some("Darkness")),
-            Tool::Ellipse => (vec!["Outline", "Filled"], None),
+            Tool::Arrow => (ARROW_STYLES.map(tr).to_vec(), None),
+            Tool::Text => (TEXT_STYLES.iter().map(|t| tr(t.name)).collect(), None),
+            Tool::Redact => (REDACTS.iter().map(|r| tr(r.1)).collect(), (cur != 3).then_some(tr("Intensity"))),
+            Tool::Spotlight => (vec![tr("Rounded Rectangle"), tr("Ellipse")], Some(tr("Darkness"))),
+            Tool::Ellipse => (vec![tr("Outline"), tr("Filled")], None),
             Tool::Counter => (COUNTER_FORMATS.to_vec(), None),
             _ => return false,
         };
         let row = if kind == Tool::Text { 40.0 } else { 36.0 };
         let extra = if kind == Tool::Counter { 100.0 } else if slider.is_some() { 60.0 } else { 0.0 };
-        let r = rect(a.center().x - 40.0, a.b + 7.0, 214.0, row * names.len() as f32 + 12.0 + extra).clamp_into(&ui.size.inset(8.0));
+        let number_text = if self.sel.is_empty() { tr("Next number") } else { tr("Number") };
+        let wide = if kind == Tool::Counter { ui.c.measure(number_text, &ts(14.0, th.text), 0.0).0 + 32.0 + 100.0 } else { 0.0 };
+        let r = rect(a.center().x - 40.0, a.b + 6.0, wide.max(220.0), row * names.len() as f32 + 8.0 + extra).clamp_into(&ui.size.inset(8.0));
         let mut pick = None;
         let mut strength = self.strength() * 100.0;
         let mut changed = false;
@@ -980,15 +985,15 @@ impl Editor {
         };
         ui.popover(r, |ui| {
             ui.block(r);
-            panel(ui, r, 14.0);
+            panel(ui, r, PANEL_RADIUS);
             for (i, name) in names.iter().enumerate() {
-                let q = rect(r.l + 6.0, r.t + 6.0 + row * i as f32, r.w() - 12.0, row);
+                let q = rect(r.l + 4.0, r.t + 4.0 + row * i as f32, r.w() - 8.0, row);
                 let o = ui.interact(idn("style", i), q);
                 let on = if kind == Tool::Counter { cur % 4 == i as u32 } else { cur == i as u32 };
                 ui.node(o.id, q, Role::Radio, name).on = Some(on);
-                ui.c.fill_round(q.inset(1.0), 9.0, th.ctl_hover.alpha(o.h).mix(th.accent, on as u32 as f32));
-                let fg = if on { Color::WHITE } else { th.text };
-                let ic = rect(q.l + 10.0, q.t, 26.0, q.h());
+                ui.list_entry(q.inset2(0.0, 1.0), o.h, o.p, on);
+                let fg = th.text;
+                let ic = rect(q.l + 12.0, q.t, 26.0, q.h());
                 match kind {
                     Tool::Arrow => arrow_icon(ui.c, Rect::centered(ic.center(), 20.0, 18.0), i as u32, fg, 2.0),
                     Tool::Redact => ui.c.icon(REDACTS[i].2, ic, 17.0, fg),
@@ -996,9 +1001,8 @@ impl Editor {
                     Tool::Ellipse => ui.c.icon(["circle", "f-circle"][i], ic, 16.0, fg),
                     Tool::Counter => {
                         let c = pt(ic.center().x, q.center().y);
-                        ui.c.circle(c, 10.0, if on { Color::WHITE } else { th.text });
-                        let k = if on { th.accent } else { th.popover };
-                        ui.c.text(["1", "A", "a", "I"][i], Rect::centered(c, 20.0, 20.0), &ts(12.0, k).w(700).center());
+                        ui.c.circle(c, 10.0, th.text);
+                        ui.c.text(["1", "A", "a", "I"][i], Rect::centered(c, 20.0, 20.0), &ts(12.0, th.popover).w(600).center());
                     }
                     _ => {}
                 }
@@ -1006,58 +1010,58 @@ impl Editor {
                     // Each entry shows its own style.
                     let l = &TEXT_STYLES[i];
                     let (w, _) = ui.c.measure(name, &ts(14.0, fg).w(l.weight).font(l.family), 0.0);
-                    let b = rect(q.l + 10.0, q.center().y - 12.0, w + 16.0, 24.0);
+                    let b = rect(q.l + 12.0, q.center().y - 12.0, w + 16.0, 24.0);
                     let demo = rgb(0xff2d55);
                     let col = match l.look {
                         Look::Filled => {
-                            ui.c.fill_round(b, 6.0, demo);
+                            ui.c.fill_round(b, RADIUS, demo);
                             Color::WHITE
                         }
                         Look::Light => {
-                            ui.c.fill_round(b, 6.0, Color::WHITE);
-                            ui.c.hairline_round(b, 6.0, rgba(0, 0.12));
+                            ui.c.fill_round(b, RADIUS, Color::WHITE);
+                            ui.c.hairline_round(b, RADIUS, rgba(0, 0.12));
                             demo
                         }
                         Look::Dark => {
-                            ui.c.fill_round(b, 6.0, rgb(0x1b1c20));
+                            ui.c.fill_round(b, RADIUS, rgb(0x1b1c20));
                             demo.mix(Color::WHITE, 0.2)
                         }
                         _ => fg,
                     };
                     ui.c.text(name, b, &ts(14.0, col).w(l.weight).font(l.family).center());
                 } else {
-                    ui.c.text(name, Rect { l: ic.r + 10.0, ..q }, &ts(13.0, fg).w(500));
+                    ui.c.text(name, Rect { l: ic.r + 10.0, ..q }, &ts(14.0, fg));
                 }
                 if o.clicked {
                     pick = Some(if kind == Tool::Counter { i as u32 + (cur / 4) * 4 } else { i as u32 });
                 }
             }
-            let y = r.t + 6.0 + row * names.len() as f32;
+            let y = r.t + 4.0 + row * names.len() as f32;
             if let Some(s) = slider {
-                ui.c.fill(rect(r.l + 14.0, y + 4.0, r.w() - 28.0, 1.0), th.line);
+                ui.c.fill(rect(r.l, y + 4.0, r.w(), 1.0), th.line);
                 ui.c.text(s, rect(r.l + 16.0, y + 9.0, 120.0, 18.0), &ts(12.0, th.text2));
                 ui.c.text(&format!("{strength:.0}"), rect(r.l + 16.0, y + 9.0, r.w() - 32.0, 18.0), &ts(12.0, th.text2).right());
                 ui.name_next(s);
                 changed = ui.slider(id("strength"), rect(r.l + 14.0, y + 28.0, r.w() - 28.0, 24.0), &mut strength, 0.0, 100.0, 1.0);
             }
             if kind == Tool::Counter {
-                ui.c.fill(rect(r.l + 14.0, y + 4.0, r.w() - 28.0, 1.0), th.line);
-                ui.c.text("Outline", rect(r.l + 16.0, y + 14.0, 120.0, 30.0), &ts(13.0, th.text));
+                ui.c.fill(rect(r.l, y + 4.0, r.w(), 1.0), th.line);
+                ui.c.text(tr("Outline"), rect(r.l + 16.0, y + 14.0, 120.0, 30.0), &ts(14.0, th.text));
                 let mut light = cur >= 4;
-                ui.name_next("Outline");
+                ui.name_next(tr("Outline"));
                 if ui.toggle(id("counter-light"), rect(r.l + 16.0, y + 14.0, r.w() - 32.0, 30.0), &mut light) {
                     pick = Some(cur % 4 + if light { 4 } else { 0 });
                 }
                 let q = rect(r.l + 16.0, y + 54.0, r.w() - 32.0, 30.0);
-                ui.c.text(if self.sel.is_empty() { "Next number" } else { "Number" }, q, &ts(13.0, th.text));
+                ui.c.text(number_text, q, &ts(14.0, th.text));
                 let b = rect(q.r - 92.0, q.t, 92.0, 30.0);
-                ui.c.fill_round(b, 15.0, th.ctl);
-                ui.c.text(&counter_label(next, cur), b, &ts(13.0, th.text).w(600).center());
-                ui.name_next("Smaller number");
+                ui.raised(b, RADIUS, th.ctl, 1.0);
+                ui.c.text(&counter_label(next, cur), b, &ts(14.0, th.text).w(600).center());
+                ui.name_next(tr("Smaller number"));
                 if ui.icon_button(id("num-less"), rect(b.l, b.t, 30.0, 30.0), ib("minus", "").size(13.0)).clicked {
                     number = Some(next.saturating_sub(1));
                 }
-                ui.name_next("Larger number");
+                ui.name_next(tr("Larger number"));
                 if ui.icon_button(id("num-more"), rect(b.r - 30.0, b.t, 30.0, 30.0), ib("plus", "").size(13.0)).clicked {
                     number = Some((next + 1).min(9999));
                 }
@@ -1084,7 +1088,7 @@ impl Editor {
     fn footer(&mut self, ui: &mut Ui) {
         let th = ui.th;
         let bar = rect(0.0, ui.size.h() - FOOT, ui.size.w(), FOOT);
-        ui.c.fill(bar, th.bar);
+        ui.bar(bar);
         ui.c.fill(rect(0.0, bar.t, bar.w(), 1.0), th.line);
         ui.caption(bar);
         let cy = bar.center().y;
@@ -1093,19 +1097,19 @@ impl Editor {
         let o = ui.interact(id("zoom"), z);
         let full = self.full_size();
         let label = format!("{:.0}%", self.zoom / full * 100.0);
-        ui.node(o.id, z, Role::Menu, "Zoom").text = label.clone();
-        ui.c.fill_round(z, 14.0, th.ctl.mix(th.ctl_hover, o.h));
-        ui.c.text(&label, Rect { r: z.r - 16.0, ..z }, &ts(13.0, th.text).w(500).center());
-        ui.c.icon("chevron-down", rect(z.r - 22.0, z.t, 12.0, 28.0), 11.0, th.text2);
+        ui.node(o.id, z, Role::Menu, tr("Zoom")).text = label.clone();
+        ui.raised(z, RADIUS, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), 1.0);
+        ui.c.text(&label, Rect { r: z.r - 16.0, ..z }, &ts(14.0, th.text).center());
+        ui.c.icon("chevron-down", rect(z.r - 22.0, z.t, 12.0, 28.0), 12.0, th.text2);
         if o.pressed {
             let mut v = vec![
-                MenuItem::new("Fit to Window").key("Ctrl+0").check(self.fit),
-                MenuItem::new("Zoom In").key("Ctrl++"),
-                MenuItem::new("Zoom Out").key("Ctrl+-"),
+                MenuItem::new(tr("Fit to Window")).key("Ctrl+0").check(self.fit),
+                MenuItem::new(tr("Zoom In")).key("Ctrl++"),
+                MenuItem::new(tr("Zoom Out")).key("Ctrl+-"),
                 MenuItem::sep(),
             ];
             let near = |z: &f32| !self.fit && (*z - self.zoom / full).abs() < 0.01;
-            v.extend(ZOOMS.iter().map(|z| MenuItem::new(&format!("{:.0}%", z * 100.0)).check(near(z))));
+            v.extend(ZOOMS.iter().map(|z| MenuItem::new(&format!("{:.0}%", z * 100.0)).pick(near(z))));
             ui.open_menu(id("zoom"), z, v, 170.0);
         }
         match ui.menu_pick(id("zoom")) {
@@ -1119,16 +1123,16 @@ impl Editor {
         let (w, h) = (self.st.doc.area.w().round(), self.st.doc.area.h().round());
         let (ow, oh) = super::render::out_size(&self.st);
         let label = format!("{:.0} × {:.0}", ow.round(), oh.round());
-        let (lw, _) = ui.c.measure(&label, &ts(12.5, th.text2), 0.0);
+        let (lw, _) = ui.c.measure(&label, &ts(12.0, th.text2), 0.0);
         let r = rect(z.r + 8.0, cy - 14.0, lw + 20.0, 28.0);
         let o = ui.interact(id("dims"), r);
         self.anchors[3] = r;
-        ui.c.fill_round(r, 14.0, th.ctl_hover.alpha(o.h));
-        ui.c.text(&label, r, &ts(12.5, th.text2.mix(th.text, o.h)).center());
+        ui.c.fill_round(r, RADIUS, th.subtle.alpha(o.h).mix(th.subtle_press, o.p));
+        ui.c.text(&label, r, &ts(12.0, th.text2.mix(th.text, o.h)).center());
         if self.st.doc.bg.active() {
-            ui.tooltip(&o, r, &format!("Resize Image\t{w:.0} × {h:.0} without the background"));
+            ui.tooltip(&o, r, &trf!("Resize Image\t{0} × {1} without the background", w.round(), h.round()));
         } else {
-            ui.tooltip(&o, r, "Resize Image");
+            ui.tooltip(&o, r, tr("Resize Image"));
         }
         if o.pressed {
             self.end_edit();
@@ -1138,7 +1142,7 @@ impl Editor {
             };
         }
         let mut x = r.r + 6.0;
-        for (name, icon, tip, back) in [("undo", "undo-2", "Undo\tCtrl+Z", true), ("redo", "redo-2", "Redo\tCtrl+Shift+Z", false)] {
+        for (name, icon, tip, back) in [("undo", "undo-2", tr("Undo\tCtrl+Z"), true), ("redo", "redo-2", tr("Redo\tCtrl+Shift+Z"), false)] {
             let on = if back { !self.undo.is_empty() } else { !self.redo.is_empty() };
             let q = rect(x, cy - 14.0, 32.0, 28.0);
             if ui.icon_button(id(name), q, ib(icon, tip).size(15.0).enabled(on)).clicked {
@@ -1150,16 +1154,15 @@ impl Editor {
         // The grip that drags the finished picture into other apps.
         let d = Rect::centered(bar.center(), 158.0, 32.0);
         let o = ui.interact(id("drag"), d);
-        ui.c.fill_round(d, 16.0, th.ctl.mix(th.ctl_hover, o.h));
-        ui.c.hairline_round(d, 16.0, th.line);
-        ui.c.text("Drag Me", d, &ts(13.0, th.text).w(500).center());
+        ui.raised(d, RADIUS, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), 1.0);
+        ui.c.text(tr("Drag Me"), d, &ts(14.0, th.text).center());
         for k in [-1.0, 1.0] {
             for i in -1..=1 {
                 let c = pt(d.center().x + 54.0 * k, cy + 4.0 * i as f32);
                 ui.c.line(c - pt(4.0, 0.0), c + pt(4.0, 0.0), 1.2, th.text3);
             }
         }
-        ui.tooltip(&o, d, "Drag the picture into another app\tHold Alt to keep the window");
+        ui.tooltip(&o, d, tr("Drag the picture into another app\tHold Alt to keep the window"));
         if o.hover {
             ui.cursor = Cursor::Grab;
         }
@@ -1175,24 +1178,24 @@ impl Editor {
             (ui.icon_button(id(name), r, ib(icon, tip).bg()), r)
         };
         // With a selected object, the key does not close the window.
-        let tip = if self.sel.is_empty() { "Copy and Close\tCtrl+C" } else { "Copy and Close" };
+        let tip = if self.sel.is_empty() { tr("Copy and Close\tCtrl+C") } else { tr("Copy and Close") };
         if btn(ui, "copy", "copy", tip).0.clicked {
             self.copy(ui, !ui.i.alt);
         }
-        if btn(ui, "pin", "f-pin", "Pin to the Screen").0.clicked {
+        if btn(ui, "pin", "pin", tr("Pin to the Screen")).0.clicked {
             self.pin(ui);
         }
-        if btn(ui, "share", "share", "Share").0.clicked {
+        if btn(ui, "share", "share", tr("Share")).0.clicked {
             self.with_file(ui, |win, p| share::files(win, &[p]));
         }
-        let (o, r) = btn(ui, "rotate", "rotate-cw", "Rotate and Flip");
+        let (o, r) = btn(ui, "rotate", "rotate-cw", tr("Rotate and Flip"));
         if o.pressed {
             let i = |l: &str, k: &'static str| MenuItem::new(l).icon(k);
             let v = vec![
-                i("Rotate Left", "rotate-ccw"),
-                i("Rotate Right", "rotate-cw"),
-                i("Flip Horizontal", "flip-horizontal"),
-                i("Flip Vertical", "flip-vertical"),
+                i(tr("Rotate Left"), "rotate-ccw"),
+                i(tr("Rotate Right"), "rotate-cw"),
+                i(tr("Flip Horizontal"), "flip-horizontal"),
+                i(tr("Flip Vertical"), "flip-vertical"),
             ];
             ui.open_menu(id("rotate"), r, v, 170.0);
         }
@@ -1203,9 +1206,9 @@ impl Editor {
 
     fn image_menu(&mut self, ui: &mut Ui, r: Rect) {
         let v = vec![
-            MenuItem::new("Choose File...").icon("folder-open"),
-            MenuItem::new("From Clipboard").icon("clipboard").key("Ctrl+V"),
-            MenuItem::new("Capture Area").icon("square-dashed"),
+            MenuItem::new(tr("Choose File...")).icon("folder-open"),
+            MenuItem::new(tr("From Clipboard")).icon("clipboard").key("Ctrl+V"),
+            MenuItem::new(tr("Capture Area")).icon("square-dashed"),
         ];
         ui.open_menu(id("add-image"), r, v, 200.0);
     }
@@ -1246,7 +1249,7 @@ impl Editor {
                     let w2 = w.clone();
                     w.with::<Editor, _>(|e| f(&w2, e, i));
                 }
-                Err(m) => toast::error("The image could not be created", &m),
+                Err(m) => toast::error(tr("The image could not be created"), &m),
             }
         });
     }
@@ -1334,7 +1337,7 @@ impl Editor {
                                 w.show();
                             }
                         }
-                        toast::error("The changes could not be stored", &m);
+                        toast::error(tr("The changes could not be stored"), &m);
                     }
                 }
             });
@@ -1380,7 +1383,7 @@ impl Editor {
                         c.0 = clipboard::sequence();
                     }
                 });
-                toast::show("check", "Copied to clipboard", "Ctrl+V adds the selected object again");
+                toast::show("check", tr("Copied to clipboard"), tr("Ctrl+V adds the selected object again"));
             });
         });
     }
@@ -1389,7 +1392,7 @@ impl Editor {
             let img2 = img.clone();
             e.store(w, &img, close, move |e| {
                 if put_image(e, &img2) {
-                    toast::show("check", "Copied to clipboard", "");
+                    toast::show("check", tr("Copied to clipboard"), "");
                     if close {
                         quick::close_id(&e.id);
                     }
@@ -1416,7 +1419,7 @@ impl Editor {
             let p = dir.join(&e.entry.file);
             let prev = clipboard::drag_preview(&img);
             if let Err(m) = files::save(&img, &p) {
-                return toast::error("The image could not be created", &m);
+                return toast::error(tr("The image could not be created"), &m);
             }
             let h = w.hwnd.0 as isize;
             let id = e.entry.id.clone();
@@ -1447,7 +1450,7 @@ impl Editor {
                     let dir = dir.or((!s.last_save_dir.is_empty()).then(|| PathBuf::from(&s.last_save_dir)));
                     let dir = dir.unwrap_or(s.export_path());
                     let mut types = files::save_types();
-                    types.push(("Glint project (editable)", "*.glint"));
+                    types.push((tr("Glint project (editable)"), "*.glint"));
                     util::pick_save(h, &entry.file, Some(&dir), &types)
                 };
                 let Some(dst) = dst else { return };
@@ -1457,7 +1460,7 @@ impl Editor {
                     Ok(()) => {
                         let dir = dst.parent().unwrap_or(Path::new("")).to_string_lossy().to_string();
                         settings::update(|s| s.last_save_dir = dir);
-                        toast::show("check", "Image saved", &dst.to_string_lossy());
+                        toast::show("check", tr("Image saved"), &dst.to_string_lossy());
                         // The entry in the history also needs its new picture before this.
                         app::finish_writes();
                         entry.saved = Some(dst);
@@ -1471,7 +1474,7 @@ impl Editor {
                             }
                         });
                     }
-                    Err(m) => toast::error("The image could not be saved", &m),
+                    Err(m) => toast::error(tr("The image could not be saved"), &m),
                 }
             });
         });
@@ -1605,19 +1608,19 @@ impl Editor {
         let i = |l: &str, k: &'static str| MenuItem::new(l).icon(k);
         let v = if self.sel.is_empty() {
             vec![
-                i("Paste", "clipboard").key("Ctrl+V"),
-                i("Select All", "square-dashed").key("Ctrl+A"),
-                i("Copy Image", "copy").key("Ctrl+C"),
-                i("Print...", "printer").key("Ctrl+P"),
+                i(tr("Paste"), "clipboard").key("Ctrl+V"),
+                i(tr("Select All"), "square-dashed").key("Ctrl+A"),
+                i(tr("Copy Image"), "copy").key("Ctrl+C"),
+                i(tr("Print..."), "printer").key("Ctrl+P"),
             ]
         } else {
             vec![
-                i("Copy", "copy").key("Ctrl+C"),
-                i("Duplicate", "copy").key("Ctrl+D"),
-                i("Bring to Front", "bring-to-front"),
-                i("Send to Back", "layers"),
+                i(tr("Copy"), "copy").key("Ctrl+C"),
+                i(tr("Duplicate"), "copy").key("Ctrl+D"),
+                i(tr("Bring to Front"), "bring-to-front"),
+                i(tr("Send to Back"), "layers"),
                 MenuItem::sep(),
-                i("Delete", "trash-2").key("Del"),
+                i(tr("Delete"), "trash-2").key("Del"),
             ]
         };
         let name = if self.sel.is_empty() { "ctx-empty" } else { "ctx-obj" };
@@ -1654,20 +1657,21 @@ impl Editor {
             ui.block(full);
             ui.c.fill(full, rgba(0, 0.35 * t));
             let r = Rect::centered(full.center(), 372.0, 168.0).offset(0.0, -12.0 * (1.0 - t));
-            panel(ui, r, 14.0);
-            ui.c.text("Keep the changes?", rect(r.l + 22.0, r.t + 20.0, 320.0, 24.0), &ts(16.0, ui.th.text).w(600));
-            let msg = "The screenshot has annotations that are not saved.";
-            ui.c.text(msg, rect(r.l + 22.0, r.t + 48.0, r.w() - 44.0, 40.0), &ts(13.0, ui.th.text2).wrap());
+            panel(ui, r, PANEL_RADIUS);
+            ui.c.text(tr("Keep the changes?"), rect(r.l + 22.0, r.t + 20.0, 320.0, 24.0), &ts(16.0, ui.th.text).w(600));
+            let msg = tr("The screenshot has annotations that are not saved.");
+            ui.c.text(msg, rect(r.l + 22.0, r.t + 48.0, r.w() - 44.0, 40.0), &ts(14.0, ui.th.text2).wrap());
             let y = r.b - 50.0;
-            if ui.button(id("sheet-save"), rect(r.r - 112.0, y, 90.0, 32.0), "Save", Kind::Primary).clicked || ui.key(VK_RETURN, "") {
+            let [save, cancel] = ui.dialog_buttons(r.r - 22.0, y, [tr("Save"), tr("Cancel")]);
+            if ui.button(id("sheet-save"), save, tr("Save"), Kind::Primary).clicked || ui.key(VK_RETURN, "") {
                 self.confirm = false;
                 self.finish(ui, false);
             }
-            if ui.button(id("sheet-cancel"), rect(r.r - 210.0, y, 90.0, 32.0), "Cancel", Kind::Normal).clicked || ui.key(VK_ESCAPE, "") {
+            if ui.button(id("sheet-cancel"), cancel, tr("Cancel"), Kind::Normal).clicked || ui.key(VK_ESCAPE, "") {
                 self.confirm = false;
                 crate::worker::stay();
             }
-            if ui.button(id("sheet-drop"), rect(r.l + 22.0, y, 112.0, 32.0), "Discard", Kind::Normal).clicked {
+            if ui.button(id("sheet-drop"), rect(r.l + 22.0, y, ui.button_width(tr("Discard")).max(90.0), 32.0), tr("Discard"), Kind::Normal).clicked {
                 self.saved = self.st.clone();
                 self.fresh = false;
                 ui.close = true;

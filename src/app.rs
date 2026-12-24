@@ -331,6 +331,21 @@ pub fn refresh_theme() {
         _ => system_dark(),
     };
     theme::set_dark(d);
+    theme::set_accent(accent());
+}
+
+/// The accent color of the user. Test runs use the standard color of Windows.
+fn accent() -> Option<theme::Palette> {
+    if crate::testing::headless() {
+        return None;
+    }
+    unsafe {
+        let mut v = [0u8; 32];
+        let mut n = v.len() as u32;
+        let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent");
+        let r = RegGetValueW(HKEY_CURRENT_USER, key, w!("AccentPalette"), RRF_RT_REG_BINARY, None, Some(v.as_mut_ptr() as _), Some(&mut n));
+        r.is_ok().then(|| theme::palette(&v[..n as usize])).flatten()
+    }
 }
 
 pub fn data_dir() -> PathBuf {

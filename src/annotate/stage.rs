@@ -6,6 +6,7 @@ use super::editor::*;
 use super::picker::checker;
 use super::render::*;
 use crate::gfx::*;
+use crate::lang::tr;
 use crate::ocr::Line;
 use crate::settings;
 use crate::ui::{edit, *};
@@ -192,9 +193,9 @@ impl Editor {
                     rect(a.l, a.b, a.w(), 70.0)
                 }
             };
-            c.fill_round(q.inset(2.0), 8.0, th.accent.alpha(0.25));
-            c.stroke_round(q.inset(3.0), 7.0, 2.5, th.accent);
-            crate::ui::glass::hint(ui, pt(r.center().x, r.t + 40.0), "Drop to combine the images", 1.0);
+            c.fill_round(q.inset(2.0), PANEL_RADIUS, th.accent.alpha(0.25));
+            c.stroke_round(q.inset(3.0), PANEL_RADIUS - 1.0, 2.0, th.accent);
+            crate::ui::glass::hint(ui, pt(r.center().x, r.t + 40.0), tr("Drop to combine the images"), 1.0);
         }
     }
 
@@ -661,7 +662,7 @@ impl Editor {
         let c = ui.c;
         let old = c.transform();
         c.set_transform(scale_translate(k, o.x + (off.x + org.x) * k, o.y + (off.y + org.y) * k) * old);
-        edit::draw_selection(ui, EDIT, &l, Pt::default(), rgba(0x3d9bff, 0.35));
+        edit::draw_selection(ui, EDIT, &l, Pt::default(), ui.th.accent.alpha(0.35));
         edit::draw_caret(ui, EDIT, &l, Pt::default(), caret, 1.8 / k);
         c.set_transform(old);
         if let Some(q) = ui.caret_at {
@@ -673,8 +674,8 @@ impl Editor {
         c.shadow(Rect::centered(b, 22.0, 22.0), 11.0, 7.0, 2.0, rgba(0, 0.35));
         c.circle(b, 11.0, Color::WHITE);
         c.circle(b, 9.6, ui.th.accent.mix(ui.th.accent_hover, q.h));
-        c.icon_w("smile", Rect::centered(b, 20.0, 20.0), 14.0, Color::WHITE, 2.4);
-        ui.tooltip(&q, Rect::centered(b, 26.0, 26.0), "Emoji");
+        c.icon("smile", Rect::centered(b, 20.0, 20.0), 14.0, ui.th.on_accent);
+        ui.tooltip(&q, Rect::centered(b, 26.0, 26.0), tr("Emoji"));
         if q.clicked {
             self.pop = if matches!(self.pop, Pop::Emoji) { Pop::None } else { Pop::Emoji };
             ui.m.focus = Some(EDIT);

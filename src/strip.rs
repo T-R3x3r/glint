@@ -2,6 +2,7 @@
 
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
+use crate::lang::tr;
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
 use crate::{app, capture, clipboard, look, pin, quick, shot, toast, util};
@@ -70,7 +71,7 @@ impl Strip {
                         _ => clipboard::copy_files(&[e.path()]),
                     };
                     if ok {
-                        toast::show("check", "Copied to clipboard", "");
+                        toast::show("check", tr("Copied to clipboard"), "");
                     }
                 });
             }
@@ -96,10 +97,10 @@ impl Strip {
                     match shot::save_copy(&mut e) {
                         Ok(p) => {
                             quick::saved(&e);
-                            toast::show("check", "Saved", &p.to_string_lossy());
+                            toast::show("check", tr("Saved"), &p.to_string_lossy());
                         }
                         Err(m) if m.is_empty() => {}
-                        Err(m) => toast::error("The file could not be saved", &m),
+                        Err(m) => toast::error(tr("The file could not be saved"), &m),
                     }
                 });
             }
@@ -113,7 +114,7 @@ impl Strip {
                 ui.defer(move || {
                     quick::close_id(&e.id);
                     e.trash();
-                    toast::show("trash-2", "Moved to the Recycle Bin", "");
+                    toast::show("trash-2", tr("Moved to the Recycle Bin"), "");
                 });
             }
             _ => ui.defer(move || look::open(&e.path())),
@@ -177,18 +178,19 @@ impl View for Strip {
         c.fill(rect(0.0, full.b - 1.0, full.w(), 1.0), white(0.28));
 
         // --- Filter ---
-        let names = ["All", "Screenshots", "Videos", "GIFs"];
-        let st = ts(13.5, Color::WHITE).w(600);
+        let names = [tr("All"), tr("Screenshots"), tr("Videos"), tr("GIFs")];
+        let st = ts(14.0, Color::WHITE).w(600);
         let ws: Vec<f32> = names.iter().map(|n| c.measure(n, &st, 0.0).0.ceil() + 32.0).collect();
-        let mut x = full.center().x - (ws.iter().sum::<f32>() + 14.0 * 3.0) / 2.0;
+        let mut x = full.center().x - (ws.iter().sum::<f32>() + 8.0 * 3.0) / 2.0;
         for (i, n) in names.iter().enumerate() {
             let r = rect(x, 24.0, ws[i], 30.0);
-            x += ws[i] + 14.0;
+            x += ws[i] + 8.0;
             let o = ui.interact(idn("filter", i), r);
             ui.node(o.id, r, Role::Radio, n).on = Some(self.filter == i);
             let on = ui.anim(idn("filter-on", i), if self.filter == i { 1.0 } else { 0.0 }, 24.0);
-            c.fill_round(r, 11.0, white(0.16 + 0.08 * o.h).mix(ui.th.accent, on));
-            c.text(n, r, &st.center());
+            c.fill_round(r, RADIUS, white(0.1 + 0.06 * o.h).mix(ui.th.accent, on));
+            c.hairline_round(r, RADIUS, white(0.1 * (1.0 - on)));
+            c.text(n, r, &ts(14.0, Color::WHITE.mix(ui.th.on_accent, on)).w(600).center());
             if o.clicked || ui.key(VIRTUAL_KEY(b'1' as u16 + i as u16), "") {
                 self.filter = i;
                 self.sel = 0;
@@ -203,12 +205,12 @@ impl View for Strip {
             let r = rect(0.0, 130.0, full.w(), 90.0);
             c.icon("history", Rect { b: r.t + 44.0, ..r }, 34.0, white(0.5));
             let none = match self.filter {
-                _ if self.all.is_empty() => "No captures yet",
-                1 => "No screenshots",
-                2 => "No videos",
-                _ => "No GIFs",
+                _ if self.all.is_empty() => tr("No captures yet"),
+                1 => tr("No screenshots"),
+                2 => tr("No videos"),
+                _ => tr("No GIFs"),
             };
-            c.text(none, Rect { t: r.t + 50.0, b: r.t + 74.0, ..r }, &ts(14.5, white(0.7)).w(500).center());
+            c.text(none, Rect { t: r.t + 50.0, b: r.t + 74.0, ..r }, &ts(14.0, white(0.7)).center());
         }
         if n > 0 {
             for (vk, d) in [(VK_LEFT, -1i32), (VK_RIGHT, 1), (VK_UP, -1), (VK_DOWN, 1), (VK_PRIOR, -5), (VK_NEXT, 5)] {
@@ -244,27 +246,27 @@ impl View for Strip {
             let o = ui.interact(idn("item", k), r);
             ui.node(o.id, r, Role::Radio, &e.file).on = Some(self.sel == k);
             let on = ui.anim(idn("item-on", k), if self.sel == k { 1.0 } else { 0.0 }, 22.0);
-            c.shadow(r, 16.0, 22.0, 6.0, rgba(0, 0.4));
+            c.shadow(r, PANEL_RADIUS, 22.0, 6.0, rgba(0, 0.4));
             match self.thumbs.get(&e.id) {
                 Some(Some(img)) => {
-                    c.fill_round(r, 16.0, rgb(0x232326));
-                    c.image_cover(img, r, 16.0, 1.0);
+                    c.fill_round(r, PANEL_RADIUS, rgb(0x232326));
+                    c.image_cover(img, r, PANEL_RADIUS, 1.0);
                 }
                 Some(None) => {
-                    c.fill_round(r, 16.0, white(0.1));
+                    c.fill_round(r, PANEL_RADIUS, white(0.1));
                     c.icon("file", r, 30.0, white(0.4));
                 }
-                None => c.fill_round(r, 16.0, white(0.08)),
+                None => c.fill_round(r, PANEL_RADIUS, white(0.08)),
             }
-            c.hairline_round(r, 16.0, white(0.16));
+            c.hairline_round(r, PANEL_RADIUS, white(0.16));
             if on > 0.01 {
-                c.stroke_round(r.inset(-2.5), 18.5, 4.5, ui.th.accent.alpha(on));
+                c.stroke_round(r.inset(-3.5), PANEL_RADIUS + 3.5, 3.0, ui.th.accent.alpha(on));
             }
             if e.media != Media::Image {
                 let s = if e.media == Media::Gif { "GIF".to_string() } else { util::clock(e.secs) };
                 let bw = c.measure(&s, &ts(12.0, Color::WHITE).w(600), 0.0).0 + 34.0;
                 let b = rect(r.l + 10.0, r.b - 32.0, bw, 22.0);
-                c.fill_round(b, 7.0, rgba(0, 0.6));
+                c.fill_round(b, RADIUS, rgba(0, 0.6));
                 c.icon(if e.media == Media::Gif { "f-gif" } else { "f-video" }, rect(b.l + 6.0, b.t, 14.0, 22.0), 13.0, white(0.95));
                 c.text(&s, Rect { l: b.l + 25.0, ..b }, &ts(12.0, white(0.95)).w(600));
             }
@@ -300,28 +302,29 @@ impl View for Strip {
         if let Some(i) = list.get(self.sel).copied() {
             let e = self.all[i].clone();
             let info = format!("{}   ·   {} × {}   ·   {}", e.file, e.w, e.h, util::ago(e.created));
-            c.text(&info, rect(full.w() * 0.2, top + CELL_H + 12.0, full.w() * 0.6, 20.0), &ts(12.5, white(0.66)).center());
+            c.text(&info, rect(full.w() * 0.2, top + CELL_H + 12.0, full.w() * 0.6, 20.0), &ts(12.0, white(0.66)).center());
             let y = top + CELL_H + 42.0;
             let image = e.media == Media::Image;
             let btns: Vec<(usize, &'static str, &'static str)> = vec![
-                (1, "copy", "Copy\tCtrl+C"),
-                (2, if image { "pencil" } else { "scissors" }, if image { "Annotate\tCtrl+E" } else { "Edit\tCtrl+E" }),
-                (3, "pin", "Pin to the Screen\tCtrl+P"),
-                (4, "download", "Save\tCtrl+S"),
-                (5, "folder-open", "Show in File Explorer"),
-                (6, "trash-2", "Delete\tDel"),
+                (1, "copy", tr("Copy\tCtrl+C")),
+                (2, if image { "pencil" } else { "scissors" }, if image { tr("Annotate\tCtrl+E") } else { tr("Edit\tCtrl+E") }),
+                (3, "pin", tr("Pin to the Screen\tCtrl+P")),
+                (4, "download", tr("Save\tCtrl+S")),
+                (5, "folder-open", tr("Show in File Explorer")),
+                (6, "trash-2", tr("Delete\tDel")),
             ];
             let btns: Vec<_> = btns.into_iter().filter(|b| b.0 != 3 || image).collect();
-            let rw = 118.0;
+            let rw = (c.measure(tr("Restore"), &ts(14.0, Color::WHITE), 0.0).0.ceil() + 55.0).max(118.0);
             let total = rw + 14.0 + btns.len() as f32 * 42.0;
             let mut x = full.center().x - total / 2.0;
             let r = rect(x, y, rw, 34.0);
             let o = ui.interact(id("restore"), r);
-            ui.node(o.id, r, Role::Button, "Restore");
-            c.fill_round(r, 11.0, ui.th.accent.mix(ui.th.accent_hover, o.h));
-            c.icon_w("corner-down-left", rect(r.l + 14.0, r.t, 18.0, r.h()), 16.0, Color::WHITE, 2.4);
-            c.text("Restore", Rect { l: r.l + 39.0, ..r }, &ts(14.0, Color::WHITE).w(600));
-            ui.tooltip(&o, r, "Show as a card. Hold Ctrl to restore more than one\tEnter");
+            ui.node(o.id, r, Role::Button, tr("Restore"));
+            let ink = ui.th.on_accent;
+            c.fill_round(r, RADIUS, ui.th.accent.mix(ui.th.accent_hover, o.h).mix(ui.th.accent_press, o.p));
+            c.icon("corner-down-left", rect(r.l + 14.0, r.t, 18.0, r.h()), 16.0, ink);
+            c.text(tr("Restore"), Rect { l: r.l + 39.0, ..r }, &ts(14.0, ink));
+            ui.tooltip(&o, r, tr("Show as a card. Hold Ctrl to restore more than one\tEnter"));
             if o.clicked || ui.key(VK_RETURN, "") || ui.key(VK_RETURN, "c") {
                 act = Some((0, i));
             }
@@ -329,7 +332,7 @@ impl View for Strip {
             for (n, icon, tip) in btns {
                 let r = rect(x, y, 34.0, 34.0);
                 x += 42.0;
-                if ui.icon_button(idn("strip-act", n), r, ib(icon, tip).bg().radius(11.0)).clicked {
+                if ui.icon_button(idn("strip-act", n), r, ib(icon, tip).bg()).clicked {
                     act = Some((n, i));
                 }
             }

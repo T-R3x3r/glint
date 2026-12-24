@@ -1,6 +1,7 @@
 //! Installation for the current user. The program file installs itself, thus no separate
 //! installer and no administrator rights are necessary.
 
+use crate::lang::tr;
 use crate::{app, ipc, settings, util};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -135,7 +136,7 @@ fn create_shortcut(exe: &Path) -> Result<()> {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_ALL)?;
         l.SetPath(&HSTRING::from(exe.as_os_str()))?;
-        l.SetDescription(w!("Screenshots and screen recording"))?;
+        l.SetDescription(&HSTRING::from(tr("Screenshots and screen recording")))?;
         let f: IPersistFile = l.cast()?;
         f.Save(&HSTRING::from(shortcut().as_os_str()), true)
     }
@@ -174,7 +175,7 @@ pub fn install(quiet: bool) {
         if let Err(e) = r {
             crate::log!("installation: {e}");
             if !quiet {
-                util::message(0, "Glint could not be installed", &e.to_string());
+                util::message(0, tr("Glint could not be installed"), &e.to_string());
             }
             std::process::exit(1);
         }
@@ -190,7 +191,12 @@ pub fn install(quiet: bool) {
 }
 
 pub fn uninstall(quiet: bool) {
-    if !quiet && !util::confirm(0, "Uninstall Glint", "Remove Glint from this computer?\n\nYour capture history and settings are also deleted. Files that you saved in other folders stay.") {
+    if !quiet && !util::confirm(
+        0,
+        tr("Uninstall Glint"),
+        tr("Remove Glint from this computer?\n\nYour capture history and settings are also deleted. Files that you saved in other folders stay."),
+        tr("Uninstall"),
+    ) {
         return;
     }
     stop_running();

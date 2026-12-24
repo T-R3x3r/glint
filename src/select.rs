@@ -4,6 +4,7 @@
 
 use crate::capture::{self, WindowInfo};
 use crate::gfx::*;
+use crate::lang::{en, tr};
 use crate::shot::{self, Held, Shot};
 use crate::ui::window::{self, Opts, View, Win};
 use crate::ui::*;
@@ -100,22 +101,22 @@ enum Drag {
 
 /// The items of the All-In-One bar: icon, name, width and key.
 const AIO: [(&str, &str, f32, char); 7] = [
-    ("scan", "Area", 66.0, 'A'),
-    ("monitor", "Fullscreen", 82.0, 'F'),
-    ("app-window", "Window", 72.0, 'W'),
-    ("arrow-down", "Scrolling", 76.0, 'S'),
-    ("timer", "Timer", 66.0, 'T'),
+    ("scan", en("Area"), 66.0, 'A'),
+    ("monitor", en("Fullscreen"), 82.0, 'F'),
+    ("app-window", en("Window"), 72.0, 'W'),
+    ("arrow-down", en("Scrolling"), 76.0, 'S'),
+    ("timer", en("Timer"), 66.0, 'T'),
     ("type", "OCR", 64.0, 'O'),
-    ("video", "Recording", 82.0, 'R'),
+    ("video", en("Recording"), 82.0, 'R'),
 ];
 const AIO_TIPS: [&str; 7] = [
-    "Capture Area",
-    "Capture Fullscreen",
-    "Capture Window",
-    "Scrolling Capture",
-    "Self-Timer",
-    "Capture Text",
-    "Record Screen",
+    en("Capture Area"),
+    en("Capture Fullscreen"),
+    en("Capture Window"),
+    en("Scrolling Capture"),
+    en("Self-Timer"),
+    en("Capture Text"),
+    en("Record Screen"),
 ];
 
 struct Select {
@@ -715,7 +716,7 @@ impl Select {
         };
         let rad = 8.0 * k;
         c.fill_round(a, rad, ui.th.accent.alpha(0.3));
-        c.stroke_round(a.inset(-k), rad + k, 2.0 * k, rgb(0x4aa3ff));
+        c.stroke_round(a.inset(-k), rad + k, 2.0 * k, ui.th.accent);
         let name = if title.is_empty() { app.clone() } else { title };
         let name: String = if name.chars().count() > 60 { name.chars().take(58).chain("…".chars()).collect() } else { name };
         ui.scaled(k, |ui| {
@@ -725,7 +726,7 @@ impl Select {
             let s2 = ts(12.0, rgba(0xffffff, 0.7)).center();
             let w = ui.c.measure(&name, &st, 0.0).0.max(ui.c.measure(&size, &s2, 0.0).0) + 32.0;
             let b = Rect::centered(a.center(), w, 50.0).round();
-            glass::panel(ui.c, b, 13.0, None);
+            glass::panel(ui.c, b, PANEL_RADIUS, None);
             ui.c.text(&name, Rect { t: b.t + 7.0, b: b.t + 27.0, ..b }, &st);
             ui.c.text(&size, Rect { t: b.t + 25.0, b: b.b - 5.0, ..b }, &s2);
         });
@@ -747,12 +748,12 @@ impl Select {
             o.y = m.y - 22.0 * k - size - info;
         }
         let r = rect(o.x.round(), o.y.round(), size, size);
-        let rad = 12.0 * k;
+        let rad = PANEL_RADIUS * k;
         let whole = Rect { b: r.b + info, ..r };
         c.shadow(whole, rad, 22.0 * k, 6.0 * k, rgba(0, 0.4));
         let half = CELLS / 2;
         c.clip_round(whole, rad, || {
-            c.fill(whole, rgb(0x1e1e20));
+            c.fill(whole, rgb(0x2c2c2c));
             for y in 0..CELLS {
                 for x in 0..CELLS {
                     let (px, py) = (m.x as i32 + x - half, m.y as i32 + y - half);
@@ -782,13 +783,14 @@ impl Select {
         let row = |n: f32| rect(r.l + 12.0 * k, r.b + 5.0 * k + n * 17.0 * k, size - 24.0 * k, 17.0 * k);
         c.text(&line, row(0.0), &ts(12.0 * k, rgba(0xffffff, 0.92)).w(600));
         let r1 = row(1.0);
-        c.fill_round(rect(r1.l, r1.center().y - 5.0 * k, 10.0 * k, 10.0 * k), 3.0 * k, col);
+        c.fill_round(rect(r1.l, r1.center().y - 5.0 * k, 10.0 * k, 10.0 * k), 2.0 * k, col);
+        c.hairline_round(rect(r1.l, r1.center().y - 5.0 * k, 10.0 * k, 10.0 * k), 2.0 * k, rgba(0xffffff, 0.3));
         c.text(&col.hex(), Rect { l: r1.l + 16.0 * k, ..r1 }, &ts(12.0 * k, rgba(0xffffff, 0.65)));
         if ui.key_ch('C', "") {
             let h = col.hex();
             ui.defer(move || {
                 crate::clipboard::copy_text(&h);
-                toast::show("pipette", "Color copied", &h);
+                toast::show("pipette", tr("Color copied"), &h);
             });
         }
     }
@@ -833,7 +835,7 @@ impl Select {
                 self.fields[i] = format!("{}", vals[i] as i32);
             }
             let st = ts(14.0, rgba(0xffffff, 0.95)).w(600).center();
-            ui.name_next(["Width", "Height"][i]);
+            ui.name_next([tr("Width"), tr("Height")][i]);
             let (_, submit, focus) = ui.text_field(wid, r, &mut self.fields[i], "", Some(st));
             if submit || (focus && ui.key(VK_TAB, "")) {
                 changed = self.fields[i].trim().parse::<f32>().ok().map(|v| (i, v));
@@ -848,7 +850,7 @@ impl Select {
                 self.fields[i] = format!("{}", (vals[i] + if up { step } else { -step }) as i32);
             }
         }
-        ui.c.text("×", rect(at.l + fw, at.t, 20.0, at.h()), &ts(13.0, rgba(0xffffff, 0.5)).center());
+        ui.c.text("×", rect(at.l + fw, at.t, 20.0, at.h()), &ts(14.0, rgba(0xffffff, 0.5)).center());
         if let Some((i, v)) = changed {
             let (mut w, mut h) = (vals[0], vals[1]);
             if i == 0 {
@@ -879,7 +881,7 @@ impl Select {
     }
 
     const CROPS: [(&'static str, f32, f32); 17] = [
-        ("Freeform", 0.0, 0.0),
+        (en("Freeform"), 0.0, 0.0),
         ("", 0.0, 0.0),
         ("1:1", 1.0, 1.0),
         ("4:3", 4.0, 3.0),
@@ -903,14 +905,14 @@ impl Select {
         let o = ui.interact(wid, r);
         let on = self.ratio.is_some();
         cell_hover(ui, r, &o);
-        let col = if on { rgb(0x4aa3ff) } else { rgba(0xffffff, 0.72 + 0.28 * o.h) };
+        let col = if on { ui.th.accent } else { rgba(0xffffff, 0.72 + 0.28 * o.h) };
         if chevron {
             ui.c.icon("crop", rect(r.l + 8.0, r.t, 20.0, r.h()), 18.0, col);
             ui.c.icon("chevron-down", rect(r.l + 30.0, r.t, 14.0, r.h()), 12.0, col.alpha(0.8));
         } else {
             ui.c.icon("crop", r, 20.0, col);
         }
-        ui.tooltip(&o, r, "Aspect ratio and size");
+        ui.tooltip(&o, r, tr("Aspect ratio and size"));
         if o.pressed {
             let items = Self::CROPS
                 .iter()
@@ -923,7 +925,7 @@ impl Select {
                         None => i == 0,
                         Some(q) => i < 10 && q == (*a, *b),
                     };
-                    MenuItem::new(n).check(now)
+                    MenuItem::new(tr(n)).pick(now)
                 })
                 .collect();
             ui.open_menu(wid, r, items, 130.0);
@@ -947,7 +949,9 @@ impl Select {
     }
 
     fn aio_bar(&mut self, ui: &mut Ui) {
-        let inner: f32 = AIO.iter().map(|i| i.2).sum::<f32>() + 2.0 * 9.0 + 10.0;
+        // Some languages have longer names.
+        let widths = AIO.map(|i| i.2.max(ui.c.measure(tr(i.1), &ts(12.0, Color::WHITE), 0.0).0.ceil() + 14.0));
+        let inner: f32 = widths.iter().sum::<f32>() + 2.0 * 9.0 + 10.0;
         let h = 62.0;
         let (w1, w2) = (inner, 214.0);
         let (p, k) = self.place(w1 + 18.0 + w2, h, false);
@@ -960,35 +964,36 @@ impl Select {
                 let a = ui.anim_from(id("bar"), 0.0, 1.0, 14.0);
                 let p = p.offset(0.0, (1.0 - a) * 10.0);
                 let bar = rect(p.l, p.t, w1, h);
-                glass::panel(ui.c, bar, 15.0, img.as_ref().map(|i| (i, back)));
+                glass::panel(ui.c, bar, PANEL_RADIUS, img.as_ref().map(|i| (i, back)));
                 let mut x = bar.l + 5.0;
-                for (i, (icon, name, w, key)) in AIO.iter().enumerate() {
+                for (i, (icon, name, _, key)) in AIO.iter().enumerate() {
+                    let w = widths[i];
                     if i == 5 || i == 6 {
                         ui.c.fill(rect(x + 4.0, bar.t + 11.0, 1.0, h - 22.0), rgba(0xffffff, 0.1));
                         x += 9.0;
                     }
-                    let r = rect(x, bar.t + 5.0, *w, h - 10.0);
+                    let r = rect(x, bar.t + 5.0, w, h - 10.0);
                     x += w;
                     let o = ui.interact(idn("aio", i), r);
-                    ui.c.fill_round(r, 11.0, rgba(0xffffff, 0.09 * o.h + 0.05 * o.p));
+                    ui.c.fill_round(r, RADIUS, press(&o));
                     let col = rgba(0xffffff, 0.97);
                     let at = Rect { b: r.t + 31.0, t: r.t + 4.0, ..r };
                     if *name == "OCR" {
                         ui.c.text("Aa", at, &ts(17.0, col).w(600).center());
                     } else {
-                        ui.c.icon_w(icon, at, 19.0, col, 2.0);
+                        ui.c.icon(icon, at, 19.0, col);
                     }
-                    ui.c.text(name, Rect { t: r.t + 29.0, b: r.b - 3.0, ..r }, &ts(12.5, rgba(0xffffff, 0.62 + 0.3 * o.h)).center());
+                    ui.c.text(tr(name), Rect { t: r.t + 29.0, b: r.b - 3.0, ..r }, &ts(12.0, rgba(0xffffff, 0.62 + 0.3 * o.h)).center());
                     if o.hover {
                         ui.cursor = Cursor::Arrow;
                     }
-                    ui.tooltip(&o, Rect { t: bar.t, b: bar.b, ..r }, &format!("{}\t{key}", AIO_TIPS[i]));
+                    ui.tooltip(&o, Rect { t: bar.t, b: bar.b, ..r }, &format!("{}\t{key}", tr(AIO_TIPS[i])));
                     if o.clicked {
                         act = Some(i);
                     }
                 }
                 let b2 = rect(bar.r + 18.0, p.t, w2, h);
-                glass::panel(ui.c, b2, 15.0, img.as_ref().map(|i| (i, back)));
+                glass::panel(ui.c, b2, PANEL_RADIUS, img.as_ref().map(|i| (i, back)));
                 self.size_fields(ui, Rect { l: b2.l + 16.0, ..b2 }, 54.0);
                 ui.c.fill(rect(b2.r - 63.0, b2.t + 11.0, 1.0, h - 22.0), rgba(0xffffff, 0.1));
                 self.crop_menu(ui, rect(b2.r - 57.0, b2.t + 10.0, 50.0, h - 20.0), true);
@@ -1020,7 +1025,7 @@ impl Select {
     }
 
     fn scroll_bar(&mut self, ui: &mut Ui) {
-        let label = "Start Capture";
+        let label = tr("Start Capture");
         let w = render_width(ui.c, label);
         let (p, k) = self.place(w, 34.0, false);
         let mut go = false;
@@ -1047,45 +1052,45 @@ impl Select {
                 let a = ui.anim_from(id("rec"), 0.0, 1.0, 14.0);
                 let p = p.offset(0.0, (1.0 - a) * 10.0);
                 let b1 = rect(p.l, p.t, W, 98.0);
-                glass::panel(ui.c, b1, 19.0, img.as_ref().map(|i| (i, back)));
+                glass::panel(ui.c, b1, PANEL_RADIUS, img.as_ref().map(|i| (i, back)));
                 self.rec_options(ui, b1);
 
                 let b2 = rect(p.l, b1.b + 12.0, W, 98.0);
-                glass::panel(ui.c, b2, 19.0, img.as_ref().map(|i| (i, back)));
+                glass::panel(ui.c, b2, PANEL_RADIUS, img.as_ref().map(|i| (i, back)));
                 let line = rgba(0xffffff, 0.09);
                 ui.c.fill(rect(b2.l, b2.t + 48.5, W, 1.0), line);
                 let rows = [
-                    ("f-gif", "Record GIF", "Alt", record::Kind::Gif, rect(b2.l, b2.t, W, 49.0)),
-                    ("f-video", "Record Video", "", record::Kind::Video, rect(b2.l, b2.t + 49.0, W, 49.0)),
+                    ("f-gif", tr("Record GIF"), "Alt", record::Kind::Gif, rect(b2.l, b2.t, W, 49.0)),
+                    ("f-video", tr("Record Video"), "", record::Kind::Video, rect(b2.l, b2.t + 49.0, W, 49.0)),
                 ];
                 let b3 = rect(p.l, b2.b + 12.0, W, 50.0);
-                glass::panel(ui.c, b3, 25.0, img.as_ref().map(|i| (i, back)));
+                glass::panel(ui.c, b3, PANEL_RADIUS, img.as_ref().map(|i| (i, back)));
                 for (i, (icon, name, key, kd, r)) in rows.into_iter().enumerate() {
                     let o = ui.interact(idn("rec", i), r);
                     ui.node(o.id, r, Role::Button, name);
                     let hr = r.inset2(4.0, 4.0);
-                    ui.c.fill_round(hr, 15.0, rgba(0xffffff, 0.09 * o.h + 0.05 * o.p));
+                    ui.c.fill_round(hr, RADIUS, press(&o));
                     ui.c.icon(icon, rect(r.l + 16.0, r.t, 26.0, r.h()), 24.0, Color::WHITE);
-                    ui.c.text(name, Rect { l: r.l + 54.0, ..r }, &ts(15.0, rgba(0xffffff, 0.97)).w(600));
+                    ui.c.text(name, Rect { l: r.l + 54.0, ..r }, &ts(14.0, rgba(0xffffff, 0.97)).w(600));
                     ui.c.icon("corner-down-left", rect(r.r - 38.0, r.t, 20.0, r.h()), 15.0, rgba(0xffffff, 0.5));
                     if !key.is_empty() {
-                        ui.c.text(key, Rect { r: r.r - 42.0, ..r }, &ts(12.5, rgba(0xffffff, 0.5)).w(500).right());
+                        ui.c.text(key, Rect { r: r.r - 42.0, ..r }, &ts(12.0, rgba(0xffffff, 0.5)).right());
                     }
                     if o.clicked {
                         kind = Some(kd);
                     }
                 }
                 let o = ui.interact(id("studio"), b3);
-                ui.node(o.id, b3, Role::Button, "Record in Studio Mode");
-                ui.c.fill_round(b3.inset(4.0), 21.0, rgba(0xffffff, 0.09 * o.h + 0.05 * o.p));
+                ui.node(o.id, b3, Role::Button, tr("Record in Studio Mode"));
+                ui.c.fill_round(b3.inset(4.0), RADIUS, press(&o));
                 ui.c.icon("f-clapper", rect(b3.l + 16.0, b3.t, 26.0, b3.h()), 22.0, Color::WHITE);
-                ui.c.text("Record in Studio Mode", Rect { l: b3.l + 54.0, ..b3 }, &ts(15.0, rgba(0xffffff, 0.97)).w(600));
+                ui.c.text(tr("Record in Studio Mode"), Rect { l: b3.l + 54.0, ..b3 }, &ts(14.0, rgba(0xffffff, 0.97)).w(600));
                 let q = Rect::centered(pt(b3.r - 27.0, b3.center().y), 20.0, 20.0);
                 // The question mark lies on top of the button and only shows the explanation.
                 let help = ui.interact(id("studio-help"), q.inset(-7.0));
                 ui.c.circle(q.center(), 10.0, rgba(0xffffff, 0.2 + 0.2 * help.h));
-                ui.c.text("?", q, &ts(12.0, rgba(0xffffff, 0.9)).w(700).center());
-                ui.explain(&help, q, "Zooms, smooth cursor, background, sound and cuts after the recording\tShift+Enter");
+                ui.c.text("?", q, &ts(12.0, rgba(0xffffff, 0.9)).w(600).center());
+                ui.explain(&help, q, tr("Zooms, smooth cursor, background, sound and cuts after the recording\tShift+Enter"));
                 if o.clicked {
                     kind = Some(record::Kind::Studio);
                 }
@@ -1115,20 +1120,20 @@ impl Select {
         let o = ui.interact(id("opts"), r);
         cell_hover(ui, r, &o);
         ui.c.icon("sliders-horizontal", r, 19.0, rgba(0xffffff, 0.75 + 0.25 * o.h));
-        ui.tooltip(&o, r, "Recording settings");
+        ui.tooltip(&o, r, tr("Recording settings"));
         if o.pressed {
             let i = MenuItem::new;
-            let mut items = vec![MenuItem::header("Frame rate")];
-            items.extend(record::FRAME_RATES.iter().map(|n| i(&format!("{n} fps")).check(s.rec_fps == *n)));
+            let mut items = vec![MenuItem::header(tr("Frame rate"))];
+            items.extend(record::FRAME_RATES.iter().map(|n| i(&format!("{n} fps")).pick(s.rec_fps == *n)));
             items.extend([
                 MenuItem::sep(),
-                i("Show cursor").check(s.rec_cursor),
-                i("Show recording controls").check(s.rec_controls),
-                i("Dim the screen outside the area").check(s.rec_dim),
-                i("Countdown before the start").check(s.rec_countdown),
-                i("Remember the last selection").check(s.rec_remember),
+                i(tr("Show cursor")).check(s.rec_cursor),
+                i(tr("Show recording controls")).check(s.rec_controls),
+                i(tr("Dim the screen outside the area")).check(s.rec_dim),
+                i(tr("Countdown before the start")).check(s.rec_countdown),
+                i(tr("Remember the last selection")).check(s.rec_remember),
                 MenuItem::sep(),
-                i("All Recording Settings...").icon("settings"),
+                i(tr("All Recording Settings...")).icon("settings"),
             ]);
             ui.open_menu(id("opts"), r, items, 0.0);
         }
@@ -1155,7 +1160,7 @@ impl Select {
         let f = Rect::centered(pt(r.r - 22.0, r.center().y), 26.0, 26.0);
         let o = ui.interact(id("full"), f);
         ui.c.icon("maximize", f, 17.0, rgba(0xffffff, 0.55 + 0.45 * o.h));
-        ui.tooltip(&o, f, "Record the complete screen\tF");
+        ui.tooltip(&o, f, tr("Record the complete screen\tF"));
         if o.clicked {
             let (m, _) = self.monitor(self.sel.map_or(self.last_mouse, |r| r.center()));
             self.ratio = None;
@@ -1167,11 +1172,11 @@ impl Select {
         let cell = |i: usize| rect(b.l + cw * i as f32, b.t + 49.0, cw, 49.0);
         let r = cell(0);
         let on = !s.rec_mic.is_empty();
-        if source(ui, id("mic"), r, if on { "mic" } else { "mic-off" }, on, "Microphone").pressed {
-            let mut items = vec![MenuItem::new("Do not record the microphone").check(!on), MenuItem::sep()];
+        if source(ui, id("mic"), r, if on { "mic" } else { "mic-off" }, on, tr("Microphone")).pressed {
+            let mut items = vec![MenuItem::new(tr("Do not record the microphone")).pick(!on), MenuItem::sep()];
             let list = record::audio::microphones();
-            items.push(MenuItem::new("Default microphone").check(s.rec_mic == "default").enable(!list.is_empty()));
-            items.extend(list.iter().map(|(i, n)| MenuItem::new(n).check(*i == s.rec_mic)));
+            items.push(MenuItem::new(tr("Default microphone")).pick(s.rec_mic == "default").enable(!list.is_empty()));
+            items.extend(list.iter().map(|(i, n)| MenuItem::new(n).pick(*i == s.rec_mic)));
             ui.open_menu(id("mic"), r, items, 200.0);
         }
         if let Some(n) = ui.menu_pick(id("mic")) {
@@ -1184,18 +1189,18 @@ impl Select {
             settings::update(|s| s.rec_mic = v);
         }
         let r = cell(1);
-        if source(ui, id("sys"), r, if s.rec_sys_audio { "volume-2" } else { "volume-x" }, s.rec_sys_audio, "Computer audio").clicked {
+        if source(ui, id("sys"), r, if s.rec_sys_audio { "volume-2" } else { "volume-x" }, s.rec_sys_audio, tr("Computer audio")).clicked {
             settings::update(|s| s.rec_sys_audio = !s.rec_sys_audio);
         }
         let r = cell(2);
         let on = !s.rec_camera.is_empty();
-        if source(ui, id("cam"), r, if on { "video" } else { "video-off" }, on, "Camera").pressed {
+        if source(ui, id("cam"), r, if on { "video" } else { "video-off" }, on, tr("Camera")).pressed {
             let list = record::camera::list();
-            let mut items = vec![MenuItem::new("Do not record the camera").check(!on), MenuItem::sep()];
+            let mut items = vec![MenuItem::new(tr("Do not record the camera")).pick(!on), MenuItem::sep()];
             if list.is_empty() {
-                items.push(MenuItem::new("No camera found").enable(false));
+                items.push(MenuItem::new(tr("No camera found")).enable(false));
             }
-            items.extend(list.iter().map(|(i, n)| MenuItem::new(n).check(*i == s.rec_camera)));
+            items.extend(list.iter().map(|(i, n)| MenuItem::new(n).pick(*i == s.rec_camera)));
             ui.open_menu(id("cam"), r, items, 200.0);
         }
         if let Some(n) = ui.menu_pick(id("cam")) {
@@ -1203,10 +1208,10 @@ impl Select {
             let v = if n < 2 { String::new() } else { list.get(n - 2).map(|x| x.0.clone()).unwrap_or_default() };
             settings::update(|s| s.rec_camera = v);
         }
-        if source(ui, id("clicks"), cell(3), "mouse-pointer-click", s.rec_clicks, "Highlight mouse clicks").clicked {
+        if source(ui, id("clicks"), cell(3), "mouse-pointer-click", s.rec_clicks, tr("Highlight mouse clicks")).clicked {
             settings::update(|s| s.rec_clicks = !s.rec_clicks);
         }
-        if source(ui, id("keys"), cell(4), "keyboard", s.rec_keys, "Show keystrokes").clicked {
+        if source(ui, id("keys"), cell(4), "keyboard", s.rec_keys, tr("Show keystrokes")).clicked {
             settings::update(|s| s.rec_keys = !s.rec_keys);
         }
     }
@@ -1260,17 +1265,22 @@ fn render_width(c: &Canvas, s: &str) -> f32 {
     glass::pill_width(c, true, s)
 }
 
+/// The fill of a button without a border: lighter below the pointer, darker while it is pressed.
+fn press(o: &Resp) -> Color {
+    rgba(0xffffff, 0.08 * o.h - 0.03 * o.p.min(o.h))
+}
+
 fn cell_hover(ui: &Ui, r: Rect, o: &Resp) {
-    ui.c.fill_round(r.inset2(5.0, 5.0), 10.0, rgba(0xffffff, 0.08 * o.h + 0.05 * o.p));
+    ui.c.fill_round(r.inset2(5.0, 5.0), RADIUS, press(o));
 }
 
 /// An on/off cell of the recording panel.
 fn source(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, on: bool, tip: &str) -> Resp {
     let o = ui.interact(wid, r);
     let t = ui.anim(wid ^ 0x99, if on { 1.0 } else { 0.0 }, 20.0);
-    ui.c.fill_round(r.inset(6.0), 10.0, rgba(0xffffff, 0.08 * o.h + 0.05 * o.p + 0.1 * t));
-    ui.c.icon_w(icon, r, 20.0, rgba(0xffffff, 0.45 + 0.2 * o.h).mix(Color::WHITE, t), 1.9);
-    let state = if on { "on" } else { "off" };
+    ui.c.fill_round(r.inset(6.0), RADIUS, rgba(0xffffff, 0.08 * o.h.max(o.p) + 0.08 * t));
+    ui.c.icon(icon, r, 20.0, rgba(0xffffff, 0.45 + 0.2 * o.h).mix(Color::WHITE, t));
+    let state = if on { tr("On") } else { tr("Off") };
     ui.tooltip(&o, r, &format!("{tip}: {state}"));
     o
 }
@@ -1318,7 +1328,7 @@ fn label(ui: &Ui, text: &str, at: Pt, k: f32, all: Rect) {
     let st = ts(12.0 * k, rgba(0xffffff, 0.96)).w(600).center();
     let (w, _) = ui.c.measure(text, &st, 0.0);
     let r = rect(at.x + 14.0 * k, at.y + 14.0 * k, w + 16.0 * k, 24.0 * k).clamp_into(&all.inset(4.0)).round();
-    ui.c.fill_round(r, 7.0 * k, rgba(0x1c1c1f, 0.78));
+    ui.c.fill_round(r, RADIUS * k, rgba(0x202020, 0.86));
     ui.c.text(text, r, &st);
 }
 
@@ -1361,8 +1371,8 @@ impl View for Select {
             if self.sel.is_none() && idle {
                 let (m, k) = self.monitor(ui.i.mouse);
                 let text = match self.mode {
-                    Mode::Scrolling => "Drag to capture the scrolling part of the screen.",
-                    _ => "Drag to select the area to record. Press Space to select a window.",
+                    Mode::Scrolling => tr("Drag to capture the scrolling part of the screen."),
+                    _ => tr("Drag to select the area to record. Press Space to select a window."),
                 };
                 let a = ui.anim_from(id("hint"), 0.0, 1.0, 14.0);
                 ui.scaled(k, |ui| glass::hint(ui, m.scale(1.0 / k).center(), text, a));
@@ -1376,7 +1386,7 @@ impl View for Select {
         }
         if self.pick && self.hover.is_none() {
             let (m, k) = self.monitor(ui.i.mouse);
-            ui.scaled(k, |ui| glass::hint(ui, m.scale(1.0 / k).center(), "Click a window to select it.", 1.0));
+            ui.scaled(k, |ui| glass::hint(ui, m.scale(1.0 / k).center(), tr("Click a window to select it."), 1.0));
         }
     }
 }
@@ -1391,7 +1401,7 @@ pub fn capture_window(w: WindowInfo, scr: Rect, fallback: Option<Image>, action:
             crate::log!("window capture: {e}");
             match fallback.or_else(|| capture::screen(scr, false).ok()) {
                 Some(i) => i,
-                None => return toast::error("The window could not be captured", &e.to_string()),
+                None => return toast::error(tr("The window could not be captured"), &e.to_string()),
             }
         }
     };
@@ -1409,7 +1419,7 @@ pub fn capture_fullscreen(at: Pt, frozen: Option<Frozen>, action: Option<String>
     };
     match img {
         Some(img) => {
-            let (app, title) = ("Screen".into(), "Fullscreen".into());
+            let (app, title) = (tr("Screen").into(), tr("Fullscreen").into());
             let s = Shot { img, app, title, scale: m.scale, rect: Some(m.rect), bg: Default::default(), held: Default::default() };
             shot::deliver(s, action.as_deref())
         }
@@ -1418,7 +1428,7 @@ pub fn capture_fullscreen(at: Pt, frozen: Option<Frozen>, action: Option<String>
 }
 
 fn no_access() {
-    toast::error("The screen could not be captured", "Windows did not give access to the screen content.");
+    toast::error(tr("The screen could not be captured"), tr("Windows did not give access to the screen content."));
 }
 
 #[cfg(test)]

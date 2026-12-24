@@ -6,6 +6,7 @@ use super::events::{click_view, keys_view};
 use super::paint::{self, ClickStyle, KeyStyle};
 use super::{discard, restart, stop, toggle_pause};
 use crate::gfx::*;
+use crate::lang::{en, tr};
 use crate::ui::window::{self, Event, Monitor, Opts, View, Win};
 use crate::ui::*;
 use crate::{settings, testing, util};
@@ -177,23 +178,23 @@ impl View for Bar {
         let t = ui.anim_from(id("in"), 0.0, 1.0, 18.0);
         let r = ui.size.inset(PAD).offset(0.0, 6.0 * (1.0 - t));
         let bar = ui.interact(id("bar"), r);
-        glass::panel(ui.c, r, 14.0, None);
+        glass::panel(ui.c, r, PANEL_RADIUS, None);
 
         // Stop.
         let time = util::clock(self.sh.secs());
         let s = rect(r.l + 5.0, r.t + 5.0, 88.0, r.h() - 10.0);
         let o = ui.interact(id("stop"), s);
         let red = rgb(0xff453a);
-        ui.c.fill_round(s, 10.0, red.alpha(0.16 + 0.1 * o.h + 0.08 * o.p));
+        ui.c.fill_round(s, RADIUS, red.alpha(0.16 + 0.1 * o.h + 0.08 * o.p));
         let m = pt(s.l + 18.0, s.center().y);
         let pulse = if paused || wait { 0.4 } else { 0.75 + 0.25 * (ui.now as f32 * 3.0).sin() };
         if o.h > 0.5 || paused {
-            ui.c.fill_round(Rect::centered(m, 11.0, 11.0), 2.5, red);
+            ui.c.fill_round(Rect::centered(m, 11.0, 11.0), 2.0, red);
         } else {
             ui.c.circle(m, 5.5, red.alpha(pulse));
         }
         ui.c.text(&time, Rect { l: m.x + 13.0, ..s }, &ts(14.0, if paused { rgba(0xffffff, 0.55) } else { rgb(0xff6961) }).w(600));
-        ui.tooltip(&o, s, "Stop Recording");
+        ui.tooltip(&o, s, tr("Stop Recording"));
         if o.clicked {
             ui.defer(stop);
         }
@@ -211,21 +212,21 @@ impl View for Bar {
             if !off {
                 let h = (q.h() - 8.0) * (level * 1.6).min(1.0);
                 let f = Rect { t: q.b - 4.0 - h, b: q.b - 4.0, ..q.inset2(4.0, 0.0) };
-                ui.c.fill_round(f, 6.0, rgba(0x30d158, 0.35));
+                ui.c.fill_round(f, 3.0, rgba(0x6ccb5f, 0.4));
             }
             let icon = if off { "mic-off" } else { "mic" };
-            if ui.icon_button(id("mic"), q, ib(icon, if off { "Turn On the Microphone" } else { "Mute the Microphone" })).clicked {
+            if ui.icon_button(id("mic"), q, ib(icon, if off { tr("Turn On the Microphone") } else { tr("Mute the Microphone") })).clicked {
                 self.sh.mic_muted.store(!off, Ordering::Relaxed);
             }
         }
-        let (icon, tip) = if paused { ("play", "Resume") } else { ("pause", "Pause") };
+        let (icon, tip) = if paused { ("play", tr("Resume")) } else { ("pause", tr("Pause")) };
         if ui.icon_button(id("pause"), cell(), ib(icon, tip).on(paused).enabled(!wait)).clicked {
             ui.defer(toggle_pause);
         }
-        if ui.icon_button(id("again"), cell(), ib("rotate-ccw", "Restart Recording")).clicked {
+        if ui.icon_button(id("again"), cell(), ib("rotate-ccw", tr("Restart Recording"))).clicked {
             ui.defer(restart);
         }
-        if ui.icon_button(id("trash"), cell(), ib("trash-2", "Discard Recording")).clicked {
+        if ui.icon_button(id("trash"), cell(), ib("trash-2", tr("Discard Recording"))).clicked {
             ui.defer(discard);
         }
 
@@ -350,9 +351,9 @@ impl View for Cam {
             self.place(ui, n);
         }
         const SHAPES: [(&str, &str); 5] =
-            [("rounded", "Rounded"), ("circle", "Circle"), ("square", "Square"), ("rect", "Rectangle"), ("vertical", "Vertical")];
+            [("rounded", en("Rounded")), ("circle", en("Circle")), ("square", en("Square")), ("rect", en("Rectangle")), ("vertical", en("Vertical"))];
         if o.rclicked && full == 0.0 {
-            let items = SHAPES.iter().map(|s| MenuItem::new(s.1).check(s.0 == self.shape)).collect();
+            let items = SHAPES.iter().map(|s| MenuItem::new(tr(s.1)).pick(s.0 == self.shape)).collect();
             ui.open_menu(id("shape"), Rect::centered(ui.i.mouse, 1.0, 1.0), items, 130.0);
         }
         if let Some(n) = ui.menu_pick(id("shape")) {
@@ -366,7 +367,7 @@ impl View for Cam {
             });
             self.place(ui, n);
         }
-        ui.tooltip(&o, r, if self.full { "Click to make the picture small" } else { "Click for full screen. Drag to move. Scroll to change the size. Right-click for the shape." });
+        ui.tooltip(&o, r, if self.full { tr("Click to make the picture small") } else { tr("Click for full screen. Drag to move. Scroll to change the size. Right-click for the shape.") });
         ui.wake_in(0.03);
     }
 }

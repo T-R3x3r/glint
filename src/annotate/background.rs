@@ -1,6 +1,7 @@
 //! Backgrounds behind a screenshot or a recording: fills, spacing, corners and shadow.
 
 use crate::gfx::*;
+use crate::lang::en;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::Path;
@@ -419,7 +420,7 @@ pub const PLAIN_COLORS: [u32; 16] = [
 ];
 
 pub const RATIOS: [(&str, Option<(f32, f32)>); 10] = [
-    ("Auto", None),
+    (en("Auto"), None),
     ("1:1", Some((1.0, 1.0))),
     ("5:4", Some((5.0, 4.0))),
     ("4:3", Some((4.0, 3.0))),

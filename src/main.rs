@@ -1,5 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// The macro of this module must come before its use.
+#[macro_use]
+mod lang;
+
 mod agent;
 mod annotate;
 mod app;

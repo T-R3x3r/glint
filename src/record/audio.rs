@@ -4,6 +4,7 @@
 //! the same time range from all rings, thus the tracks stay aligned with the pictures even
 //! when a device delivers nothing.
 
+use crate::lang::tr;
 use super::encode::{RATE, SEC};
 use std::io::{Seek, Write};
 use std::path::Path;
@@ -68,7 +69,7 @@ pub fn microphone_muted(id: &str) -> bool {
 /// The active microphones as pairs of id and name.
 pub fn microphones() -> Vec<(String, String)> {
     if crate::testing::headless() {
-        return vec![("test".into(), "Test microphone".into())];
+        return vec![("test".into(), tr("Test microphone").into())];
     }
     let list = || -> Result<Vec<(String, String)>> {
         unsafe {
@@ -78,7 +79,7 @@ pub fn microphones() -> Vec<(String, String)> {
                 let d = c.Item(i)?;
                 let name = d.OpenPropertyStore(STGM_READ).and_then(|s| s.GetValue(&PKEY_Device_FriendlyName));
                 let name = name.map(|n| n.to_string()).unwrap_or_default();
-                v.push((text(d.GetId()?), if name.is_empty() { "Microphone".into() } else { name }));
+                v.push((text(d.GetId()?), if name.is_empty() { tr("Microphone").into() } else { name }));
             }
             Ok(v)
         }

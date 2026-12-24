@@ -1,6 +1,7 @@
 //! A large preview of one capture. Space, Esc or a click beside it closes it.
 
 use crate::gfx::*;
+use crate::lang::tr;
 use crate::studio::film::{self, Film};
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
@@ -38,7 +39,7 @@ pub fn open(p: &Path) {
     if !util::is_video(p) && !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("gif")) {
         match files::load(p) {
             Ok(i) => _ = show(p, i.w, i.h, Content::Picture(i)),
-            Err(e) => toast::error("The picture could not be opened", &e),
+            Err(e) => toast::error(tr("The picture could not be opened"), &e),
         }
         return;
     }
@@ -52,7 +53,7 @@ pub fn open(p: &Path) {
             match first {
                 Ok(_) if window::find::<Look>().is_some() => {}
                 Ok((img, w, h, secs)) => play(p, img, w, h, secs),
-                Err(e) => toast::error("The file could not be opened", &e),
+                Err(e) => toast::error(tr("The file could not be opened"), &e),
             }
         });
     });
@@ -127,7 +128,7 @@ impl Look {
         let playing = p.playing();
         let cy = r.center().y;
         let b = Rect::centered(pt(r.l + 27.0, cy), 34.0, 32.0);
-        let (icon, tip) = if playing { ("f-pause", "Pause") } else { ("f-play", "Play") };
+        let (icon, tip) = if playing { ("f-pause", tr("Pause")) } else { ("f-play", tr("Play")) };
         let mut toggle = ui.icon_button(id("play"), b, ib(icon, tip).size(17.0)).clicked;
         toggle |= ui.interact_below(id("view"), view).clicked;
         if toggle && playing {
@@ -136,7 +137,7 @@ impl Look {
             p.play();
         }
         let pos = p.pos();
-        let st = ts(12.5, rgba(0xffffff, 0.8)).w(500);
+        let st = ts(12.0, rgba(0xffffff, 0.8));
         ui.c.text(&util::clock(pos + 0.02), rect(b.r + 4.0, r.t, 52.0, r.h()), &st.right());
         ui.c.text(&util::clock(f.secs + 0.02), rect(r.r - 64.0, r.t, 52.0, r.h()), &st);
         let bar = Rect { l: b.r + 68.0, r: r.r - 76.0, t: cy - 9.0, b: cy + 9.0 };
@@ -148,7 +149,7 @@ impl Look {
         ui.c.fill_round(Rect { r: x, ..q }, h / 2.0, ui.th.accent);
         ui.c.circle(pt(x, q.center().y), 4.0 + 3.0 * o.h.max(o.p), Color::WHITE);
         let mut at = pos as f32;
-        if ui.slider_keys(id("seek"), bar, "Position", &mut at, 0.0, f.secs as f32) {
+        if ui.slider_keys(id("seek"), bar, tr("Position"), &mut at, 0.0, f.secs as f32) {
             p.seek(at as f64);
         }
         if o.held {
@@ -188,11 +189,11 @@ impl View for Look {
         let c = ui.c;
         let name = self.path.file_name().unwrap_or_default().to_string_lossy().to_string();
         c.opacity(t, || {
-            glass::panel(c, r, 12.0, None);
-            c.text(&name, rect(r.l + 60.0, r.t, r.w() - 220.0, BAR), &ts(13.0, rgba(0xffffff, 0.85)).w(600));
+            glass::panel(c, r, PANEL_RADIUS, None);
+            c.text(&name, rect(r.l + 60.0, r.t, r.w() - 220.0, BAR), &ts(14.0, rgba(0xffffff, 0.85)).w(600));
             // The lower corners are round when there are no controls below the picture.
             let round = if view.b < r.b { 0.0 } else { 14.0 };
-            c.clip_round(Rect { t: view.t - 14.0, b: view.b + 14.0 - round, ..view }, 12.0, || {
+            c.clip_round(Rect { t: view.t - 14.0, b: view.b + 14.0 - round, ..view }, PANEL_RADIUS, || {
                 c.clip(view, || {
                     c.fill(view, rgb(0x161617));
                     let f = view.fit(self.w, self.h);
@@ -207,9 +208,9 @@ impl View for Look {
             self.transport(ui, view, Rect { t: view.b, ..r });
         }
         let x = rect(r.l + 10.0, r.t + 6.0, 30.0, 30.0);
-        let o = ui.icon_button(id("close"), x, ib("x", "Close\tSpace"));
+        let o = ui.icon_button(id("close"), x, ib("x", tr("Close\tSpace")));
         let b = rect(r.r - 118.0, r.t + 7.0, 108.0, 28.0);
-        if ui.button(id("open"), b, "Open", Kind::Normal).clicked {
+        if ui.button(id("open"), b, tr("Open"), Kind::Normal).clicked {
             let p = self.path.clone();
             self.leave = true;
             ui.defer(move || crate::worker::open_file(p));

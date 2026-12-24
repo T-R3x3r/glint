@@ -2,6 +2,7 @@
 
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
+use crate::lang::tr;
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
 use crate::{annotate, app, clipboard, files, pin, quick, studio, toast, util};
@@ -52,7 +53,7 @@ fn apply(e: Entry, file: String, copied: bool) {
     let to = free(&e.path(), e.dir().join(&file));
     let from = e.path();
     if let Err(m) = std::fs::rename(&from, &to) {
-        return toast::error("The name could not be changed", &m.to_string());
+        return toast::error(tr("The name could not be changed"), &m.to_string());
     }
     e.file = to.file_name().unwrap_or_default().to_string_lossy().to_string();
     if let Some(old) = e.saved.clone().filter(|p| p.exists()) {
@@ -87,32 +88,35 @@ impl View for Prompt {
     fn ui(&mut self, ui: &mut Ui) {
         let t = ui.anim_from(id("in"), 0.0, 1.0, 20.0);
         let r = ui.size.inset(PAD).offset(0.0, 8.0 * (1.0 - t));
-        glass::panel(ui.c, r, 16.0, None);
+        glass::panel(ui.c, r, PANEL_RADIUS, None);
         let b = r.inset(18.0);
         let th = ui.th;
         let mut x = b.l;
         if let Some(i) = &self.thumb {
             let q = rect(b.l, b.t, 74.0, 52.0);
-            ui.c.image_cover(i, q, 7.0, 1.0);
-            ui.c.hairline_round(q, 7.0, rgba(0xffffff, 0.16));
+            ui.c.image_cover(i, q, RADIUS, 1.0);
+            ui.c.hairline_round(q, RADIUS, rgba(0xffffff, 0.16));
             x = q.r + 14.0;
         }
-        ui.c.text("Name this capture", rect(x, b.t - 4.0, b.r - x, 20.0), &ts(13.0, th.text).w(600));
+        ui.c.text(tr("Name this capture"), rect(x, b.t - 4.0, b.r - x, 20.0), &ts(14.0, th.text).w(600));
         let fid = id("name");
         if !self.started {
             self.started = true;
             ui.m.focus = Some(fid);
             edit::select_all(ui, fid, &self.name);
         }
-        let ew = ui.c.measure(&self.ext, &ts(13.0, th.text2), 0.0).0 + 8.0;
+        let ew = ui.c.measure(&self.ext, &ts(14.0, th.text2), 0.0).0 + 8.0;
         let f = rect(x, b.t + 22.0, b.r - x - ew, 32.0);
-        ui.name_next("Name");
+        ui.name_next(tr("Name"));
         let (_, submit, _) = ui.text_field(fid, f, &mut self.name, "", None);
-        ui.c.text(&self.ext, rect(f.r + 6.0, f.t, ew, f.h()), &ts(13.0, th.text2));
-        let y = b.b - 30.0;
-        let ok = ui.button(id("ok"), rect(b.r - 84.0, y, 84.0, 30.0), "Save", Kind::Primary).clicked || submit;
-        let cancel = ui.button(id("cancel"), rect(b.r - 176.0, y, 84.0, 30.0), "Cancel", Kind::Normal).clicked || ui.key(VK_ESCAPE, "");
-        if ui.button(id("discard"), rect(b.l, y, 84.0, 30.0), "Discard", Kind::Normal).clicked {
+        ui.c.text(&self.ext, rect(f.r + 6.0, f.t, ew, f.h()), &ts(14.0, th.text2));
+        let y = b.b - 32.0;
+        let width = |s: &str| ui.button_width(s).max(84.0);
+        let (sw, cw, dw) = (width(tr("Save")), width(tr("Cancel")), width(tr("Discard")));
+        let ok = ui.button(id("ok"), rect(b.r - sw, y, sw, 32.0), tr("Save"), Kind::Primary).clicked || submit;
+        let cr = rect(b.r - sw - 8.0 - cw, y, cw, 32.0);
+        let cancel = ui.button(id("cancel"), cr, tr("Cancel"), Kind::Normal).clicked || ui.key(VK_ESCAPE, "");
+        if ui.button(id("discard"), rect(b.l, y, dw, 32.0), tr("Discard"), Kind::Normal).clicked {
             let e = self.e.clone();
             app::defer(move || {
                 quick::close_id(&e.id);
@@ -120,7 +124,7 @@ impl View for Prompt {
                     util::recycle(p);
                 }
                 e.trash();
-                toast::show("trash-2", "Moved to the Recycle Bin", "");
+                toast::show("trash-2", tr("Moved to the Recycle Bin"), "");
             });
             ui.close = true;
         }

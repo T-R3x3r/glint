@@ -2,10 +2,11 @@
 
 use crate::gfx::*;
 use crate::{app, select, settings};
+use crate::lang::{en, tr};
 use crate::ui::*;
 
 pub const PALETTE: [u32; 10] = [0x000000, 0xff3b3f, 0xff8c00, 0xffdd00, 0x34d14a, 0x2ac8b8, 0x0a7aff, 0x8447ff, 0xff2d55, 0xffffff];
-const NAMES: [&str; 10] = ["Black", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink", "White"];
+const NAMES: [&str; 10] = [en("Black"), en("Red"), en("Orange"), en("Yellow"), en("Green"), en("Teal"), en("Blue"), en("Purple"), en("Pink"), en("White")];
 
 pub enum Pick {
     None,
@@ -35,10 +36,12 @@ enum FromScreen {
 /// Draws the frame of a popover.
 pub fn panel(ui: &mut Ui, r: Rect, radius: f32) {
     let th = ui.th;
-    ui.c.shadow(r, radius, 30.0, 10.0, rgba(0, if th.dark { 0.55 } else { 0.22 }));
-    ui.c.shadow(r, radius, 6.0, 1.0, rgba(0, 0.18));
+    let px = 1.0 / ui.c.px_scale();
+    ui.c.shadow(r, radius, 24.0, 8.0, rgba(0, if th.dark { 0.42 } else { 0.18 }));
+    ui.c.shadow(r, radius, 3.0, 1.0, rgba(0, 0.12));
     ui.c.fill_round(r, radius, th.popover);
-    ui.c.hairline_round(r, radius, if th.dark { rgba(0xffffff, 0.12) } else { rgba(0, 0.1) });
+    ui.c.hairline_round(r.inset(-px), radius + px, rgba(0, if th.dark { 0.36 } else { 0.07 }));
+    ui.c.hairline_round(r, radius, if th.dark { th.popover_line } else { rgba(0xffffff, 0.6) });
 }
 
 /// A checkerboard that shows through transparent colors.
@@ -119,16 +122,16 @@ impl ColorPop {
         }
         ui.popover(r, |ui| {
             ui.block(r);
-            panel(ui, r, 16.0);
+            panel(ui, r, PANEL_RADIUS);
             let step = 34.5;
             let same = |a: Color, b: Color| (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() < 0.012 && (a.a - b.a).abs() < 0.01;
             for (i, k) in PALETTE.iter().enumerate() {
                 let c = rgb(*k);
                 let at = pt(r.l + 26.0, r.t + 27.0 + step * i as f32);
-                ui.name_next(NAMES[i]);
+                ui.name_next(tr(NAMES[i]));
                 let o = ui.swatch(idn("pal", i), at, 11.5, c, same(c, cur));
                 if settings::get().color_names {
-                    ui.tooltip(&o, Rect::centered(at, 26.0, 26.0), NAMES[i]);
+                    ui.tooltip(&o, Rect::centered(at, 26.0, 26.0), tr(NAMES[i]));
                 }
                 if o.clicked {
                     out = Pick::Color(c);
@@ -137,7 +140,7 @@ impl ColorPop {
             let y = r.t + 27.0 + step * 10.0 + 4.0;
             ui.c.fill(rect(r.l + 21.0, y - 20.5, 10.0, 1.0), ui.th.line);
             let o = ui.wheel_swatch(id("pal-wheel"), pt(r.l + 26.0, y), 11.5, self.full);
-            ui.tooltip(&o, Rect::centered(pt(r.l + 26.0, y), 26.0, 26.0), "Color Picker");
+            ui.tooltip(&o, Rect::centered(pt(r.l + 26.0, y), 26.0, 26.0), tr("Color Picker"));
             if o.clicked {
                 self.full = !self.full;
             }
@@ -157,7 +160,7 @@ impl ColorPop {
             match mine.get(i) {
                 Some(c) => {
                     let o = ui.swatch(idn("mine", i), at, 11.5, *c, *c == cur);
-                    ui.tooltip(&o, Rect::centered(at, 26.0, 26.0), "Right-click to remove");
+                    ui.tooltip(&o, Rect::centered(at, 26.0, 26.0), tr("Right-click to remove"));
                     if o.clicked {
                         *out = Pick::Color(*c);
                     }
@@ -174,9 +177,9 @@ impl ColorPop {
         let mut hit = false;
 
         let sv = rect(b.l, b.t, b.w(), 168.0);
-        ui.c.fill_round(sv, 9.0, Color::from_hsv(self.hsv.0, 1.0, 1.0));
-        ui.c.fill_gradient(sv, 9.0, false, &[(0.0, Color::WHITE), (1.0, Color::WHITE.alpha(0.0))]);
-        ui.c.fill_gradient(sv, 9.0, true, &[(0.0, rgba(0, 0.0)), (1.0, rgba(0, 1.0))]);
+        ui.c.fill_round(sv, RADIUS, Color::from_hsv(self.hsv.0, 1.0, 1.0));
+        ui.c.fill_gradient(sv, RADIUS, false, &[(0.0, Color::WHITE), (1.0, Color::WHITE.alpha(0.0))]);
+        ui.c.fill_gradient(sv, RADIUS, true, &[(0.0, rgba(0, 0.0)), (1.0, rgba(0, 1.0))]);
         let o = ui.interact(id("sv"), sv);
         if o.held {
             let p = sv.clamp_pt(ui.i.mouse);
@@ -200,7 +203,7 @@ impl ColorPop {
             self.hsv.0 = ((ui.i.mouse.x - hue.l - 6.0) / (hue.w() - 12.0)).clamp(0.0, 0.9999);
             hit = true;
         }
-        hit |= ui.slider_keys(o.id, hue, "Hue", &mut self.hsv.0, 0.0, 0.9999);
+        hit |= ui.slider_keys(o.id, hue, tr("Hue"), &mut self.hsv.0, 0.0, 0.9999);
         knob(ui, pt(hue.l + 6.0 + (hue.w() - 12.0) * self.hsv.0, hue.center().y), Color::from_hsv(self.hsv.0, 1.0, 1.0));
 
         let al = hue.offset(0.0, 24.0);
@@ -212,7 +215,7 @@ impl ColorPop {
             self.alpha = (((ui.i.mouse.x - al.l - 6.0) / (al.w() - 12.0)).clamp(0.0, 1.0) * 100.0).round() / 100.0;
             hit = true;
         }
-        hit |= ui.slider_keys(o.id, al, "Alpha", &mut self.alpha, 0.0, 1.0);
+        hit |= ui.slider_keys(o.id, al, tr("Alpha"), &mut self.alpha, 0.0, 1.0);
         knob(ui, pt(al.l + 6.0 + (al.w() - 12.0) * self.alpha, al.center().y), full);
         let big = pt(b.r - 16.0, (hue.t + al.b) / 2.0);
         ui.c.circle(big, 15.0, full.alpha(self.alpha));
@@ -224,7 +227,7 @@ impl ColorPop {
             *out = Pick::Color(c);
         }
 
-        let st = ts(13.0, th.text).center();
+        let st = ts(14.0, th.text).center();
         let y = al.b + 15.0;
         let hx = rect(b.l, y, b.w() - 44.0, 28.0);
         ui.name_next("Hex");
@@ -238,17 +241,17 @@ impl ColorPop {
                 *out = Pick::Color(c);
             }
         }
-        let small = ts(11.0, th.text2).center();
+        let small = ts(12.0, th.text2).center();
         ui.c.text("Hex", rect(hx.l, hx.b + 2.0, hx.w(), 15.0), &small);
-        if ui.icon_button(id("dropper"), rect(b.r - 32.0, y - 2.0, 32.0, 32.0), ib("pipette", "Pick a color from the screen").size(17.0)).clicked {
+        if ui.icon_button(id("dropper"), rect(b.r - 32.0, y - 2.0, 32.0, 32.0), ib("pipette", tr("Pick a color from the screen")).size(17.0)).clicked {
             self.from_screen = FromScreen::Hidden;
             ui.animating = true;
         }
         let y = hx.b + 23.0;
         let w = (b.w() - 24.0) / 4.0;
-        for (i, name) in ["R", "G", "B", "Alpha"].iter().enumerate() {
+        for (i, name) in ["R", "G", "B", tr("Alpha")].iter().enumerate() {
             let f = rect(b.l + (w + 8.0) * i as f32, y, w, 28.0);
-            ui.name_next(["Red", "Green", "Blue", "Alpha"][i]);
+            ui.name_next([tr("Red"), tr("Green"), tr("Blue"), tr("Alpha")][i]);
             let (changed, _, _) = ui.text_field(idn("part", i), f, &mut self.parts[i], "", Some(st));
             ui.c.text(name, rect(f.l - 4.0, f.b + 2.0, f.w() + 8.0, 15.0), &small);
             if changed {
@@ -266,7 +269,7 @@ impl ColorPop {
             }
         }
         let add = rect(b.l, b.b - 32.0, b.w(), 32.0);
-        if ui.button_icon(id("add-color"), add, "Add to My Colors", Some("plus"), Kind::Primary).clicked {
+        if ui.button_icon(id("add-color"), add, tr("Add to My Colors"), Some("plus"), Kind::Primary).clicked {
             let c = self.last;
             settings::update(|s| {
                 s.colors.retain(|x| *x != c);

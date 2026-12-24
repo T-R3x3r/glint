@@ -1,6 +1,7 @@
 //! Image file encoding and decoding.
 
 use crate::gfx::Image;
+use crate::lang::tr;
 use std::path::Path;
 use windows::core::{Interface, GUID, HSTRING};
 use windows::Win32::Foundation::GENERIC_READ;
@@ -123,9 +124,9 @@ pub fn ready_format(f: &str) -> &str {
 }
 /// The types for the file dialogs that save a picture.
 pub fn save_types() -> Vec<(&'static str, &'static str)> {
-    let mut v = vec![("PNG image", "*.png"), ("JPEG image", "*.jpg"), ("WebP image", "*.webp")];
+    let mut v = vec![(tr("PNG image"), "*.png"), (tr("JPEG image"), "*.jpg"), (tr("WebP image"), "*.webp")];
     if heic_ready() {
-        v.push(("HEIC image", "*.heic"));
+        v.push((tr("HEIC image"), "*.heic"));
     }
     v
 }
@@ -160,7 +161,7 @@ pub fn encode(img: &Image, ext: &str) -> Res<Vec<u8>> {
             image_webp::WebPEncoder::new(&mut out).encode(&data, img.w, img.h, ct).map_err(e2s)?;
             Ok(out)
         }
-        _ => Err(format!("Glint cannot write pictures of the type .{ext}. Use PNG, JPEG or WebP.")),
+        _ => Err(trf!("Glint cannot write pictures of the type .{0}. Use PNG, JPEG or WebP.", ext)),
     }
 }
 

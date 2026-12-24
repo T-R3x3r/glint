@@ -2,6 +2,7 @@
 //! graphics libraries and starts a worker process for each task.
 
 use crate::command::Command;
+use crate::lang::{self, tr};
 use crate::{app, ipc, settings};
 use std::cell::{Cell, RefCell};
 use windows::core::{s, w, HSTRING, PCSTR, PCWSTR};
@@ -200,8 +201,8 @@ fn tray(h: HWND, op: NOTIFY_ICON_MESSAGE) {
             ..Default::default()
         };
         let tip = match (RECORDING.get(), PAUSED.get()) {
-            (true, true) => "Glint: recording paused. Click to stop.",
-            (true, false) => "Glint: recording. Click to stop.",
+            (true, true) => tr("Glint: recording paused. Click to stop."),
+            (true, false) => tr("Glint: recording. Click to stop."),
             _ => "Glint",
         };
         for (d, s) in n.szTip.iter_mut().zip(tip.encode_utf16()) {
@@ -366,37 +367,37 @@ fn menu(h: HWND) {
     let mut items: Vec<Item> = vec![];
     if RECORDING.get() {
         items.extend([
-            Cmd("record-stop", "Stop Recording", 0xE71A),
-            Cmd("record-pause", if PAUSED.get() { "Resume Recording" } else { "Pause Recording" }, 0xE769),
-            Cmd("record-restart", "Restart Recording", 0xE72C),
+            Cmd("record-stop", tr("Stop Recording"), 0xE71A),
+            Cmd("record-pause", if PAUSED.get() { tr("Resume Recording") } else { tr("Pause Recording") }, 0xE769),
+            Cmd("record-restart", tr("Restart Recording"), 0xE72C),
             Sep,
         ]);
     }
     items.extend([
-        Cmd("all-in-one", "All-In-One", 0xE8A9),
+        Cmd("all-in-one", tr("All-In-One"), 0xE8A9),
         Sep,
-        Cmd("capture-area", "Capture Area", 0xEF20),
-        Cmd("capture-previous", "Capture Previous Area", 0xE81C),
-        Cmd("capture-fullscreen", "Capture Fullscreen", 0xE7F4),
-        Cmd("capture-window", "Capture Window", 0xE737),
-        Cmd("scrolling", "Scrolling Capture", 0xEC8F),
-        Cmd("self-timer", "Self-Timer", 0xE916),
+        Cmd("capture-area", tr("Capture Area"), 0xEF20),
+        Cmd("capture-previous", tr("Capture Previous Area"), 0xE81C),
+        Cmd("capture-fullscreen", tr("Capture Fullscreen"), 0xE7F4),
+        Cmd("capture-window", tr("Capture Window"), 0xE737),
+        Cmd("scrolling", tr("Scrolling Capture"), 0xEC8F),
+        Cmd("self-timer", tr("Self-Timer"), 0xE916),
         Sep,
-        Cmd("record", "Record Screen", 0xE714),
-        Cmd("record-now", "Record Now", 0xE7C8),
-        Cmd("ocr", "Capture Text", 0xE8E9),
+        Cmd("record", tr("Record Screen"), 0xE714),
+        Cmd("record-now", tr("Record Now"), 0xE7C8),
+        Cmd("ocr", tr("Capture Text"), 0xE8E9),
         Sep,
-        Cmd("open", "Open File...", 0xE8E5),
-        Cmd("open-clipboard", "Annotate from Clipboard", 0xE77F),
-        Cmd("pin-clipboard", "Pin from Clipboard", 0xE718),
+        Cmd("open", tr("Open File..."), 0xE8E5),
+        Cmd("open-clipboard", tr("Annotate from Clipboard"), 0xE77F),
+        Cmd("pin-clipboard", tr("Pin from Clipboard"), 0xE718),
         Sep,
-        Cmd("history", "Capture History", 0xE81C),
-        Cmd("restore", "Restore Last Capture", 0xE7A7),
-        Cmd("toggle-icons", "Hide or Show Desktop Icons", 0xE8FC),
-        Cmd("pins-unlock", "Unlock All Pins", 0xE785),
+        Cmd("history", tr("Capture History"), 0xE81C),
+        Cmd("restore", tr("Restore Last Capture"), 0xE7A7),
+        Cmd("toggle-icons", tr("Hide or Show Desktop Icons"), 0xE8FC),
+        Cmd("pins-unlock", tr("Unlock All Pins"), 0xE785),
         Sep,
-        Cmd("settings", "Settings...", 0xE713),
-        Cmd("quit", "Quit Glint", 0xE7E8),
+        Cmd("settings", tr("Settings..."), 0xE713),
+        Cmd("quit", tr("Quit Glint"), 0xE7E8),
     ]);
     unsafe {
         flush_menu_theme();
@@ -411,7 +412,7 @@ fn menu(h: HWND) {
                     let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
                 }
                 Cmd(id, label, code) => {
-                    let key = shortcuts.get(*id).map(|k| format!("\t{k}")).unwrap_or_default();
+                    let key = shortcuts.get(*id).map(|k| format!("\t{}", lang::keys(k))).unwrap_or_default();
                     let _ = AppendMenuW(m, MF_STRING, i + 1, &HSTRING::from(format!("{label}{key}")));
                     let b = glyph(*code, size, dark);
                     let info = MENUITEMINFOW {

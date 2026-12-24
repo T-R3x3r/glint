@@ -2,6 +2,7 @@
 
 use crate::gfx::*;
 use crate::history;
+use crate::lang::tr;
 use crate::ui::window::{self, Opts, View, Win};
 use crate::ui::*;
 use crate::{annotate, app, clipboard, files, quick, settings, shot, toast, util};
@@ -117,7 +118,7 @@ impl Pin {
             if let Some(w) = window::get(win) {
                 w.set_click_through(true);
             }
-            toast::show("lock", "Pin locked", "Clicks now go to the window below. Unlock it from the tray menu.");
+            toast::show("lock", tr("Pin locked"), tr("Clicks now go to the window below. Unlock it from the tray menu."));
         });
     }
     fn save(&self) -> Result<PathBuf, String> {
@@ -195,7 +196,7 @@ impl Pin {
                 None => {
                     let p = app::data_dir().join("Temp").join("Pin.png");
                     if let Err(m) = files::save(&img, &p) {
-                        return toast::error("The image could not be created", &m);
+                        return toast::error(tr("The image could not be created"), &m);
                     }
                     p
                 }
@@ -218,15 +219,15 @@ impl Pin {
     fn overlay(&mut self, ui: &mut Ui, h: f32) {
         let r = ui.size;
         let q = 24.0;
-        if chip(ui, id("x"), rect(r.l + 8.0, r.t + 8.0, q, q), "x", "Close\tEsc", h).clicked {
+        if chip(ui, id("x"), rect(r.l + 8.0, r.t + 8.0, q, q), "x", tr("Close\tEsc"), h).clicked {
             self.closing = true;
         }
-        if chip(ui, id("lock"), rect(r.r - 8.0 - q, r.t + 8.0, q, q), "lock-open", "Lock: clicks go to the window below", h).clicked {
+        if chip(ui, id("lock"), rect(r.r - 8.0 - q, r.t + 8.0, q, q), "lock-open", tr("Lock: clicks go to the window below"), h).clicked {
             self.lock(ui.win);
         }
         if r.w() > 90.0 && r.h() > 80.0 {
             let at = Rect::centered(pt(r.center().x, r.b - 8.0 - q / 2.0), 46.0, q);
-            let o = chip(ui, id("grip"), at, "grip-horizontal", "Drag Me: into another app. Alt keeps the pin.", h);
+            let o = chip(ui, id("grip"), at, "grip-horizontal", tr("Drag Me: into another app. Alt keeps the pin."), h);
             if o.held && ui.drag_total().len() > 4.0 {
                 self.drag_out(ui);
             }
@@ -239,7 +240,7 @@ impl Pin {
             let icon = if show_opacity { 16.0 } else { 0.0 };
             let w = ui.c.measure(&text, &st, 0.0).0 + 18.0 + icon;
             let b = Rect::centered(pt(r.center().x, r.t + 8.0 + q / 2.0), w, 22.0);
-            ui.c.fill_round(b, 11.0, rgba(0x1c1c1f, 0.72 * h));
+            ui.c.fill_round(b, RADIUS, rgba(0x202020, 0.8 * h));
             if show_opacity {
                 ui.c.icon("droplet", rect(b.l + 7.0, b.t, 13.0, b.h()), 12.0, rgba(0xffffff, 0.8 * h));
             }
@@ -252,16 +253,16 @@ impl Pin {
         if body.rclicked {
             let i = MenuItem::new;
             let list = vec![
-                i("Copy").icon("copy").key("Ctrl+C"),
-                i("Save").icon("download").key("Ctrl+S"),
-                i("Annotate...").icon("pencil").key("Ctrl+E"),
-                i("Copy Text (OCR)").icon("scan-text"),
+                i(tr("Copy")).icon("copy").key("Ctrl+C"),
+                i(tr("Save")).icon("download").key("Ctrl+S"),
+                i(tr("Annotate...")).icon("pencil").key("Ctrl+E"),
+                i(tr("Copy Text (OCR)")).icon("scan-text"),
                 MenuItem::sep(),
-                i("Actual Size").icon("scaling").key("Ctrl+0"),
-                i("Lock (click-through)").icon("lock"),
+                i(tr("Actual Size")).icon("scaling").key("Ctrl+0"),
+                i(tr("Lock (click-through)")).icon("lock"),
                 MenuItem::sep(),
-                i("Close").icon("x").key("Esc"),
-                i("Close All").icon("circle-x"),
+                i(tr("Close")).icon("x").key("Esc"),
+                i(tr("Close All")).icon("circle-x"),
             ];
             let m = ui.i.mouse;
             ui.open_menu(id("ctx"), rect(m.x, m.y, 1.0, 1.0), list, 0.0);
@@ -278,15 +279,15 @@ impl Pin {
         match pick {
             Some(0) => {
                 if clipboard::copy_image(&self.img, None, self.path.as_deref()) {
-                    ui.defer(|| toast::show("check", "Copied to clipboard", ""));
+                    ui.defer(|| toast::show("check", tr("Copied to clipboard"), ""));
                 }
             }
             Some(1) => {
                 let r = self.save();
                 ui.defer(move || match r {
-                    Ok(p) => toast::show("check", "Saved", &p.to_string_lossy()),
+                    Ok(p) => toast::show("check", tr("Saved"), &p.to_string_lossy()),
                     Err(m) if m.is_empty() => {}
-                    Err(m) => toast::error("The pin could not be saved", &m),
+                    Err(m) => toast::error(tr("The pin could not be saved"), &m),
                 });
             }
             Some(2) => {
@@ -294,7 +295,7 @@ impl Pin {
                 self.closing = true;
                 ui.defer(move || match p.as_ref().and_then(|p| history::of_file(p)) {
                     Some(e) => annotate::open_entry(e, None),
-                    None => annotate::open_image(img, "Pin"),
+                    None => annotate::open_image(img, tr("Pin")),
                 });
             }
             Some(3) => {
@@ -389,8 +390,9 @@ impl View for Pin {
 
 fn chip(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static str, a: f32) -> Resp {
     let o = ui.interact(wid, r);
-    ui.c.fill_round(r, r.h() / 2.0, rgba(0x1c1c1f, 0.72 * a).mix(rgba(0x3a3a3e, 0.95 * a), o.h));
-    ui.c.icon_w(icon, r, 13.0, rgba(0xffffff, 0.95 * a), 2.4);
+    ui.c.fill_round(r, RADIUS, rgba(0x202020, 0.8 * a).mix(rgba(0x3a3a3a, 0.95 * a), o.h));
+    ui.c.hairline_round(r, RADIUS, rgba(0xffffff, 0.12 * a));
+    ui.c.icon(icon, r, 13.0, rgba(0xffffff, 0.95 * a));
     ui.tooltip(&o, r, tip);
     if o.hover {
         ui.cursor = Cursor::Arrow;

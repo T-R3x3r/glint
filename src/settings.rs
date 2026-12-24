@@ -1,6 +1,7 @@
 //! User settings. They are stored as JSON and shared by the agent and the worker.
 
 use crate::gfx::{rgb, Color, Rect};
+use crate::lang::{en, tr};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,6 +26,8 @@ impl Default for AfterCapture {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
+    /// The code of a language, or an empty text for the language of Windows.
+    pub language: String,
     pub theme: String,
     pub launch_at_login: bool,
     pub sounds: bool,
@@ -165,42 +168,46 @@ pub struct Settings {
     pub welcomed: bool,
 }
 
+/// The default template for file names. It follows the language until the user changes it.
+const NAME_FORMAT: &str = en("Glint %y-%m-%d at %H.%M.%S");
+
 pub const ACTIONS: &[(&str, &str, &str, &str)] = &[
     // id, label, group, default shortcut
-    ("all-in-one", "All-In-One", "General", "PrintScreen"),
-    ("toggle-icons", "Toggle Desktop Icons", "General", ""),
-    ("history", "Open Capture History", "General", ""),
-    ("restore", "Restore Last Capture", "General", ""),
-    ("capture-area", "Capture Area", "Screenshots", "Ctrl+Shift+4"),
-    ("capture-previous", "Capture Previous Area", "Screenshots", ""),
-    ("capture-fullscreen", "Capture Fullscreen", "Screenshots", "Ctrl+Shift+3"),
-    ("capture-window", "Capture Window", "Screenshots", ""),
-    ("self-timer", "Self-Timer", "Screenshots", ""),
-    ("scrolling", "Scrolling Capture", "Screenshots", ""),
-    ("capture-area?action=copy", "Capture Area & Copy to Clipboard", "Screenshots", ""),
-    ("capture-area?action=save", "Capture Area & Save", "Screenshots", ""),
-    ("capture-area?action=annotate", "Capture Area & Annotate", "Screenshots", ""),
-    ("capture-area?action=pin", "Capture Area & Pin to the Screen", "Screenshots", ""),
-    ("record", "Record Screen", "Screen Recording", "Ctrl+Shift+5"),
-    ("record-now", "Record Now (last area, one click)", "Screen Recording", "Ctrl+Shift+6"),
-    ("record-pause", "Pause / Resume Recording", "Screen Recording", ""),
-    ("record-restart", "Restart Recording", "Screen Recording", ""),
-    ("ocr", "Capture Text", "Text Recognition", "Ctrl+Shift+2"),
-    ("ocr?linebreaks=0", "Capture Text without Line Breaks", "Text Recognition", ""),
-    ("annotate-last", "Annotate Last Screenshot", "Annotate", ""),
-    ("open", "Open File...", "Annotate", ""),
-    ("open-clipboard", "Annotate from Clipboard", "Annotate", ""),
-    ("pin-clipboard", "Pin from Clipboard", "Annotate", ""),
-    ("overlays-save", "Save All Overlays", "Quick Access", ""),
-    ("overlays-close", "Close All Overlays", "Quick Access", ""),
-    ("overlays-toggle", "Hide / Show Overlays", "Quick Access", ""),
-    ("pins-toggle", "Hide / Show Pinned Screenshots", "Quick Access", ""),
-    ("pins-close", "Close All Pinned Screenshots", "Quick Access", ""),
+    ("all-in-one", en("All-In-One"), en("General"), "PrintScreen"),
+    ("toggle-icons", en("Toggle Desktop Icons"), en("General"), ""),
+    ("history", en("Open Capture History"), en("General"), ""),
+    ("restore", en("Restore Last Capture"), en("General"), ""),
+    ("capture-area", en("Capture Area"), en("Screenshots"), "Ctrl+Shift+4"),
+    ("capture-previous", en("Capture Previous Area"), en("Screenshots"), ""),
+    ("capture-fullscreen", en("Capture Fullscreen"), en("Screenshots"), "Ctrl+Shift+3"),
+    ("capture-window", en("Capture Window"), en("Screenshots"), ""),
+    ("self-timer", en("Self-Timer"), en("Screenshots"), ""),
+    ("scrolling", en("Scrolling Capture"), en("Screenshots"), ""),
+    ("capture-area?action=copy", en("Capture Area & Copy to Clipboard"), en("Screenshots"), ""),
+    ("capture-area?action=save", en("Capture Area & Save"), en("Screenshots"), ""),
+    ("capture-area?action=annotate", en("Capture Area & Annotate"), en("Screenshots"), ""),
+    ("capture-area?action=pin", en("Capture Area & Pin to the Screen"), en("Screenshots"), ""),
+    ("record", en("Record Screen"), en("Screen Recording"), "Ctrl+Shift+5"),
+    ("record-now", en("Record Now (last area, one click)"), en("Screen Recording"), "Ctrl+Shift+6"),
+    ("record-pause", en("Pause / Resume Recording"), en("Screen Recording"), ""),
+    ("record-restart", en("Restart Recording"), en("Screen Recording"), ""),
+    ("ocr", en("Capture Text"), en("Text Recognition"), "Ctrl+Shift+2"),
+    ("ocr?linebreaks=0", en("Capture Text without Line Breaks"), en("Text Recognition"), ""),
+    ("annotate-last", en("Annotate Last Screenshot"), en("Annotate"), ""),
+    ("open", en("Open File..."), en("Annotate"), ""),
+    ("open-clipboard", en("Annotate from Clipboard"), en("Annotate"), ""),
+    ("pin-clipboard", en("Pin from Clipboard"), en("Annotate"), ""),
+    ("overlays-save", en("Save All Overlays"), en("Quick Access"), ""),
+    ("overlays-close", en("Close All Overlays"), en("Quick Access"), ""),
+    ("overlays-toggle", en("Hide / Show Overlays"), en("Quick Access"), ""),
+    ("pins-toggle", en("Hide / Show Pinned Screenshots"), en("Quick Access"), ""),
+    ("pins-close", en("Close All Pinned Screenshots"), en("Quick Access"), ""),
 ];
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            language: String::new(),
             theme: "system".into(),
             launch_at_login: true,
             sounds: true,
@@ -277,7 +284,7 @@ impl Default for Settings {
             annotate_top: false,
             color_names: false,
             ask_name: false,
-            name_format: "Glint %y-%m-%d at %H.%M.%S".into(),
+            name_format: NAME_FORMAT.into(),
             name_utc: false,
             name_counter: 1,
             name_scale: false,
@@ -322,6 +329,17 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The template for file names in the current language.
+    pub fn name_format(&self) -> &str {
+        if self.name_format == NAME_FORMAT {
+            tr(NAME_FORMAT)
+        } else {
+            &self.name_format
+        }
+    }
+    pub fn set_name_format(&mut self, format: &str) {
+        self.name_format = if format == tr(NAME_FORMAT) { NAME_FORMAT } else { format }.into();
+    }
     pub fn export_path(&self) -> PathBuf {
         if self.export_dir.is_empty() && crate::testing::headless() {
             crate::app::data_dir().join("Pictures")
@@ -359,6 +377,7 @@ pub fn reload() -> Arc<Settings> {
     };
     let s = Arc::new(s);
     *CURRENT.write().unwrap() = Some(s.clone());
+    crate::lang::set(&s.language);
     s
 }
 
@@ -371,6 +390,7 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
         return;
     }
     *CURRENT.write().unwrap() = Some(s.clone());
+    crate::lang::set(&s.language);
     let p = path();
     let _ = std::fs::create_dir_all(p.parent().unwrap());
     if let Ok(b) = serde_json::to_vec_pretty(&*s) {

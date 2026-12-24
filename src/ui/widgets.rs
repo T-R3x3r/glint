@@ -5,13 +5,13 @@ use super::core::*;
 use super::edit;
 use super::menu::MenuItem;
 use crate::gfx::*;
+use crate::lang::tr;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Primary,
     Normal,
-    Ghost,
 }
 
 pub struct IconBtn {
@@ -21,11 +21,12 @@ pub struct IconBtn {
     pub active: bool,
     pub bg: bool,
     pub enabled: bool,
-    pub radius: f32,
+    /// The button selects a page. The current page has a mark at its left edge.
+    pub page: bool,
 }
 
 pub fn ib(icon: &'static str, tip: &'static str) -> IconBtn {
-    IconBtn { icon, tip, size: 16.0, active: false, bg: false, enabled: true, radius: 99.0 }
+    IconBtn { icon, tip, size: 16.0, active: false, bg: false, enabled: true, page: false }
 }
 impl IconBtn {
     pub fn size(self, size: f32) -> Self {
@@ -40,33 +41,86 @@ impl IconBtn {
     pub fn enabled(self, enabled: bool) -> Self {
         IconBtn { enabled, ..self }
     }
-    pub fn radius(self, radius: f32) -> Self {
-        IconBtn { radius, ..self }
+    pub fn page(self, active: bool) -> Self {
+        IconBtn { page: true, active, ..self }
     }
 }
 
+/// The corner radius of controls.
+pub const RADIUS: f32 = 4.0;
+/// The corner radius of panels, popovers and cards.
+pub const PANEL_RADIUS: f32 = 8.0;
+
 impl Ui<'_> {
+    /// The background of a button: a fill with a thin edge that is stronger at one side.
+    pub fn raised(&mut self, r: Rect, radius: f32, fill: Color, line: f32) {
+        let th = self.th;
+        self.c.fill_round(r, radius, fill);
+        if line > 0.01 {
+            self.c.hairline_round(r, radius, th.ctl_line.alpha(line));
+            let px = 1.0 / self.c.px_scale();
+            let y = if th.dark { r.t } else { r.b - px };
+            self.c.fill(rect(r.l + radius, y, r.w() - radius * 2.0, px), th.ctl_edge.alpha(line * 0.6));
+        }
+    }
+    /// The short line in the accent color that marks the current one of some controls.
+    pub fn mark_below(&mut self, r: Rect, w: f32, t: f32) {
+        if t > 0.01 {
+            let w = w * t;
+            self.c.fill_round(rect(r.center().x - w / 2.0, r.b - 3.0, w, 3.0), 1.5, self.th.accent.alpha(t));
+        }
+    }
+
     pub fn icon_button(&mut self, id: Id, r: Rect, b: IconBtn) -> Resp {
         let mut o = self.interact(id, r);
-        let on = self.anim(id ^ 0x33, if b.active { 1.0 } else { 0.0 }, 24.0);
+        let on = self.anim(id ^ 0x33, if b.active && !b.page { 1.0 } else { 0.0 }, 24.0);
         let th = self.th;
         if !b.enabled {
             o.clicked = false;
             o.h = 0.0;
         }
-        let base = if b.bg { th.ctl } else { th.ctl.alpha(0.0) };
-        let hov = base.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p);
-        let fill = hov.mix(th.accent.mix(th.accent_hover, o.h), on);
-        self.c.fill_round(r, b.radius, fill);
-        let col = th.text.mix(Color::WHITE, on).alpha(if b.enabled { 1.0 } else { 0.35 });
-        let s = b.size * (1.0 - 0.06 * o.p);
-        self.c.icon(b.icon, r, s, col);
+        let base = if b.bg {
+            th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p)
+        } else {
+            th.subtle.alpha(o.h).mix(th.subtle_press, o.p)
+        };
+        let fill = base.mix(th.accent.mix(th.accent_hover, o.h).mix(th.accent_press, o.p), on);
+        if b.page && b.active {
+            self.list_entry(r, o.h, o.p, true);
+        } else {
+            self.raised(r, RADIUS, fill, if b.bg { 1.0 - on } else { 0.0 });
+        }
+        let col = th.text.mix(th.on_accent, on).alpha(if b.enabled { 1.0 - 0.2 * o.p } else { 0.36 });
+        self.c.icon(b.icon, r, b.size, col);
         let on = b.active.then_some(true);
         let n = self.node(id, r, Role::Button, b.tip.split('\t').next().unwrap_or(""));
         n.enabled &= b.enabled;
         n.on = on;
         self.tooltip(&o, r, b.tip);
         o
+    }
+
+    /// The width that a button needs for its text.
+    /// The places of the buttons at the lower right side of a dialog, from right to left.
+    pub fn dialog_buttons<const N: usize>(&self, right: f32, y: f32, labels: [&str; N]) -> [Rect; N] {
+        let mut x = right + 8.0;
+        labels.map(|s| {
+            let w = self.button_width(s).max(90.0);
+            x -= w + 8.0;
+            rect(x, y, w, 32.0)
+        })
+    }
+    pub fn button_width(&self, text: &str) -> f32 {
+        self.c.measure(text, &ts(14.0, self.th.text), 0.0).0.ceil() + 24.0
+    }
+    /// The background of an entry in a list from which the user selects one value.
+    pub fn list_entry(&mut self, r: Rect, h: f32, p: f32, on: bool) {
+        let th = self.th;
+        let fill = if on { th.subtle } else { th.subtle.alpha(h) };
+        self.c.fill_round(r, RADIUS, fill.mix(th.subtle_press, p));
+        if on {
+            self.c.fill_round(Rect::centered(pt(r.l + 1.5, r.center().y), 3.0, 16.0), 1.5, th.accent);
+        }
     }
 
     pub fn button(&mut self, id: Id, r: Rect, label: &str, kind: Kind) -> Resp {
@@ -76,14 +130,13 @@ impl Ui<'_> {
         let o = self.interact(id, r);
         self.node(id, r, Role::Button, label);
         let th = self.th;
-        let (bg, fg) = match kind {
-            Kind::Primary => (th.accent.mix(th.accent_hover, o.h).mix(rgb(0x0062d6), o.p), Color::WHITE),
-            Kind::Normal => (th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), th.text),
-            Kind::Ghost => (th.ctl_hover.alpha(o.h).mix(th.ctl_press, o.p), th.text),
+        let (bg, fg, line) = match kind {
+            Kind::Primary => (th.accent.mix(th.accent_hover, o.h).mix(th.accent_press, o.p), th.on_accent, 0.0),
+            Kind::Normal => (th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p), th.text, 1.0),
         };
-        let fg = if self.enabled { fg } else { fg.alpha(0.4) };
-        self.c.fill_round(r, (r.h() / 2.0).min(if kind == Kind::Ghost { 6.0 } else { 7.0 }), bg);
-        let st = ts(13.0, fg).w(if kind == Kind::Primary { 600 } else { 500 }).center();
+        let fg = fg.alpha(if self.enabled { 1.0 - 0.25 * o.p } else { 0.4 });
+        self.raised(r, RADIUS, bg, line);
+        let st = ts(14.0, fg).center();
         match icon {
             None => self.c.text(label, r, &st),
             Some(i) => {
@@ -97,23 +150,32 @@ impl Ui<'_> {
     }
 
     pub fn toggle(&mut self, id: Id, at: Rect, v: &mut bool) -> bool {
-        let r = Rect::centered(at.center(), 38.0, 22.0);
+        let r = Rect::centered(at.center(), 40.0, 20.0);
         let r = r.offset(at.r - r.r, 0.0);
         let o = self.interact(id, r);
         if o.clicked && self.enabled {
             *v = !*v;
         }
         self.node(id, r, Role::Check, "").on = Some(*v);
-        let t = self.anim(id ^ 0x44, if *v { 1.0 } else { 0.0 }, 20.0);
+        self.switch(id, r, *v, o.h, o.p);
+        o.clicked && self.enabled
+    }
+
+    /// Draws a switch of 40 x 20 units. The knob grows below the pointer and during a press.
+    pub fn switch(&mut self, id: Id, r: Rect, v: bool, h: f32, p: f32) {
+        let t = self.anim(id ^ 0x44, if v { 1.0 } else { 0.0 }, 22.0);
         let th = self.th;
         let k = if self.enabled { 1.0 } else { 0.4 };
-        self.c.fill_round(r, 11.0, th.track.mix(th.accent, t).alpha(k));
-        let w = 18.0 + 4.0 * o.p;
-        let x = r.l + 2.0 + (r.w() - 4.0 - w) * t;
-        let kn = rect(x, r.t + 2.0, w, 18.0);
-        self.c.shadow(kn, 9.0, 5.0, 1.0, rgba(0, 0.25 * k));
-        self.c.fill_round(kn, 9.0, Color::WHITE.alpha(k));
-        o.clicked && self.enabled
+        let off = th.subtle.mix(th.ctl_hover, h).mix(th.ctl_press, p);
+        let on = th.accent.mix(th.accent_hover, h).mix(th.accent_press, p);
+        self.c.fill_round(r, 10.0, off.mix(on, t).alpha(k));
+        if t < 0.99 {
+            self.c.stroke_round(r.inset(0.5), 9.5, 1.0, th.strong.alpha((1.0 - t) * k));
+        }
+        let size = 12.0 + 2.0 * h;
+        let w = size + 3.0 * p;
+        let x = r.l + 10.0 + 20.0 * t - w / 2.0 + if v { -1.5 * p } else { 1.5 * p };
+        self.c.fill_round(rect(x, r.center().y - size / 2.0, w, size), size / 2.0, th.text2.mix(th.on_accent, t).alpha(k));
     }
 
     pub fn checkbox(&mut self, id: Id, r: Rect, label: &str, v: &mut bool) -> bool {
@@ -125,13 +187,18 @@ impl Ui<'_> {
         let t = self.anim(id ^ 0x44, if *v { 1.0 } else { 0.0 }, 28.0);
         let th = self.th;
         let k = if self.enabled { 1.0 } else { 0.4 };
-        let b = rect(r.l, r.center().y - 8.0, 16.0, 16.0).round();
-        self.c.fill_round(b, 4.5, th.track.mix(th.ctl_hover, o.h * 0.5).mix(th.accent, t).alpha(k));
+        let b = rect(r.l, r.center().y - 9.0, 18.0, 18.0).round();
+        let off = th.subtle.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p);
+        let on = th.accent.mix(th.accent_hover, o.h).mix(th.accent_press, o.p);
+        self.c.fill_round(b, RADIUS, off.mix(on, t).alpha(k));
+        if t < 0.99 {
+            self.c.stroke_round(b.inset(0.5), RADIUS - 0.5, 1.0, th.strong.alpha((1.0 - t) * k));
+        }
         if t > 0.01 {
-            self.c.icon_w("check", b, 12.0, Color::WHITE.alpha(t * k), 3.6);
+            self.c.icon_bold("check", b, 13.0, th.on_accent.alpha(t * k));
         }
         if !label.is_empty() {
-            self.c.text(label, Rect { l: b.r + 8.0, ..r }, &ts(13.0, th.text.alpha(k)));
+            self.c.text(label, Rect { l: b.r + 8.0, ..r }, &ts(14.0, th.text.alpha(k)));
         }
         o.clicked && self.enabled
     }
@@ -144,7 +211,7 @@ impl Ui<'_> {
     pub fn slider_ticks(&mut self, id: Id, r: Rect, v: &mut f32, min: f32, max: f32, step: f32, ticks: usize) -> bool {
         let o = self.interact(id, r.inset2(0.0, 0.0));
         let th = self.th;
-        let (kw, kh) = (18.0, 14.0);
+        let kw = 18.0;
         let mut changed = false;
         if (o.held || (o.pressed && self.i.pressed)) && self.enabled {
             let t = ((self.i.mouse.x - r.l - kw / 2.0) / (r.w() - kw)).clamp(0.0, 1.0);
@@ -171,17 +238,25 @@ impl Ui<'_> {
         let y = r.center().y;
         let k = if self.enabled { 1.0 } else { 0.4 };
         let tr = rect(r.l, y - 2.0, r.w(), 4.0);
-        let x = r.l + (r.w() - kw) * t;
-        self.c.fill_round(tr, 2.0, th.track.alpha(k));
-        self.c.fill_round(Rect { r: x + kw / 2.0, ..tr }, 2.0, th.accent.alpha(k));
+        let x = r.l + (r.w() - kw) * t + kw / 2.0;
+        self.c.fill_round(tr, 2.0, th.strong.alpha(0.8 * k));
+        self.c.fill_round(Rect { r: x, ..tr }, 2.0, th.accent.alpha(k));
         for i in 0..ticks {
             let tx = r.l + kw / 2.0 + (r.w() - kw) * i as f32 / (ticks - 1) as f32;
-            self.c.fill(rect(tx - 0.5, y + 9.0, 1.0, 3.0), th.text3.alpha(0.6 * k));
+            self.c.fill(rect(tx - 0.5, y + 10.0, 1.0, 3.0), th.text3.alpha(0.8 * k));
         }
-        let kn = Rect::centered(pt(x + kw / 2.0, y), kw, kh);
-        self.c.shadow(kn, kh / 2.0, 5.0, 1.0, rgba(0, 0.35 * k));
-        self.c.fill_round(kn, kh / 2.0, th.knob.mix(Color::WHITE, o.h).alpha(k));
+        self.knob(pt(x, y), kw / 2.0, o.h, o.p, k);
         changed
+    }
+
+    /// Draws the round grip of a slider with a dot in the accent color.
+    pub fn knob(&mut self, at: Pt, radius: f32, h: f32, p: f32, k: f32) {
+        let th = self.th;
+        let line = if th.dark { rgba(0xffffff, 0.10) } else { rgba(0, 0.16) };
+        self.c.shadow(Rect::centered(at, radius * 2.0, radius * 2.0), radius, 3.0, 1.0, rgba(0, 0.18 * k));
+        self.c.circle(at, radius, th.knob);
+        self.c.stroke_circle(at, radius - 0.5, 1.0, line);
+        self.c.circle(at, radius * (0.56 + 0.12 * h - 0.14 * p), th.accent.mix(th.knob, 1.0 - k));
     }
 
     /// Adds the keyboard and screen reader functions to a slider with its own look.
@@ -201,18 +276,25 @@ impl Ui<'_> {
     pub fn segmented(&mut self, id: Id, r: Rect, items: &[&str], sel: usize) -> Option<usize> {
         let th = self.th;
         let n = items.len().max(1);
-        let gap = 6.0;
-        let w = (r.w() - gap * (n - 1) as f32) / n as f32;
+        let w = r.w() / n as f32;
         let mut out = None;
+        self.c.fill_round(r, RADIUS, th.subtle);
+        self.c.hairline_round(r, RADIUS, th.ctl_line);
         for (i, label) in items.iter().enumerate() {
-            let b = rect(r.l + (w + gap) * i as f32, r.t, w, r.h());
+            let b = rect(r.l + w * i as f32, r.t, w, r.h());
             let o = self.interact(id ^ idn("seg", i), b);
             let n = self.node(o.id, b, Role::Radio, label);
             (n.on, n.group) = (Some(i == sel), id);
             let t = self.anim(id ^ idn("segon", i), if i == sel { 1.0 } else { 0.0 }, 24.0);
-            let base = th.ctl.mix(th.ctl_hover, o.h).mix(th.accent.mix(th.accent_hover, o.h), t);
-            self.c.fill_round(b, 7.0, base);
-            self.c.text(label, b, &ts(13.0, th.text.mix(Color::WHITE, t)).w(500).center());
+            let a = if self.enabled { 1.0 } else { 0.4 };
+            if t < 0.99 {
+                self.c.fill_round(b.inset(3.0), RADIUS - 1.0, th.subtle.mix(th.subtle_press, o.p).alpha(o.h * (1.0 - t)));
+            }
+            if t > 0.01 {
+                self.raised(b, RADIUS, if th.dark { rgba(0xffffff, 0.09) } else { Color::WHITE }.alpha(t), t);
+                self.mark_below(b, 16.0, t * a);
+            }
+            self.c.text(label, b, &ts(14.0, th.text2.mix(th.text, t.max(o.h)).alpha(a)).center());
             if o.clicked && i != sel {
                 out = Some(i);
             }
@@ -243,14 +325,14 @@ impl Ui<'_> {
         self.node(id, r, Role::Menu, "").text = label.to_string();
         let th = self.th;
         let k = if self.enabled { 1.0 } else { 0.4 };
-        self.c.fill_round(r, 7.0, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p).alpha(k));
-        self.c.text(label, Rect { l: r.l + 10.0, r: r.r - 26.0, ..r }, &ts(13.0, th.text.alpha(k)).w(500));
-        self.c.icon("chevron-down", Rect { l: r.r - 24.0, r: r.r - 6.0, ..r }, 13.0, th.text2.alpha(k));
+        self.raised(r, RADIUS, th.ctl.mix(th.ctl_hover, o.h).mix(th.ctl_press, o.p).alpha(k), k);
+        self.c.text(label, Rect { l: r.l + 11.0, r: r.r - 28.0, ..r }, &ts(14.0, th.text.alpha(k)));
+        self.c.icon("chevron-down", Rect { l: r.r - 26.0, r: r.r - 8.0, ..r }.offset(0.0, 1.5 * o.p), 14.0, th.text2.alpha(k));
         if o.pressed && self.enabled {
             let list = items
                 .iter()
                 .enumerate()
-                .map(|(i, s)| if s.is_empty() { MenuItem::sep() } else { MenuItem::new(s).check(sel == Some(i)) })
+                .map(|(i, s)| if s.is_empty() { MenuItem::sep() } else { MenuItem::new(s).pick(sel == Some(i)) })
                 .collect();
             self.open_menu(id, r, list, r.w());
         }
@@ -260,7 +342,7 @@ impl Ui<'_> {
     /// A single-line text field. Returns (changed, submitted, focused).
     pub fn text_field(&mut self, id: Id, r: Rect, s: &mut String, placeholder: &str, st: Option<TextStyle>) -> (bool, bool, bool) {
         let th = self.th;
-        let st = st.unwrap_or(ts(13.0, th.text));
+        let st = st.unwrap_or(ts(14.0, th.text));
         let o = self.interact(id, r);
         if o.hover {
             self.cursor = Cursor::IBeam;
@@ -276,11 +358,13 @@ impl Ui<'_> {
             edit::select_all(self, id, s);
         }
         let f = self.anim(id ^ 0x55, if focus { 1.0 } else { 0.0 }, 24.0);
-        self.c.fill_round(r, 7.0, th.field);
-        self.c.hairline_round(r, 7.0, th.line);
-        if f > 0.01 {
-            self.c.stroke_round(r.inset(0.75), 6.5, 1.5, th.accent.alpha(f));
-        }
+        self.c.fill_round(r, RADIUS, th.field.mix(th.ctl_hover, o.h * (1.0 - f)).mix(th.field_focus, f));
+        self.c.hairline_round(r, RADIUS, th.ctl_line);
+        // The lower edge is a line that becomes the accent color with the focus.
+        let line = 1.0 + f;
+        self.c.clip(Rect { t: r.b - line, ..r }, || {
+            self.c.fill_round(r, RADIUS, th.strong.mix(th.accent, f));
+        });
         let inner = r.inset2(9.0, 0.0);
         let (mut changed, mut submit) = (false, false);
         if let Some((_, t)) = self.m.typed.take_if(|t| t.0 == id) {
@@ -333,7 +417,7 @@ impl Ui<'_> {
     /// A round color button.
     pub fn swatch(&mut self, id: Id, c: Pt, radius: f32, color: Color, selected: bool) -> Resp {
         let o = self.interact(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0));
-        let named = if self.m.name_next.is_empty() { format!("Color {}", color.hex()) } else { String::new() };
+        let named = if self.m.name_next.is_empty() { trf!("Color {0}", color.hex()) } else { String::new() };
         self.node(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0), Role::Radio, &named).on = Some(selected);
         let s = self.anim(id ^ 0x66, if selected { 1.0 } else { 0.0 }, 24.0);
         let r = radius * (1.0 + 0.12 * o.h * (1.0 - s) - 0.16 * s);
@@ -348,7 +432,7 @@ impl Ui<'_> {
     /// The multicolor button that opens the color picker.
     pub fn wheel_swatch(&mut self, id: Id, c: Pt, radius: f32, selected: bool) -> Resp {
         let o = self.interact(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0));
-        self.node(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0), Role::Button, "More colors");
+        self.node(id, Rect::centered(c, radius * 2.0 + 6.0, radius * 2.0 + 6.0), Role::Button, tr("More colors"));
         color_wheel(self.c, c, radius * (1.0 + 0.1 * o.h));
         if selected {
             self.c.stroke_circle(c, radius + 2.0, 1.8, self.th.accent);

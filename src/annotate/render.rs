@@ -3,6 +3,7 @@
 use super::background::{self, Background, Fill, Placement};
 use super::doc::*;
 use crate::gfx::*;
+use crate::lang::en;
 use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use windows::core::Interface;
@@ -34,13 +35,13 @@ const fn tl(name: &'static str, family: &'static str, weight: u16, look: Look) -
     TextLook { name, family, weight, look }
 }
 pub const TEXT_STYLES: [TextLook; 7] = [
-    tl("Standard", "Segoe UI Variable Display", 700, Look::Plain),
-    tl("Outline", "Segoe UI Variable Display", 800, Look::Outline),
-    tl("Filled Box", "Segoe UI Variable Display", 650, Look::Filled),
-    tl("Light Box", "Segoe UI Variable Display", 650, Look::Light),
-    tl("Monospace", "Cascadia Mono", 600, Look::Dark),
-    tl("Serif", "Georgia", 700, Look::Plain),
-    tl("Handwriting", "Segoe Print", 700, Look::Plain),
+    tl(en("Standard"), "Segoe UI Variable Display", 700, Look::Plain),
+    tl(en("Outline"), "Segoe UI Variable Display", 800, Look::Outline),
+    tl(en("Filled Box"), "Segoe UI Variable Display", 650, Look::Filled),
+    tl(en("Light Box"), "Segoe UI Variable Display", 650, Look::Light),
+    tl(en("Monospace"), "Cascadia Mono", 600, Look::Dark),
+    tl(en("Serif"), "Georgia", 700, Look::Plain),
+    tl(en("Handwriting"), "Segoe Print", 700, Look::Plain),
 ];
 pub fn text_look(style: u32) -> &'static TextLook {
     &TEXT_STYLES[style as usize % TEXT_STYLES.len()]
@@ -183,7 +184,7 @@ fn turned(v: Pt, deg: f32) -> Pt {
     pt(v.x * k - v.y * s, v.x * s + v.y * k)
 }
 
-pub const ARROW_STYLES: [&str; 4] = ["Classic", "Tapered", "Solid", "Double"];
+pub const ARROW_STYLES: [&str; 4] = [en("Classic"), en("Tapered"), en("Solid"), en("Double")];
 
 /// An arrow with a filled head. The shaft can get wider from the start to the head.
 fn solid_arrow(a: Pt, b: Pt, bend: Option<Pt>, w: f32, taper: bool) -> Vec<Pt> {

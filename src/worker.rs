@@ -2,6 +2,7 @@
 
 use crate::command::Command;
 use crate::history::Media;
+use crate::lang::tr;
 use crate::select::{self, Frozen, Mode, Request};
 use crate::ui::window;
 use crate::{annotate, app, capture, clipboard, dnd, gfx, history, ipc, pin, prefs, quick, record, scroll, settings, strip, studio, testing, toast, util};
@@ -135,12 +136,12 @@ pub fn run(text: &str) {
     let area = if needs_screen(&c.name) || c.name == "scrolling" { c.area() } else { Ok(None) };
     let outside = |r: &crate::gfx::Rect| !r.intersects(&window::virtual_screen());
     let area = match area {
-        Ok(Some(r)) if outside(&r) => Err("The area is outside the screen.".to_string()),
+        Ok(Some(r)) if outside(&r) => Err(tr("The area is outside the screen.").to_string()),
         a => a,
     };
     let area = match area {
         Ok(a) => a,
-        Err(m) => return toast::error("The area is not correct", &m),
+        Err(m) => return toast::error(tr("The area is not correct"), &m),
     };
     let req = Request { action: action.clone(), breaks: c.get("linebreaks").map(|v| v != "0"), area, ..Default::default() };
     let frozen = EARLY.with(|e| e.borrow_mut().take());
@@ -158,7 +159,7 @@ pub fn run(text: &str) {
         "ocr" => match c.get("path") {
             Some(p) => match crate::files::load(Path::new(p)) {
                 Ok(i) => crate::ocr::capture(i, 1.0, req.breaks),
-                Err(e) => toast::error("The image could not be read", &e),
+                Err(e) => toast::error(tr("The image could not be read"), &e),
             },
             None => select::open(Mode::Ocr, req, frozen),
         },
@@ -184,10 +185,10 @@ pub fn run(text: &str) {
         }
         "record-pause" => record::toggle_pause(),
         "record-restart" => record::restart(),
-        "record-stop" => toast::show("video", "No recording is running", ""),
+        "record-stop" => toast::show("video", tr("No recording is running"), ""),
         "annotate-last" => match history::last(|m| m == Media::Image) {
             Some(e) => annotate::open_entry(e, None),
-            None => toast::show("history", "No screenshot in the history", ""),
+            None => toast::show("history", tr("No screenshot in the history"), ""),
         },
         "open" => match c.get("path") {
             Some(p) => open_file(PathBuf::from(p)),
@@ -195,14 +196,14 @@ pub fn run(text: &str) {
         },
         "open-clipboard" => match clipboard::read_media() {
             Some(clipboard::Pasted::Files(v)) => v.into_iter().for_each(open_file),
-            Some(clipboard::Pasted::Image(i)) => annotate::open_image(i, "Clipboard"),
-            None => toast::show("clipboard", "The clipboard contains no image", ""),
+            Some(clipboard::Pasted::Image(i)) => annotate::open_image(i, tr("Clipboard")),
+            None => toast::show("clipboard", tr("The clipboard contains no image"), ""),
         },
         "pin" | "pin-clipboard" => {
             let img = match c.get("path") {
                 Some(p) => match crate::files::load(Path::new(p)) {
                     Ok(i) => Some((i, Some(PathBuf::from(p)))),
-                    Err(e) => return toast::error("The image could not be read", &e),
+                    Err(e) => return toast::error(tr("The image could not be read"), &e),
                 },
                 None => match clipboard::read_media() {
                     Some(clipboard::Pasted::Files(v)) => {
@@ -214,13 +215,13 @@ pub fn run(text: &str) {
             };
             match img {
                 Some((i, p)) => pin::open(i, p, None),
-                None => toast::show("clipboard", "The clipboard contains no image", ""),
+                None => toast::show("clipboard", tr("The clipboard contains no image"), ""),
             }
         }
         "add-quick-access-overlay" => {
             match c.get("path") {
                 Some(p) => add_to_overlay(Path::new(p)),
-                None => toast::error("The file could not be opened", "The command needs the parameter path."),
+                None => toast::error(tr("The file could not be opened"), tr("The command needs the parameter path.")),
             }
         }
         "overlays-save" => quick::save_all(),
@@ -249,10 +250,10 @@ pub fn run(text: &str) {
         other => {
             crate::log!("unknown command: {other}");
             let text = match crate::command::similar(other) {
-                Some(n) => format!("A similar command is \"{n}\""),
-                None => "\"glint.exe --help\" lists all commands".into(),
+                Some(n) => trf!("A similar command is \"{0}\"", n),
+                None => tr("\"glint.exe --help\" lists all commands").into(),
             };
-            toast::show_long("circle-help", &format!("Glint has no command \"{other}\""), &text);
+            toast::show_long("circle-help", &trf!("Glint has no command \"{0}\"", other), &text);
         }
     }
 }
@@ -271,7 +272,7 @@ pub fn quit(ask: bool) {
     if ask {
         if let Some(w) = studio::exporting() {
             w.show();
-            return toast::show_long("clock", "An export is still running", "Wait for its end or cancel it, and then quit Glint.");
+            return toast::show_long("clock", tr("An export is still running"), tr("Wait for its end or cancel it, and then quit Glint."));
         }
         LEAVING.set(true);
         if annotate::editor::ask_next() {
@@ -298,7 +299,7 @@ fn capture_rect(r: crate::gfx::Rect, action: Option<String>) {
     // Parts outside the screen have no picture.
     let r = r.intersect(&window::virtual_screen());
     if r.is_empty() {
-        return toast::error("The area could not be captured", "It is outside the screen.");
+        return toast::error(tr("The area could not be captured"), tr("It is outside the screen."));
     }
     match capture::screen(r, settings::get().shot_cursor) {
         Ok(img) => {
@@ -306,7 +307,7 @@ fn capture_rect(r: crate::gfx::Rect, action: Option<String>) {
             let s = crate::shot::Shot { img, app: String::new(), title: "Area".into(), scale, rect: Some(r), bg: Default::default(), held: Default::default() };
             crate::shot::deliver(s, action.as_deref());
         }
-        Err(e) => toast::error("The area could not be captured", &e.to_string()),
+        Err(e) => toast::error(tr("The area could not be captured"), &e.to_string()),
     }
 }
 
@@ -341,7 +342,7 @@ fn add_to_overlay(p: &Path) {
         Ok(())
     })();
     if let Err(m) = r {
-        toast::error("The file could not be opened", &m);
+        toast::error(tr("The file could not be opened"), &m);
     }
 }
 

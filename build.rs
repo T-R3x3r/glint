@@ -1,8 +1,12 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/glint.rc");
     println!("cargo:rerun-if-changed=assets/glint.manifest");
-    println!("cargo:rerun-if-changed=assets/glint.ico");
-    let _ = embed_resource::compile("assets/glint.rc", embed_resource::NONE);
+    for icon in ["glint", "tray-light", "tray-dark", "tray-rec"] {
+        println!("cargo:rerun-if-changed=assets/{icon}.ico");
+    }
+    // The properties of the file show the version of the package.
+    let part = |n: &str| format!("VERSION_{n}={}", std::env::var(format!("CARGO_PKG_VERSION_{n}")).unwrap());
+    embed_resource::compile("assets/glint.rc", [part("MAJOR"), part("MINOR"), part("PATCH")]).manifest_required().unwrap();
 
     // The tray agent uses only user32 and shell32. Delay loading keeps the graphics,
     // media and OLE libraries out of that process until a worker needs them.

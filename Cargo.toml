@@ -43,6 +43,7 @@ features = [
   "Win32_Devices_Properties",
   "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_CompositionSwapchain",
   "Win32_Graphics_Direct2D",
   "Win32_Graphics_Direct2D_Common",

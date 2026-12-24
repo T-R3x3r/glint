@@ -4,6 +4,7 @@ mod stitch;
 
 use crate::capture::{window_app, window_title};
 use crate::gfx::*;
+use crate::lang::tr;
 use crate::record::bar::Dim;
 use crate::record::engine::Eye;
 use crate::shot::{self, Shot};
@@ -66,7 +67,7 @@ pub fn start(r: Rect, action: Option<String>) {
     let m = window::monitor_at(r.center());
     let r = r.intersect(&m.rect).round();
     if r.w() < 40.0 || r.h() < 40.0 {
-        return toast::error("The area is too small", "Select a larger part of the window.");
+        return toast::error(tr("The area is too small"), tr("Select a larger part of the window."));
     }
     let k = m.scale;
     // The dark window comes first, so that all other windows are above it.
@@ -208,7 +209,7 @@ fn work(sh: &Shared, area: Rect, side: usize, max: (usize, usize)) -> windows::c
                 Step::Full
                     if !sh.full.swap(true, Relaxed) => {
                         sh.auto.store(AUTO_OFF, Relaxed);
-                        app::post(|| toast::show("info", "The picture has the maximum size", "Click Done to use it."));
+                        app::post(|| toast::show("info", tr("The picture has the maximum size"), tr("Click Done to use it.")));
                     }
                 _ => {}
             }
@@ -351,20 +352,20 @@ impl Hud {
     fn buttons(&mut self, ui: &mut Ui) {
         let t = ui.anim_from(id("in"), 0.0, 1.0, 18.0);
         let r = ui.size.inset(PAD);
-        let (a, b) = (glass::pill_width(ui.c, true, "Cancel"), glass::pill_width(ui.c, true, "Done"));
+        let (a, b) = (glass::pill_width(ui.c, true, tr("Cancel")), glass::pill_width(ui.c, true, tr("Done")));
         let x = r.center().x - (a + b + 12.0) / 2.0;
         let y = r.t + 5.0 * (1.0 - t);
         let esc = ui.key(VK_ESCAPE, "");
-        if glass::pill(ui, id("cancel"), rect(x, y, a, PILL_H), Some("x"), "Cancel", false).clicked || esc {
+        if glass::pill(ui, id("cancel"), rect(x, y, a, PILL_H), Some("x"), tr("Cancel"), false).clicked || esc {
             ui.defer(|| finish(false));
         }
         let enter = ui.key(VK_RETURN, "");
-        if glass::pill(ui, id("done"), rect(x + a + 12.0, y, b, PILL_H), Some("check"), "Done", true).clicked || enter {
+        if glass::pill(ui, id("done"), rect(x + a + 12.0, y, b, PILL_H), Some("check"), tr("Done"), true).clicked || enter {
             ui.defer(|| finish(true));
         }
         let lost = ui.anim(id("lost"), if self.sh.lost.load(Relaxed) { 1.0 } else { 0.0 }, 16.0);
         if lost > 0.01 {
-            glass::hint(ui, pt(r.center().x, y + PILL_H + 30.0), "Too fast. Scroll back a little.", lost);
+            glass::hint(ui, pt(r.center().x, y + PILL_H + 30.0), tr("Too fast. Scroll back a little."), lost);
         }
     }
 
@@ -386,14 +387,14 @@ impl Hud {
         let mut hit = false;
         c.opacity(t, || {
             if mode == AUTO_DOWN {
-                hit = glass::pill(ui, id("auto"), r, Some("f-play"), "Auto-Scroll", true).clicked;
+                hit = glass::pill(ui, id("auto"), r, Some("f-play"), tr("Auto-Scroll"), true).clicked;
             } else {
                 let o = ui.interact(id("auto"), r);
-                ui.node(id("auto"), r, Role::Button, "Auto-Scroll to the Right");
-                let bg = rgb(0xf4f4f6).mix(Color::WHITE, o.h);
-                ui.c.shadow(r, r.w() / 2.0, 12.0, 3.0, rgba(0, 0.35));
-                ui.c.fill_round(r, r.w() / 2.0, bg);
-                ui.c.icon_w("arrow-right", r, 15.0, rgb(0x1a1a1c), 2.4);
+                ui.node(id("auto"), r, Role::Button, tr("Auto-Scroll to the Right"));
+                ui.c.shadow(r, RADIUS, 12.0, 3.0, rgba(0, 0.35));
+                ui.c.fill_round(r, RADIUS, rgba(0x2c2c2c, 0.97).mix(rgb(0x3a3a3a), o.h));
+                ui.c.hairline_round(r, RADIUS, rgba(0xffffff, 0.12));
+                ui.c.icon("arrow-right", r, 15.0, Color::WHITE);
                 hit = o.clicked;
             }
         });

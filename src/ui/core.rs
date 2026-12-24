@@ -135,6 +135,7 @@ pub struct Mem {
     overlays_next: Vec<(u32, Rect)>,
     pub scroll: HashMap<Id, f32>,
     pub menu_result: Option<(Id, usize)>,
+    pub menu_open: bool,
     pub menu_closed: Option<(Id, Instant)>,
     pub edits: HashMap<Id, EditState>,
     tip_hover: Option<(Id, f64)>,
@@ -177,6 +178,8 @@ pub struct Ui<'a> {
     pub win: isize,
     /// The Tab key goes through all controls and not only through text fields.
     pub nav: bool,
+    /// The window has the Mica material of the system. Its surfaces stay transparent.
+    pub mica: bool,
     /// The scroll area in progress.
     pub(super) area: Option<(Id, Rect)>,
 }
@@ -242,6 +245,7 @@ impl<'a> Ui<'a> {
             tip: None,
             win,
             nav: false,
+            mica: false,
             area: None,
         }
     }
@@ -346,6 +350,15 @@ impl<'a> Ui<'a> {
         o
     }
 
+    /// Fills a toolbar or a side bar. The Mica material of the window replaces the color.
+    pub fn bar(&mut self, r: Rect) {
+        if self.mica {
+            self.c.clip(r, || self.c.clear(Color::CLEAR));
+        } else {
+            self.c.fill(r, self.th.bar);
+        }
+    }
+
     /// Marks an area without its own action. A press there does not move the window.
     pub fn block(&mut self, r: Rect) {
         self.m.hit_rects.push(r.intersect(&self.clip));
@@ -431,19 +444,20 @@ impl<'a> Ui<'a> {
     fn draw_tooltip(&mut self) {
         let Some((text, at)) = self.tip.take() else { return };
         let (main, key) = text.split_once('\t').unwrap_or((&text, ""));
-        let st = ts(12.0, rgba(0xffffff, 0.95));
-        let ks = ts(12.0, rgba(0xffffff, 0.55));
+        let th = self.th;
+        let st = ts(12.0, th.text);
+        let ks = ts(12.0, th.text3);
         let (w1, _) = self.c.measure(main, &st, 0.0);
         let w2 = if key.is_empty() { 0.0 } else { self.c.measure(key, &ks, 0.0).0 + 8.0 };
-        let (w, h) = (w1 + w2 + 18.0, 26.0);
+        let (w, h) = (w1 + w2 + 18.0, 28.0);
         let mut r = rect(at.center().x - w / 2.0, at.b + 7.0, w, h);
         if r.b > self.size.b - 2.0 {
             r = rect(r.l, at.t - h - 7.0, w, h);
         }
         let r = r.clamp_into(&self.size.inset(4.0)).round();
-        self.c.shadow(r, 6.0, 12.0, 3.0, rgba(0, 0.35));
-        self.c.fill_round(r, 6.0, rgb(0x343437));
-        self.c.hairline_round(r, 6.0, rgba(0xffffff, 0.12));
+        self.c.shadow(r, 4.0, 10.0, 3.0, rgba(0, if th.dark { 0.35 } else { 0.18 }));
+        self.c.fill_round(r, 4.0, th.popover);
+        self.c.hairline_round(r, 4.0, th.popover_line);
         self.c.text(main, rect(r.l + 9.0, r.t, w1 + 2.0, h), &st);
         if !key.is_empty() {
             self.c.text(key, rect(r.l + 9.0 + w1 + 8.0, r.t, w2 + 2.0, h), &ks);
@@ -489,6 +503,7 @@ impl<'a> Ui<'a> {
             tip: None,
             win: self.win,
             nav: self.nav,
+            mica: self.mica,
             area: self.area.map(|a| (a.0, a.1.scale(q))),
         };
         f(&mut u);
@@ -560,8 +575,8 @@ impl<'a> Ui<'a> {
             }
             let near = self.hovering(r);
             let show = self.anim(id ^ 0x78, if near || o.held { 1.0 } else { 0.35 }, 10.0);
-            let w = 4.0 + 3.0 * o.h.max(o.p);
-            self.c.fill_round(rect(r.r - w - 3.0, y, w, bar_h), w / 2.0, self.th.text.alpha(0.28 * show));
+            let w = 2.0 + 4.0 * o.h.max(o.p);
+            self.c.fill_round(rect(r.r - w - 3.0, y, w, bar_h), w / 2.0, self.th.strong.alpha(show));
         }
         if t != target {
             self.animating = true;

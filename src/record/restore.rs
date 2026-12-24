@@ -4,6 +4,7 @@
 use super::audio;
 use super::encode::second_track;
 use crate::history::{self, Entry, Media};
+use crate::lang::tr;
 use crate::{app, mp4, quick, studio, toast};
 use std::path::Path;
 
@@ -15,15 +16,15 @@ pub fn run() {
                 crate::log!("recording {} restored", e.id);
                 app::post(move || {
                     quick::add(&e, &thumb, true);
-                    toast::show_long("check", "Your last recording was restored", "It ended without a stop command.");
+                    toast::show_long("check", tr("Your last recording was restored"), tr("It ended without a stop command."));
                 });
             }
             Err(m) => {
                 crate::log!("recording {} has no usable content: {m}", e.id);
                 e.delete();
                 app::post(|| {
-                    let text = "It ended before the first picture was complete.";
-                    toast::show_long("triangle-alert", "The last recording could not be restored", text);
+                    let text = tr("It ended before the first picture was complete.");
+                    toast::show_long("triangle-alert", tr("The last recording could not be restored"), text);
                 });
             }
         }

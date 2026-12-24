@@ -40,7 +40,7 @@ fn show_for(icon: &'static str, title: &str, text: &str, secs: f64) {
     };
     let w = render_measure(|c| {
         let a = c.measure(title, &ts(14.0, Color::WHITE).w(600), 0.0).0;
-        let b = c.measure(&text, &ts(12.5, Color::WHITE), 0.0).0;
+        let b = c.measure(&text, &ts(12.0, Color::WHITE), 0.0).0;
         a.max(b)
     })
     .min(520.0)
@@ -80,16 +80,16 @@ impl View for Toast {
         let r = ui.size.inset(PAD).offset(0.0, (1.0 - t) * 12.0);
         let c = ui.c;
         c.opacity(t, || {
-            glass::panel(c, r, (r.h() / 2.0).min(22.0), None);
+            glass::panel(c, r, PANEL_RADIUS, None);
             let ic = rect(r.l + 14.0, r.t, 28.0, r.h());
-            let col = if self.icon == "triangle-alert" { rgb(0xffcc00) } else { rgb(0x32d74b) };
-            c.icon_w(self.icon, ic, 20.0, col, 2.2);
+            let col = if self.icon == "triangle-alert" { rgb(0xfce100) } else { rgb(0x6ccb5f) };
+            c.icon(self.icon, ic, 20.0, col);
             let x = Rect { l: ic.r + 10.0, r: r.r - 16.0, ..r };
             if self.text.is_empty() {
                 c.text(&self.title, x, &ts(14.0, rgba(0xffffff, 0.95)).w(600));
             } else {
                 c.text(&self.title, Rect { b: r.center().y + 1.0, t: r.t + 9.0, ..x }, &ts(14.0, rgba(0xffffff, 0.95)).w(600));
-                c.text(&self.text, Rect { t: r.center().y - 1.0, b: r.b - 9.0, ..x }, &ts(12.5, rgba(0xffffff, 0.6)));
+                c.text(&self.text, Rect { t: r.center().y - 1.0, b: r.b - 9.0, ..x }, &ts(12.0, rgba(0xffffff, 0.6)));
             }
         });
     }

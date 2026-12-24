@@ -13,6 +13,7 @@ pub mod restore;
 
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
+use crate::lang::tr;
 use crate::ui::window;
 use crate::{app, countdown, dnd, ipc, quick, settings, shot, testing, toast, util};
 use engine::{Config, Done, Shared, DISCARD, PAUSE, RUN, STOP, WAIT};
@@ -89,7 +90,7 @@ pub fn start(area: Rect, kind: Kind) {
     let m = window::monitor_at(area.center());
 
     let mut e = history::create(if kind == Kind::Gif { Media::Gif } else { Media::Video });
-    e.file = format!("{}.{}", shot::next_name("Recording", ""), if kind == Kind::Gif { "gif" } else { "mp4" });
+    e.file = format!("{}.{}", shot::next_name(tr("Recording"), ""), if kind == Kind::Gif { "gif" } else { "mp4" });
     e.scale = m.scale;
     e.studio = kind == Kind::Studio;
 
@@ -154,13 +155,13 @@ pub fn start(area: Rect, kind: Kind) {
     let mic = s.rec_mic.clone();
     std::thread::spawn(move || {
         if audio::microphone_muted(&mic) {
-            app::post(|| toast::show("mic-off", "Your microphone is muted", "Turn it on in the sound settings of Windows."));
+            app::post(|| toast::show("mic-off", tr("Your microphone is muted"), tr("Turn it on in the sound settings of Windows.")));
         }
     });
     let sh = shared.clone();
     std::thread::spawn(move || {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine::record(&cfg, &sh)));
-        let r = r.unwrap_or_else(|_| Err("The recording stopped because of an internal error.".into()));
+        let r = r.unwrap_or_else(|_| Err(tr("The recording stopped because of an internal error.").into()));
         app::post(move || finished(id, r));
         sh.ended.store(true, Ordering::Release);
     });
@@ -290,13 +291,13 @@ fn rescue(mut e: Entry, error: String, discard: bool) {
             match r {
                 Ok(thumb) => {
                     quick::add(&e, &thumb, true);
-                    let text = format!("The part until the error is saved. {}", util::plain_error(&error));
-                    toast::show_long("triangle-alert", "The recording stopped early", &text);
+                    let text = trf!("The part until the error is saved. {0}", util::plain_error(&error));
+                    toast::show_long("triangle-alert", tr("The recording stopped early"), &text);
                 }
                 Err(m) => {
                     crate::log!("recording {} has no usable content: {m}", e.id);
                     e.delete();
-                    toast::error("The recording failed", &error);
+                    toast::error(tr("The recording failed"), &error);
                 }
             }
         });

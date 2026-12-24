@@ -1,6 +1,7 @@
 //! Text commands: a name with optional parameters, such as `capture-area?action=copy`.
 
 use crate::gfx::{rect, Rect};
+use crate::lang::tr;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -48,12 +49,12 @@ impl Command {
     /// Finds the errors that are visible before the command runs. The error is a text for the user.
     pub fn check(&self) -> Result<(), String> {
         if !NAMES.iter().any(|n| n.0 == self.name) && !INTERNAL.contains(&self.name.as_str()) {
-            return Err(format!("Glint has no command \"{}\". \"glint.exe --help\" lists all commands.", self.name));
+            return Err(trf!("Glint has no command \"{0}\". \"glint.exe --help\" lists all commands.", self.name));
         }
         match self.get("path") {
             _ if self.name == "test" => return Ok(()),
-            Some(p) if !Path::new(p).is_file() => return Err(format!("The file \"{p}\" does not exist.")),
-            None if self.name == "add-quick-access-overlay" => return Err("The command needs the parameter path.".into()),
+            Some(p) if !Path::new(p).is_file() => return Err(trf!("The file \"{0}\" does not exist.", p)),
+            None if self.name == "add-quick-access-overlay" => return Err(tr("The command needs the parameter path.").into()),
             _ => {}
         }
         self.area().map(|_| ())
@@ -65,12 +66,12 @@ impl Command {
             return Ok(None);
         }
         if let Some(k) = names.iter().find(|k| self.get(k).is_some() && self.num(k).is_none_or(|v| !v.is_finite())) {
-            return Err(format!("The value \"{}\" for {k} is not a number.", self.get(k).unwrap_or_default()));
+            return Err(trf!("The value \"{0}\" for {1} is not a number.", self.get(k).unwrap_or_default(), k));
         }
         match (self.num("width"), self.num("height")) {
             (Some(w), Some(h)) if w >= 1.0 && h >= 1.0 => Ok(Some(rect(self.num("x").unwrap_or(0.0), self.num("y").unwrap_or(0.0), w, h))),
-            (Some(_), Some(_)) => Err("The width and the height must be 1 or more.".into()),
-            _ => Err("An area needs a width and a height.".into()),
+            (Some(_), Some(_)) => Err(tr("The width and the height must be 1 or more.").into()),
+            _ => Err(tr("An area needs a width and a height.").into()),
         }
     }
 }

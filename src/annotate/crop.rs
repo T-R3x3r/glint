@@ -6,15 +6,16 @@ use super::editor::*;
 use super::picker::{checker, ColorPop, Pick};
 use super::render::{draw_content, ink_shadow, record_ink};
 use crate::gfx::*;
+use crate::lang::{en, tr};
 use crate::settings;
 use crate::ui::window::caption_buttons;
 use crate::ui::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const RATIOS: [(&str, Option<(f32, f32)>); 11] = [
-    ("Freeform", None),
-    ("Original", Some((0.0, 0.0))),
-    ("Square 1:1", Some((1.0, 1.0))),
+    (en("Freeform"), None),
+    (en("Original"), Some((0.0, 0.0))),
+    (en("Square 1:1"), Some((1.0, 1.0))),
     ("4:3", Some((4.0, 3.0))),
     ("3:2", Some((3.0, 2.0))),
     ("16:9", Some((16.0, 9.0))),
@@ -317,32 +318,33 @@ impl Editor {
         // --- Tool bar ---
         let (mut apply, mut cancel) = (false, false);
         let bar = rect(0.0, 0.0, ui.size.w(), BAR);
-        ui.c.fill(bar, th.bar);
+        ui.bar(bar);
         ui.c.fill(rect(0.0, BAR - 1.0, bar.w(), 1.0), th.line);
         ui.caption(bar);
         let cw = caption_buttons(ui, bar);
         let cy = BAR / 2.0;
         let mut right = bar.w() - cw - 10.0;
-        let mut btn = |ui: &mut Ui, name: &str, w: f32, label: &str, kind: Kind| {
+        let mut btn = |ui: &mut Ui, name: &str, label: &str, kind: Kind| {
+            let w = ui.button_width(label).max(64.0);
             right -= w;
-            let r = rect(right, cy - 15.0, w, 30.0);
-            right -= 8.0;
+            let r = rect(right, cy - 16.0, w, 32.0);
+            right -= 6.0;
             ui.button(id(name), r, label, kind).clicked
         };
-        apply |= btn(ui, "crop-ok", 66.0, "Crop", Kind::Primary);
-        cancel |= btn(ui, "crop-cancel", 74.0, "Cancel", Kind::Normal);
-        if btn(ui, "crop-revert", 138.0, "Revert to Original", Kind::Normal) {
+        apply |= btn(ui, "crop-ok", tr("Crop"), Kind::Primary);
+        cancel |= btn(ui, "crop-cancel", tr("Cancel"), Kind::Normal);
+        if btn(ui, "crop-revert", tr("Revert to Original"), Kind::Normal) {
             c.r = self.st.base.rect();
             c.ratio = 0;
             self.prepare_crop(&mut c);
         }
         let mut x = 14.0;
-        ui.name_next("Crop");
-        ui.icon_button(id("crop"), rect(x, cy - 15.0, 38.0, 30.0), ib("crop", "").on(true).size(17.0));
+        ui.name_next(tr("Crop"));
+        ui.icon_button(id("crop"), rect(x, cy - 16.0, 38.0, 32.0), ib("crop", "").on(true).size(17.0));
         x += 50.0;
-        let names: Vec<&str> = RATIOS.iter().map(|r| r.0).collect();
-        ui.name_next("Aspect ratio");
-        if let Some(n) = ui.dropdown(id("crop-ratio"), rect(x, cy - 15.0, 126.0, 30.0), names[c.ratio], &names, Some(c.ratio)) {
+        let names: Vec<&str> = RATIOS.iter().map(|r| tr(r.0)).collect();
+        ui.name_next(tr("Aspect ratio"));
+        if let Some(n) = ui.dropdown(id("crop-ratio"), rect(x, cy - 16.0, 126.0, 32.0), names[c.ratio], &names, Some(c.ratio)) {
             c.ratio = n;
             if let Some(q) = self.crop_ratio(&c) {
                 let b = c.r;
@@ -351,18 +353,18 @@ impl Editor {
             }
         }
         x += 134.0;
-        let st = ts(13.0, th.text).center();
-        let (wf, hf) = (rect(x, cy - 15.0, 62.0, 30.0), rect(x + 90.0, cy - 15.0, 62.0, 30.0));
+        let st = ts(14.0, th.text).center();
+        let (wf, hf) = (rect(x, cy - 16.0, 62.0, 32.0), rect(x + 90.0, cy - 16.0, 62.0, 32.0));
         let typing = ui.m.focus == Some(id("crop-w")) || ui.m.focus == Some(id("crop-h"));
         if !typing {
             c.fields = (format!("{:.0}", c.r.w()), format!("{:.0}", c.r.h()));
         }
-        ui.name_next("Width");
+        ui.name_next(tr("Width"));
         let (cw2, sw, _) = ui.text_field(id("crop-w"), wf, &mut c.fields.0, "", Some(st));
-        ui.name_next("Height");
+        ui.name_next(tr("Height"));
         let (ch2, sh, _) = ui.text_field(id("crop-h"), hf, &mut c.fields.1, "", Some(st));
-        let sw_r = rect(wf.r, cy - 15.0, 28.0, 30.0);
-        if ui.icon_button(id("crop-swap"), sw_r, ib("arrow-left-right", "Swap width and height").size(14.0)).clicked {
+        let sw_r = rect(wf.r, cy - 16.0, 28.0, 32.0);
+        if ui.icon_button(id("crop-swap"), sw_r, ib("arrow-left-right", tr("Swap width and height")).size(14.0)).clicked {
             c.portrait = !c.portrait;
             c.r = Rect::centered(c.r.center(), c.r.h(), c.r.w()).round();
         }
@@ -383,26 +385,26 @@ impl Editor {
         apply |= sw || sh;
         x = hf.r + 14.0;
         // The color for the canvas outside the image.
-        let q = rect(x, cy - 15.0, 38.0, 30.0);
+        let q = rect(x, cy - 16.0, 38.0, 32.0);
         let o2 = ui.interact(id("crop-color"), q);
-        ui.c.fill_round(q, 15.0, th.ctl.mix(th.ctl_hover, o2.h));
+        ui.raised(q, RADIUS, th.ctl.mix(th.ctl_hover, o2.h).mix(th.ctl_press, o2.p), 1.0);
         ui.c.circle(q.center(), 8.5, self.st.doc.fill);
         ui.c.stroke_circle(q.center(), 8.0, 1.0, if th.dark { rgba(0xffffff, 0.25) } else { rgba(0, 0.18) });
-        ui.tooltip(&o2, q, "Canvas Color");
+        ui.tooltip(&o2, q, tr("Canvas Color"));
         if o2.pressed {
             c.pop = if c.pop.is_some() { None } else { Some(ColorPop::new(self.st.doc.fill)) };
         }
         x = q.r + 10.0;
         for (n, (icon, tip)) in [
-            ("rotate-ccw", "Rotate Left"),
-            ("rotate-cw", "Rotate Right"),
-            ("flip-horizontal", "Flip Horizontal"),
-            ("flip-vertical", "Flip Vertical"),
+            ("rotate-ccw", tr("Rotate Left")),
+            ("rotate-cw", tr("Rotate Right")),
+            ("flip-horizontal", tr("Flip Horizontal")),
+            ("flip-vertical", tr("Flip Vertical")),
         ]
         .into_iter()
         .enumerate()
         {
-            if x + 36.0 < right && ui.icon_button(idn("crop-turn", n), rect(x, cy - 15.0, 34.0, 30.0), ib(icon, tip)).clicked {
+            if x + 36.0 < right && ui.icon_button(idn("crop-turn", n), rect(x, cy - 16.0, 34.0, 32.0), ib(icon, tip)).clicked {
                 let area = self.st.doc.area;
                 self.st.doc.area = c.r;
                 self.turn(n);
@@ -416,15 +418,16 @@ impl Editor {
 
         // --- Bottom bar ---
         let foot = rect(0.0, ui.size.h() - FOOT, ui.size.w(), FOOT);
-        ui.c.fill(foot, th.bar);
+        ui.bar(foot);
         ui.c.fill(rect(0.0, foot.t, foot.w(), 1.0), th.line);
         ui.caption(foot);
         let mut snap = settings::get().crop_snap;
-        if ui.checkbox(id("crop-snap"), rect(18.0, foot.t + 13.0, 120.0, 24.0), "Snap to edges", &mut snap) {
+        let w = 27.0 + ui.c.measure(tr("Snap to edges"), &ts(14.0, th.text), 0.0).0.ceil();
+        if ui.checkbox(id("crop-snap"), rect(18.0, foot.t + 13.0, w, 24.0), tr("Snap to edges"), &mut snap) {
             settings::update(|s| s.crop_snap = snap);
         }
-        let hint = "Hold Ctrl to turn off snapping. Drag past the image to enlarge the canvas.";
-        ui.c.text(hint, rect(146.0, foot.t, foot.w() - 170.0, foot.h()), &ts(12.0, th.text3));
+        let hint = tr("Hold Ctrl to turn off snapping. Drag past the image to enlarge the canvas.");
+        ui.c.text(hint, rect(w + 38.0, foot.t, foot.w() - w - 60.0, foot.h()), &ts(12.0, th.text3));
 
         if let Some(p) = &mut c.pop {
             match p.ui(ui, q, self.st.doc.fill) {

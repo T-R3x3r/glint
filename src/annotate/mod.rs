@@ -12,6 +12,7 @@ mod stage;
 
 use crate::gfx::*;
 use crate::history::{self, Entry};
+use crate::lang::tr;
 use crate::{files, quick, toast};
 use doc::State;
 use std::path::Path;
@@ -28,7 +29,7 @@ pub fn open_entry(e: Entry, img: Option<Image>) {
             }
             editor::open_state(st, e, None, false)
         }
-        Err(m) => toast::error("The screenshot could not be opened", &m),
+        Err(m) => toast::error(tr("The screenshot could not be opened"), &m),
     }
 }
 
@@ -54,9 +55,9 @@ fn load_state(e: &Entry, img: Option<Image>) -> Result<(State, bool), String> {
 
 /// Opens an image that is not a file, for example from the clipboard.
 pub fn open_image(img: Image, _name: &str) {
-    let e = editor::new_entry(&editor::suggest_name("Clipboard"), &img);
+    let e = editor::new_entry(&editor::suggest_name(tr("Clipboard")), &img);
     if let Err(m) = files::save(&img, &e.path()) {
-        return toast::error("The image could not be opened", &m);
+        return toast::error(tr("The image could not be opened"), &m);
     }
     e.save_thumb(&img);
     e.save_meta();
@@ -91,7 +92,7 @@ pub fn open_file(p: &Path) {
         Ok(())
     })();
     if let Err(m) = r {
-        toast::error(&format!("{name} could not be opened"), &m);
+        toast::error(&trf!("{0} could not be opened", name), &m);
     }
 }
 
@@ -126,7 +127,7 @@ pub fn change_entry(mut e: Entry, f: impl Fn(&mut State)) {
                 });
             }
         }
-        Err(m) => toast::error("The screenshot could not be changed", &m),
+        Err(m) => toast::error(tr("The screenshot could not be changed"), &m),
     }
 }
 

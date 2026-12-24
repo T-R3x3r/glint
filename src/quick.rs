@@ -3,6 +3,7 @@
 use crate::annotate::background::soft_blur;
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
+use crate::lang::tr;
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
 use crate::{annotate, app, clipboard, files, pin, settings, share, shot, studio, toast, util};
@@ -294,10 +295,10 @@ impl View for Peek {
     }
     fn ui(&mut self, ui: &mut Ui) {
         let o = ui.interact(id("peek"), ui.size);
-        ui.node(o.id, ui.size, Role::Button, "Show the cards");
+        ui.node(o.id, ui.size, Role::Button, tr("Show the cards"));
         ui.c.image_cover(&self.blur, ui.size.inset(-4.0), 0.0, 1.0);
         ui.c.fill(ui.size, rgba(0xffffff, 0.42 + 0.2 * o.h));
-        ui.c.icon_w("chevron-up", ui.size, 20.0 + 2.0 * o.h, rgba(0, 0.85), 2.8);
+        ui.c.icon("chevron-up", ui.size, 20.0 + 2.0 * o.h, rgba(0, 0.85));
         if o.clicked {
             ui.defer(restore);
         }
@@ -367,7 +368,7 @@ impl Card {
             }
             Err(m) => {
                 if !m.is_empty() {
-                    app::defer(move || toast::error("The file could not be saved", &m));
+                    app::defer(move || toast::error(tr("The file could not be saved"), &m));
                 }
                 false
             }
@@ -412,29 +413,29 @@ impl Card {
         let img = self.e.media == Media::Image;
         let i = MenuItem::new;
         vec![
-            (Act::Edit, i(if img { "Open Annotation Tool..." } else { "Open Video Editor..." }).icon(if img { "pencil" } else { "scissors" }).key("Ctrl+E")),
-            (Act::Pin, i("Pin to the Screen").icon("pin").key("Ctrl+P").enable(img)),
-            (Act::Turn, i("Rotate Left").icon("rotate-ccw").enable(img)),
-            (Act::Flip, i("Flip Horizontally").icon("flip-horizontal").enable(img)),
-            (Act::Scale, i("Scale to 1x").icon("scaling").enable(img && self.e.scale > 1.01)),
+            (Act::Edit, i(if img { tr("Open Annotation Tool...") } else { tr("Open Video Editor...") }).icon(if img { "pencil" } else { "scissors" }).key("Ctrl+E")),
+            (Act::Pin, i(tr("Pin to the Screen")).icon("pin").key("Ctrl+P").enable(img)),
+            (Act::Turn, i(tr("Rotate Left")).icon("rotate-ccw").enable(img)),
+            (Act::Flip, i(tr("Flip Horizontally")).icon("flip-horizontal").enable(img)),
+            (Act::Scale, i(tr("Scale to 1x")).icon("scaling").enable(img && self.e.scale > 1.01)),
             (Act::Line, MenuItem::sep()),
-            (Act::Copy, i("Copy").icon("copy").key("Ctrl+C")),
-            (Act::CopyText, i("Copy Text").icon("scan-text").enable(img)),
-            (Act::CopyPath, i("Copy File Path").icon("link")),
-            (Act::Save, i("Save").icon("download").key("Ctrl+S")),
-            (Act::SaveAs, i("Save As...").icon("save")),
-            (Act::SaveAll, i("Save All").icon("arrow-down-to-line").enable(order().len() > 1)),
+            (Act::Copy, i(tr("Copy")).icon("copy").key("Ctrl+C")),
+            (Act::CopyText, i(tr("Copy Text")).icon("scan-text").enable(img)),
+            (Act::CopyPath, i(tr("Copy File Path")).icon("link")),
+            (Act::Save, i(tr("Save")).icon("download").key("Ctrl+S")),
+            (Act::SaveAs, i(tr("Save As...")).icon("save")),
+            (Act::SaveAll, i(tr("Save All")).icon("arrow-down-to-line").enable(order().len() > 1)),
             (Act::Line, MenuItem::sep()),
-            (Act::Look, i("Quick Look").icon("eye").key("Space")),
-            (Act::Reveal, i("Show in File Explorer").icon("folder-open")),
-            (Act::OpenWith, i("Open With...").icon("external-link")),
-            (Act::Print, i("Print...").icon("printer").enable(img)),
-            (Act::Share, i("Share...").icon("share-2")),
+            (Act::Look, i(tr("Quick Look")).icon("eye").key("Space")),
+            (Act::Reveal, i(tr("Show in File Explorer")).icon("folder-open")),
+            (Act::OpenWith, i(tr("Open With...")).icon("external-link")),
+            (Act::Print, i(tr("Print...")).icon("printer").enable(img)),
+            (Act::Share, i(tr("Share...")).icon("share")),
             (Act::Line, MenuItem::sep()),
-            (Act::Hide, i("Temporarily Hide").icon("eye-off")),
-            (Act::Delete, i("Delete").icon("trash-2").key("Del")),
-            (Act::Close, i("Close").icon("x").key("Ctrl+W")),
-            (Act::CloseAll, i("Close All").icon("circle-x")),
+            (Act::Hide, i(tr("Temporarily Hide")).icon("eye-off")),
+            (Act::Delete, i(tr("Delete")).icon("trash-2").key("Del")),
+            (Act::Close, i(tr("Close")).icon("x").key("Ctrl+W")),
+            (Act::CloseAll, i(tr("Close All")).icon("circle-x")),
         ]
     }
     fn run(&mut self, act: Act, ui: &mut Ui) {
@@ -468,7 +469,7 @@ impl Card {
             }
             Act::CopyPath => {
                 clipboard::copy_text(&p.to_string_lossy());
-                self.done("check", "Path copied", ui.now, true);
+                self.done("check", tr("Path copied"), ui.now, true);
             }
             Act::Save => self.act_save(ui, false),
             Act::SaveAs => {
@@ -481,7 +482,7 @@ impl Card {
                             e.save_meta();
                             saved(&e);
                         }
-                        Err(m) => toast::error("The file could not be saved", &m),
+                        Err(m) => toast::error(tr("The file could not be saved"), &m),
                     }
                 });
             }
@@ -500,7 +501,7 @@ impl Card {
                 let e = self.e.clone();
                 ui.defer(move || {
                     e.trash();
-                    toast::show("trash-2", "Moved to the Recycle Bin", "");
+                    toast::show("trash-2", tr("Moved to the Recycle Bin"), "");
                     relayout();
                 });
             }
@@ -515,15 +516,15 @@ impl Card {
     }
     fn act_copy(&mut self, ui: &mut Ui, keep: bool) {
         if self.copy() {
-            self.done("clipboard-check", "Copied", ui.now, keep);
+            self.done("clipboard-check", tr("Copied"), ui.now, keep);
         } else {
-            self.done("triangle-alert", "Clipboard is busy", ui.now, true);
+            self.done("triangle-alert", tr("Clipboard is busy"), ui.now, true);
         }
         ui.animating = true;
     }
     fn act_save(&mut self, ui: &mut Ui, other: bool) {
         if self.save(other) {
-            self.done("check", "Saved", ui.now, false);
+            self.done("check", tr("Saved"), ui.now, false);
         }
         ui.animating = true;
     }
@@ -627,7 +628,7 @@ impl View for Card {
         c.image_pixels(&self.thumb, r);
         if veil > 0.01 {
             c.image(&self.blur, r.inset(-r.w() * 0.03), veil);
-            c.fill(r, rgba(0x18181b, 0.56 * veil));
+            c.fill(r, rgba(0x1c1c1c, 0.6 * veil));
         }
         let dim = ui.anim(id("dim"), if self.dragging { 1.0 } else { 0.0 }, 20.0);
         if dim > 0.01 {
@@ -637,14 +638,14 @@ impl View for Card {
         if self.e.media != Media::Image && veil < 0.99 {
             let a = 1.0 - veil;
             let label = if self.e.media == Media::Gif { "GIF".to_string() } else { util::clock(self.e.secs) };
-            let st = ts(11.5, rgba(0xffffff, 0.95 * a)).w(600).center();
+            let st = ts(12.0, rgba(0xffffff, 0.95 * a)).w(600).center();
             let sound = if self.info.as_ref().is_some_and(|i| i.sound) { 17.0 } else { 0.0 };
             let w = c.measure(&label, &st, 0.0).0 + 14.0 + sound;
             let mut b = rect(r.r - w - 8.0, r.b - 28.0, w, 20.0);
-            c.fill_round(b, 6.0, rgba(0, 0.55 * a));
+            c.fill_round(b, RADIUS, rgba(0, 0.6 * a));
             if sound > 0.0 {
                 let i = b.cut_l(sound + 5.0);
-                c.icon_w("volume-2", Rect::centered(i.center(), 13.0, 13.0).offset(1.0, 0.0), 13.0, rgba(0xffffff, 0.95 * a), 2.4);
+                c.icon("volume-2", Rect::centered(i.center(), 13.0, 13.0).offset(1.0, 0.0), 13.0, rgba(0xffffff, 0.95 * a));
                 b.l -= 6.0;
             }
             c.text(&label, b, &st);
@@ -667,8 +668,8 @@ impl View for Card {
             if let Some((icon, text, _)) = &self.status {
                 let mid = r.center();
                 let a = rgba(0xffffff, 0.95 * st);
-                c.icon_w(icon, Rect::centered(pt(mid.x, mid.y - 11.0), 30.0, 30.0), 22.0, a, 2.2);
-                c.text(text, rect(r.l, mid.y + 6.0, r.w(), 22.0), &ts(13.0, a).w(600).center());
+                c.icon(icon, Rect::centered(pt(mid.x, mid.y - 11.0), 30.0, 30.0), 22.0, a);
+                c.text(text, rect(r.l, mid.y + 6.0, r.w(), 22.0), &ts(14.0, a).w(600).center());
             }
             if show_status {
                 ui.wake_in(0.1);
@@ -721,9 +722,9 @@ impl View for Card {
             self.keys(ui);
         }
 
-        // Automatic closing pauses while the pointer is on the card.
+        // Automatic closing pauses while the pointer is on the card or its menu is open.
         if s.qa_auto_close && self.leave.is_none() {
-            if hover || self.dragging {
+            if hover || self.dragging || ui.m.menu_open {
                 self.idle_since = ui.now;
             }
             let left = self.idle_since + s.qa_auto_secs as f64 - ui.now;
@@ -773,15 +774,15 @@ impl Card {
         let m = 8.0;
         let (l, t, rr, b) = (r.l + m, r.t + m, r.r - m - q, r.b - m - q);
         let corner = |x: f32, y: f32| rect(x, y, q, q);
-        if round_button(ui, id("close"), corner(l, t), "x", "Close\tCtrl+W", h).clicked {
+        if corner_button(ui, id("close"), corner(l, t), "x", tr("Close\tCtrl+W"), h).clicked {
             self.close(ui);
         }
         // Automatic saving makes a file that the user does not always want.
         let s = settings::get();
         let auto = if img { s.after_shot.save } else { s.after_rec.save };
         if auto && self.e.saved.is_some() {
-            let tip = "Delete the capture and the saved file";
-            if round_button(ui, id("trash"), corner(l + q + 7.0, t), "trash-2", tip, h).clicked {
+            let tip = tr("Delete the capture and the saved file");
+            if corner_button(ui, id("trash"), corner(l + q + 7.0, t), "trash-2", tip, h).clicked {
                 if let Some(p) = self.e.saved.clone() {
                     ui.defer(move || util::recycle(&p));
                 }
@@ -789,25 +790,28 @@ impl Card {
             }
         }
         if img {
-            if round_button(ui, id("pin"), corner(rr, t), "f-pin", "Pin to the screen\tCtrl+P", h).clicked {
+            if corner_button(ui, id("pin"), corner(rr, t), "pin", tr("Pin to the screen\tCtrl+P"), h).clicked {
                 self.pin(ui);
             }
-        } else if round_button(ui, id("look"), corner(rr, t), "eye", "Quick look\tSpace", h).clicked {
+        } else if corner_button(ui, id("look"), corner(rr, t), "eye", tr("Quick look\tSpace"), h).clicked {
             self.run(Act::Look, ui);
         }
-        let (icon, tip) = if img { ("f-pencil", "Annotate\tCtrl+E") } else { ("scissors", "Edit\tCtrl+E") };
-        if round_button(ui, id("edit"), corner(l, b), icon, tip, h).clicked {
+        let (icon, tip) = if img { ("pencil", tr("Annotate\tCtrl+E")) } else { ("scissors", tr("Edit\tCtrl+E")) };
+        if corner_button(ui, id("edit"), corner(l, b), icon, tip, h).clicked {
             self.edit();
             self.close(ui);
         }
-        if round_button(ui, id("share"), corner(rr, b), "share-2", "Share", h).clicked {
+        if corner_button(ui, id("share"), corner(rr, b), "share", tr("Share"), h).clicked {
             let p = self.path();
             ui.defer(move || share::files(win, &[p]));
         }
         let (pw, ph) = if small { (60.0, 25.0) } else { (66.0, 28.0) };
+        let label = if self.saved { tr("Saved") } else { tr("Save") };
+        let text = |s: &str| ui.c.measure(s, &ts(14.0, Color::WHITE).w(600), 0.0).0.ceil() + 24.0;
+        let pw = text(tr("Copy")).max(text(label)).max(pw).min(r.w() - 2.0 * (m + 4.0));
         let mid = r.center();
         let gap = 7.0;
-        if pill(ui, id("copy"), rect(mid.x - pw / 2.0, mid.y - ph - gap / 2.0, pw, ph), "Copy", h).clicked {
+        if pill(ui, id("copy"), rect(mid.x - pw / 2.0, mid.y - ph - gap / 2.0, pw, ph), tr("Copy"), h).clicked {
             self.act_copy(ui, ui.i.alt);
         }
         if let Some(i) = self.info.as_ref().filter(|i| !i.bytes.is_empty()) {
@@ -821,19 +825,17 @@ impl Card {
                 ui.c.text(text, area, &st);
             }
         }
-        let label = if self.saved { "Saved" } else { "Save" };
         if pill(ui, id("save"), rect(mid.x - pw / 2.0, mid.y + gap / 2.0, pw, ph), label, h).clicked {
             self.act_save(ui, ui.i.alt);
         }
     }
 }
 
-fn round_button(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static str, a: f32) -> Resp {
+fn corner_button(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static str, a: f32) -> Resp {
     let o = ui.interact(wid, r);
-    let k = 1.0 + 0.06 * o.h - 0.08 * o.p;
-    let b = Rect::centered(r.center(), r.w() * k, r.h() * k);
-    ui.c.circle(b.center(), b.w() / 2.0, rgb(0xdedee2).mix(Color::WHITE, o.h).alpha(a * 0.94));
-    ui.c.icon_w(icon, b, r.w() * 0.52, rgba(0x1c1c1f, a), 2.5);
+    ui.c.fill_round(r, 5.0, rgba(0x2c2c2c, 0.62 * a).mix(rgba(0x4a4a4a, 0.9 * a), o.h).mix(rgba(0x383838, 0.9 * a), o.p));
+    ui.c.hairline_round(r, 5.0, rgba(0xffffff, 0.16 * a));
+    ui.c.icon(icon, r, 16.0, rgba(0xffffff, (0.96 - 0.2 * o.p) * a));
     ui.tooltip(&o, r, tip);
     o
 }
@@ -841,9 +843,8 @@ fn round_button(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static
 fn pill(ui: &mut Ui, wid: Id, r: Rect, label: &str, a: f32) -> Resp {
     let o = ui.interact(wid, r);
     ui.node(wid, r, Role::Button, label);
-    let b = r.inset(0.9 * o.p - 0.6 * o.h);
-    ui.c.fill_round(b, b.h() / 2.0, rgb(0xdedee2).mix(Color::WHITE, o.h).alpha(a * 0.94));
-    ui.c.text(label, r, &ts(13.0, rgba(0x1c1c1f, a)).w(600).center());
+    ui.c.fill_round(r, 5.0, rgb(0xe9e9e9).mix(Color::WHITE, o.h).mix(rgb(0xd6d6d6), o.p).alpha(a * 0.96));
+    ui.c.text(label, r, &ts(14.0, rgba(0x1a1a1a, a)).w(600).center());
     o
 }
 
@@ -859,6 +860,6 @@ pub fn show_entry(e: &Entry) {
 pub fn restore_last() {
     match history::list().iter().find(|e| !shows(&e.id)) {
         Some(e) => show_entry(e),
-        None => toast::show("history", "No earlier capture in the history", ""),
+        None => toast::show("history", tr("No earlier capture in the history"), ""),
     }
 }

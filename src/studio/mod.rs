@@ -16,6 +16,7 @@ use crate::annotate::background;
 use crate::capture::stream::read_texture;
 use crate::gfx::*;
 use crate::history::{self, Entry, Media};
+use crate::lang::tr;
 use crate::record::encode::{Mp4, Spec, SEC};
 use crate::record::events::Events;
 use crate::{app, clipboard, quick, settings, shot, toast, util};
@@ -87,7 +88,7 @@ pub fn add_to_overlay(p: &Path) {
                 }
                 Err(m) => {
                     e.delete();
-                    toast::error("The file could not be opened", &m);
+                    toast::error(tr("The file could not be opened"), &m);
                 }
             }
         });
@@ -143,7 +144,7 @@ pub fn first_picture(p: &Path) -> Result<(Image, u32, u32, f64), String> {
     let err = |e: windows::core::Error| e.message().to_string();
     let g = Gfx::new().map_err(err)?;
     let mut r = Reader::open(&g, p).map_err(err)?;
-    let f = r.at(0.0).map_err(err)?.ok_or("The file contains no pictures.")?;
+    let f = r.at(0.0).map_err(err)?.ok_or(tr("The file contains no pictures."))?;
     let img = read_texture(&g, &f.tex, f.w, f.h).map_err(err)?;
     Ok((img, f.w, f.h, r.secs))
 }
@@ -184,7 +185,7 @@ fn load(e: Entry, path: PathBuf) {
                     if new {
                         e.delete();
                     }
-                    toast::error("The video could not be opened", &m);
+                    toast::error(tr("The video could not be opened"), &m);
                 }
             }
         });
@@ -206,7 +207,7 @@ fn read(e: &Entry, path: &Path) -> Result<Loaded, String> {
     }
     let g = Gfx::new().map_err(err)?;
     let mut r = Reader::open(&g, &file).map_err(err)?;
-    let f = r.at(0.0).map_err(err)?.ok_or("The file contains no pictures.")?;
+    let f = r.at(0.0).map_err(err)?.ok_or(tr("The file contains no pictures."))?;
     let first = read_texture(&g, &f.tex, f.w, f.h).map_err(err)?.fit_within(1600, 1600);
     let raw = path == dir.join("screen.mp4");
     let mut ev = Events::load(&dir).unwrap_or_default();
@@ -321,7 +322,7 @@ fn render(o: Order, job: Arc<Job>, done: impl FnOnce(Result<PathBuf, String>) + 
             None => Ok(None),
         };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
-        let r = r.unwrap_or_else(|_| Err("The export stopped because of an internal error.".into()));
+        let r = r.unwrap_or_else(|_| Err(tr("The export stopped because of an internal error.").into()));
         app::post(move || {
             let (_keep, done) = keep.take();
             let r = match r {
@@ -388,7 +389,7 @@ fn finish(o: Order, part: &Path, out: export::Out) -> Result<PathBuf, String> {
     }
     let explicit = o.then == Then::Copy;
     if (explicit || settings::get().after_rec.copy) && clipboard::copy_files(&[e.path()]) && explicit {
-        toast::show("check", "Copied to clipboard", "");
+        toast::show("check", tr("Copied to clipboard"), "");
     }
     Ok(to)
 }
