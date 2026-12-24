@@ -53,11 +53,12 @@ pub fn main(first: &str) {
     // Another worker can start or stop at this moment. It gets the command, or this process
     // takes its place.
     let name = HSTRING::from(format!("Local\\{}", ipc::worker_class()));
+    let mut only = None;
     for _ in 0..200 {
         unsafe {
             let mutex = CreateMutexW(None, false, &name);
             if GetLastError() != ERROR_ALREADY_EXISTS {
-                // The handle stays open until the process ends.
+                only = mutex.ok();
                 break;
             }
             if ipc::to_running_worker(first) {
@@ -116,6 +117,10 @@ pub fn main(first: &str) {
             break;
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    // The drivers of the graphics card can need seconds to end. A new worker does not wait.
+    if let Some(m) = only {
+        let _ = unsafe { CloseHandle(m) };
     }
 }
 
