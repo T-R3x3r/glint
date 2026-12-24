@@ -81,6 +81,11 @@ impl Grid {
             let before = (1..=thick).find(|k| *k > at || diff(i, i - k * across) > EDGE);
             before.is_some_and(|a| (1..=thick + 1 - a).any(|k| at + k >= wide || diff(i, i + k * across) > EDGE))
         };
+        // Whether the same few pixels repeat along the line.
+        let dotted = |at: usize, a: usize, b: usize| {
+            let same = |p: usize| (a..b - p).filter(|n| diff(n * along + at * across, (n + p) * along + at * across) <= SAME).count() * 20 >= (b - a - p) * 17;
+            (2..=10).any(same)
+        };
         // One step of the search: the pixel `n` of the line `at`.
         let step = |at: usize, n: usize, run: &mut Run, out: &mut Vec<(usize, usize, usize)>| {
             let i = n * along + at * across;
@@ -89,17 +94,19 @@ impl Grid {
                 Some(r) if !end && diff(i, r.1 * along + at * across) <= SAME => {
                     r.1 = n;
                     r.2 += thin(i, at) as usize;
+                    r.3 += 1;
                 }
                 Some(r) if !end && n - r.1 <= HOLE => {}
                 _ => {
-                    if let Some((a, b, good)) = run.take() {
+                    if let Some((a, b, good, all)) = run.take() {
                         // The rest of the line is where another line crosses it.
-                        if b - a >= long && good * 10 >= (b - a) * 7 {
+                        let full = good * 10 >= (b - a) * 7;
+                        if b - a >= long && (full || good * 10 >= all * 7 && dotted(at, a, b)) {
                             out.push((at, a, b));
                         }
                     }
                     if !end && thin(i, at) {
-                        *run = Some((n, n, 1));
+                        *run = Some((n, n, 1, 1));
                     }
                 }
             }
@@ -132,8 +139,9 @@ impl Grid {
     }
 }
 
-/// The first position of a line, its last position, and the number of thin pixels.
-type Run = Option<(usize, usize, usize)>;
+/// The first position of a line, its last position, the number of thin pixels, and the number
+/// of pixels with the color of the line.
+type Run = Option<(usize, usize, usize, usize)>;
 
 #[cfg(test)]
 mod tests {

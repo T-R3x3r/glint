@@ -39,10 +39,12 @@ pub fn improve(img: &Image, lines: Vec<Line>) -> Vec<Line> {
     let mut done = vec![];
     let mut fonts = None;
     let mut known: Vec<Known> = vec![];
+    // The widths of a character that agreed with no font.
+    let mut failed: Vec<f32> = vec![];
     // Lines that are too short to find a font can have the font of another block.
     let mut short = false;
     for _ in 0..28 {
-        let Some(b) = Block::find(&rest, &panels, &known, short) else {
+        let Some(b) = Block::find(&rest, &panels, &known, &failed, short) else {
             if short || known.is_empty() {
                 break;
             }
@@ -62,7 +64,10 @@ pub fn improve(img: &Image, lines: Vec<Line>) -> Vec<Line> {
                 done.retain(|o| !inside(o));
                 done.push(l);
             }
-            None => done.extend(mine.into_iter().map(|x| x.1.line)),
+            None => {
+                failed.push(b.pitch);
+                done.extend(mine.into_iter().map(|x| x.1.line));
+            }
         }
     }
     done.extend(rest.into_iter().map(|t| t.line));
@@ -248,12 +253,17 @@ pub fn back_color(img: &Image, r: Rect) -> [u8; 3] {
 }
 
 impl Block {
-    /// With `short`, the block must have one of the known fonts.
-    fn find(lines: &[Text], panels: &Panels, known: &[Known], short: bool) -> Option<Block> {
+    /// With `short`, the block must have one of the known fonts. A width of a character that
+    /// is in `failed` more than one time does not count.
+    fn find(lines: &[Text], panels: &Panels, known: &[Known], failed: &[f32], short: bool) -> Option<Block> {
         let count = if short { 3.0..48.0 } else { 6.0..f32::MAX };
         let mut v: Vec<(usize, &Profile)> = lines.iter().map(|t| &t.ink).enumerate().filter(|f| count.contains(&f.1.chars)).collect();
         v.sort_by(|a, b| b.1.chars.total_cmp(&a.1.chars));
         let old = |f: &Profile| known.iter().map(|k| (k.pitch, f.power(k.pitch))).max_by(|a, b| a.1.total_cmp(&b.1));
+        // Lines of prose with similar words can all have the same period by accident. The
+        // comparison with all fonts takes too long to do it for each of them.
+        let near = |a: f32, b: f32| (a / b - 1.0).abs() < 0.004;
+        let new = |p: f32| known.iter().any(|k| near(k.pitch, p)) || failed.iter().filter(|f| near(**f, p)).count() < 2;
         // The first line with a clear period leads. In prose the power decreases with the
         // number of characters.
         let lead = |f: &Profile| {
@@ -263,10 +273,10 @@ impl Block {
             }
             let b = clear(f.best(), 0.9)?;
             // Blocks usually have the same font.
-            Some(old(f).filter(|o| o.1 > b.1 * 0.85).unwrap_or(b))
+            Some(old(f).filter(|o| o.1 > b.1 * 0.85).unwrap_or(b)).filter(|b| new(b.0))
         };
         let first = v.iter().find_map(|(i, f)| lead(f).map(|b| (*i, b.0)));
-        let (lead, p) = first.or_else(|| if short { None } else { Block::common(lines, &v) })?;
+        let (lead, p) = first.or_else(|| if short { None } else { Block::common(lines, &v).filter(|b| new(b.1)) })?;
         let at = |f: &Profile, p: f32| strongest(p * 0.994, p * 1.006, 12, |p| f.power(p)).1;
         v.retain(|(i, f)| *i == lead || at(f, p) > (f.best().1 * 0.7).max(0.08));
         let range = if known.iter().any(|k| k.pitch == p) { 0.001 } else { 0.01 };
@@ -475,19 +485,36 @@ impl Block {
             }
         }
         rows.sort_by_key(|r| r.base);
-        let ends = |f: fn(&Row) -> Option<&(i32, char, f32)>| rows.iter().filter_map(f).map(|c| c.0);
-        let cols = (ends(|r| r.cells.first()).min()?, ends(|r| r.cells.last()).max()?);
-        // The first pass sees only the columns that the engine found.
-        for r in &mut rows {
-            let (a, b) = (r.cells[0].0, r.cells[r.cells.len() - 1].0);
-            let filled = |c: i32| g.cell(c * W as i32 + sets.fit.dx, r.base - BASE).is_some();
-            if (cols.0..a - 2).chain(b + 3..=cols.1).any(filled) {
-                let all = Row::read(g, r.base, cols, cols, sets, 0);
-                if all.good() {
-                    *r = all;
-                }
+        let ends = |rows: &[Row]| Some((rows.iter().filter_map(|r| r.cells.first()).map(|c| c.0).min()?, rows.iter().filter_map(|r| r.cells.last()).map(|c| c.0).max()?));
+        let mut cols: (i32, i32) = ends(&rows)?;
+        // The engine divides a row at its wide gaps. A short part has no clear period.
+        for t in lines.iter().filter(|t| self.panels.contains(&t.panel)) {
+            let (own, base) = ((g.column(t.rect().l), g.column(t.rect().r)), g.baseline(t.rect()));
+            let more = (cols.0.min(own.0), cols.1.max(own.1));
+            if more == cols || cols.0 - more.0 > 40 || more.1 - cols.1 > 40 {
+                continue;
+            }
+            let Some(r) = rows.iter_mut().find(|r| (r.base - base).abs() < W as i32 / 2) else { continue };
+            let all = Row::read(g, r.base, more, more, sets, 0);
+            if all.good() && all.cells.len() > r.cells.len() {
+                *r = all;
+                cols = more;
             }
         }
+        let fill = |rows: &mut Vec<Row>, cols: (i32, i32)| {
+            for r in rows {
+                let (a, b) = (r.cells[0].0, r.cells[r.cells.len() - 1].0);
+                let filled = |c: i32| g.cell(c * W as i32 + sets.fit.dx, r.base - BASE).is_some();
+                if (cols.0..a - 2).chain(b + 3..=cols.1).any(filled) {
+                    let all = Row::read(g, r.base, cols, cols, sets, 0);
+                    if all.good() {
+                        *r = all;
+                    }
+                }
+            }
+        };
+        // The first pass sees only the columns that the engine found.
+        fill(&mut rows, cols);
         let Some(d) = distance(&rows, |y| Row::read(g, y, cols, cols, sets, 2).good()) else { return self.text(g, &rows, 0.0) };
         // The rows have equal distances. Long rows give the exact position. The rows that are
         // short, or that the engine did not see, follow from it.
@@ -512,12 +539,18 @@ impl Block {
             }
         }
         rows.sort_by_key(|r| r.base);
+        // A new row can be longer than all others, for example a line that divides the text.
+        let cols = ends(&rows).map_or(cols, |c| (c.0.min(cols.0), c.1.max(cols.1)));
+        fill(&mut rows, cols);
         // For signs that no font has, the text of the engine is better than nothing.
         let (first, last) = (rows[0].base, rows[rows.len() - 1].base);
-        for l in lines.iter().map(|t| &t.line).filter(|l| self.area.contains(l.rect.center())) {
+        for l in lines.iter().map(|t| &t.line) {
             let base = g.baseline(l.rect);
             let near = |r: &Row| ((r.base - base) as f32).abs() < d * 0.5;
-            if base < first || base > last || rows.iter().any(|r| !r.guess && near(r)) {
+            let own = (g.column(l.rect.l + g.pitch / 2.0), g.column(l.rect.r - g.pitch / 2.0));
+            let read = |r: &Row| !r.guess && near(r) && r.cells.iter().any(|c| (own.0..=own.1).contains(&c.0));
+            let mid = g.column(l.rect.center().x);
+            if base < first || base > last || mid < cols.0 || mid > cols.1 || rows.iter().any(read) {
                 continue;
             }
             let from = ((l.rect.l - g.x) / g.pitch).round() as i32;
@@ -552,7 +585,7 @@ impl Block {
         }
         let px = |v: i32| v as f32 * g.step;
         let (top, end) = (rows.first()?.base - 22, rows.last()?.base + 8);
-        Some(Line { text: s, rect: Rect { l: g.x + px(left * W as i32), t: g.y + px(top), r: g.x + px((right + 1) * W as i32), b: g.y + px(end) }, code: true, cell: false })
+        Some(Line { text: s, rect: Rect { l: g.x + px(left * W as i32), t: g.y + px(top), r: g.x + px((right + 1) * W as i32), b: g.y + px(end) }, code: true, cell: false, words: vec![] })
     }
 }
 
@@ -683,7 +716,7 @@ fn no_bars(v: &mut [f32], w: usize, strong: f32) {
 }
 
 /// The area of `size` samples from the position `at`, with `step` pixels per sample.
-fn resample(src: &[f32], (iw, ih): (usize, usize), at: (f32, f32), step: f32, (w, h): (usize, usize)) -> Vec<f32> {
+pub fn resample(src: &[f32], (iw, ih): (usize, usize), at: (f32, f32), step: f32, (w, h): (usize, usize)) -> Vec<f32> {
     let n = step.ceil().max(1.0) as usize;
     // Each axis is scaled on its own.
     let axis = |i: usize, from: f32, len: usize| -> Vec<(usize, f32)> {
@@ -1048,6 +1081,19 @@ fn real_size(look: &Look, fit: &Fit, pitch: f32, phase: f32) -> Result<Set> {
     Ok(Set { v })
 }
 
+/// Whether a font family is installed.
+pub fn is_installed(name: &str) -> bool {
+    let find = || -> Result<bool> {
+        let (mut all, mut i, mut exists) = (None, 0, windows::core::BOOL(0));
+        unsafe {
+            gfx::gfx().dwrite.cast::<IDWriteFactory>()?.GetSystemFontCollection(&mut all, false)?;
+            all.ok_or_else(windows::core::Error::empty)?.FindFamilyName(&HSTRING::from(name), &mut i, &mut exists)?;
+        }
+        Ok(exists.as_bool())
+    };
+    find().unwrap_or(false)
+}
+
 /// An installed monospaced font.
 struct Font {
     name: String,
@@ -1090,7 +1136,7 @@ fn installed() -> Result<Vec<Font>> {
     Ok(names.into_iter().take(40).filter_map(|n| make(n).ok()).collect())
 }
 
-fn layout(font: &str, s: &str, size: f32, weight: i32, italic: bool) -> Result<IDWriteTextLayout> {
+pub fn layout(font: &str, s: &str, size: f32, weight: i32, italic: bool) -> Result<IDWriteTextLayout> {
     let style = if italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };
     let g = gfx::gfx();
     unsafe {
@@ -1191,7 +1237,7 @@ mod tests {
                 let skip = c.measure(&t[..t.len() - word.len()], &st, 0.0).0;
                 if word.len() > 3 {
                     let rect = crate::gfx::rect(20.0 + skip, y + 2.0, c.measure(word, &st, 0.0).0, size);
-                    lines.push(Line { text: word.replace(['|', '1', '.', ';'], "l"), rect, code: false, cell: false });
+                    lines.push(Line { text: word.replace(['|', '1', '.', ';'], "l"), rect, code: false, cell: false, words: vec![] });
                 }
             }
         });
@@ -1238,7 +1284,7 @@ mod tests {
                     c.text(t, crate::gfx::rect(x, y, 480.0, 19.0), &st);
                     if word.len() > 3 {
                         let text = if code { word.replace(['1', '|', '0'], "l") } else { word.into() };
-                        lines.push(Line { text, rect: crate::gfx::rect(x + skip, y + 2.0, c.measure(word, &st, 0.0).0, 15.0), code: false, cell: false });
+                        lines.push(Line { text, rect: crate::gfx::rect(x + skip, y + 2.0, c.measure(word, &st, 0.0).0, 15.0), code: false, cell: false, words: vec![] });
                     }
                 }
             }

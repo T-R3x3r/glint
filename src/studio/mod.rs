@@ -24,16 +24,23 @@ use decode::Reader;
 use export::{Format, Job};
 use project::{Clip, Project};
 use scene::{Loading, Source};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use editor::{exporting, renamed};
+
+thread_local! {
+    /// The files that a thread reads for an editor. Its window appears later.
+    static OPENING: RefCell<Vec<PathBuf>> = const { RefCell::new(vec![]) };
+}
 
 /// Opens a recording from the history.
 pub fn open_entry(e: Entry) {
     if let Some(w) = editor::find_open(&e.id) {
         return w.show();
     }
+    let file = e.path();
     let dir = e.studio_dir();
     let (raw, frames) = (dir.join("screen.mp4"), dir.join("frames.mp4"));
     let src = if raw.exists() {
@@ -48,7 +55,7 @@ pub fn open_entry(e: Entry) {
             _ => e.path(),
         }
     };
-    load(e, src);
+    load(e, src, file);
 }
 
 /// Opens a video or GIF file. The file itself does not change.
@@ -59,7 +66,7 @@ pub fn open_file(p: &Path) {
     let mut e = history::create(if is_gif(p) { Media::Gif } else { Media::Video });
     e.file = p.file_name().unwrap_or_default().to_string_lossy().to_string();
     e.title = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
-    load(e, p.to_path_buf());
+    load(e, p.to_path_buf(), p.to_path_buf());
 }
 
 /// Shows a card for a video or GIF file. The file itself does not change.
@@ -158,8 +165,13 @@ struct Loaded {
     gif: bool,
 }
 
-/// Reads the file on a thread and then opens the window.
-fn load(e: Entry, path: PathBuf) {
+/// Reads the file `path` on a thread and then opens the window. `file` is the file that the
+/// user opens. Two editors for one file would replace the changes of each other.
+fn load(e: Entry, path: PathBuf, file: PathBuf) {
+    if OPENING.with(|o| o.borrow().contains(&file)) {
+        return;
+    }
+    OPENING.with(|o| o.borrow_mut().push(file.clone()));
     let keep = shot::SendBox(app::KeepAlive::new());
     let mut e = e;
     std::thread::spawn(move || {
@@ -179,6 +191,7 @@ fn load(e: Entry, path: PathBuf) {
         }
         app::post(move || {
             let _keep = keep.take();
+            OPENING.with(|o| o.borrow_mut().retain(|p| *p != file));
             match r {
                 Ok(l) => editor::open(e, l),
                 Err(m) => {

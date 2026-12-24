@@ -107,18 +107,18 @@ pub fn sharp(img: &Image, r: Rect) -> Option<Rect> {
 }
 
 /// The ink of a line of text, from 0 to 1.
-struct Ink {
-    v: Vec<f32>,
-    w: usize,
-    h: usize,
-    x: usize,
-    y: usize,
+pub struct Ink {
+    pub v: Vec<f32>,
+    pub w: usize,
+    pub h: usize,
+    pub x: usize,
+    pub y: usize,
     /// The first row below the letters.
     base: usize,
 }
 
 impl Ink {
-    fn new(img: &Image, r: Rect) -> Option<Ink> {
+    pub fn new(img: &Image, r: Rect) -> Option<Ink> {
         let (x, y) = ((r.l - 2.0).max(0.0) as usize, (r.t - 2.0).max(0.0) as usize);
         let (x1, y1) = (((r.r + 3.0) as usize).min(img.w as usize), ((r.b + 3.0) as usize).min(img.h as usize));
         if x1 <= x + 4 || y1 <= y + 4 {
@@ -141,12 +141,12 @@ impl Ink {
     }
 
     /// The most ink in a column, between two rows.
-    fn column(&self, x: usize, t: usize, b: usize) -> f32 {
+    pub fn column(&self, x: usize, t: usize, b: usize) -> f32 {
         (t..b.min(self.h)).map(|y| self.v[y * self.w + x]).fold(0.0, f32::max)
     }
 
     /// The upper and the lower edge of the ink, in fractions of a row.
-    fn extent(&self, cols: std::ops::Range<usize>, rows: std::ops::Range<usize>) -> Option<(f32, f32)> {
+    pub fn extent(&self, cols: std::ops::Range<usize>, rows: std::ops::Range<usize>) -> Option<(f32, f32)> {
         let row = |y: usize| cols.clone().map(|x| self.v[y * self.w + x]).fold(0.0, f32::max);
         let end = rows.end.min(self.h);
         let t = (rows.start..end).find(|y| row(*y) > 0.45)?;

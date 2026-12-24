@@ -36,6 +36,10 @@ click "$C" 21 143; sleep 1.2
 check "the Edit button opens the editor" 'wins | grep -q "Annotate"'
 fresh
 g capture-area; sleep 1; drag "Glint Selection" 300 300 900 700; sleep 1.2
+mouse "$C" double 210 21; sleep 1
+check "a double click on the Pin button makes one pin" '[ "$(wins | grep -c "Glint Pin")" = 1 ]'
+fresh
+g capture-area; sleep 1; drag "Glint Selection" 300 300 900 700; sleep 1.2
 click "$C" 21 21; sleep 0.8
 check "the Close button closes the card" '! wins | grep -q "$C"'
 
@@ -49,6 +53,9 @@ g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 2
 click "$B" 141 48; sleep 0.4; click "$B" 141 48; sleep 0.8
 click "$B" 75 48; sleep 2
 check "the Stop button ends the recording" '[ "$(files mp4 | wc -l)" = 1 ]'
+mouse "$C" double 21 143; sleep 4
+check "a double click on the Edit button opens one video editor" '[ "$(wins | grep -c "Video Editor")" = 1 ]'
+key "Video Editor" Ctrl+W; sleep 0.8
 g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 2
 click "$B" 217 48; sleep 1.5
 check "the Discard button deletes the recording" '[ "$(files mp4 | wc -l)" = 1 ] && ! wins | grep -q "$B"'

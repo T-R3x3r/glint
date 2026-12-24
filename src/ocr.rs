@@ -9,6 +9,7 @@ use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
+mod digits;
 mod grid;
 mod mono;
 mod refine;
@@ -25,6 +26,20 @@ pub struct Line {
     pub code: bool,
     /// A line of a table separates it from the text on its left side.
     pub cell: bool,
+    words: Vec<Word>,
+}
+
+impl Line {
+    /// A text that is alone, for example in the cell of a table.
+    fn one(text: String, rect: Rect) -> Line {
+        Line { words: vec![Word { text: text.clone(), rect }], text, rect, code: false, cell: false }
+    }
+
+    /// Moves the text.
+    fn offset(self, x: f32, y: f32) -> Line {
+        let words = self.words.into_iter().map(|w| Word { rect: w.rect.offset(x, y), ..w });
+        Line { rect: self.rect.offset(x, y), words: words.collect(), ..self }
+    }
 }
 
 /// Recognizes the text in the image and copies it to the clipboard.
@@ -88,7 +103,7 @@ fn engine() -> Result<OcrEngine> {
 }
 
 /// A word as the engine returns it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Word {
     text: String,
     rect: Rect,
@@ -110,7 +125,7 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
         let few = area(part) > 14e6 || area(img) > 60e6;
         let core = t.core.offset(-t.rect.l, -t.rect.t);
         let read = read(part, &sizes(part)[..if few { 1 } else { 3 }], Some(core), None)?;
-        Ok(read.into_iter().map(|l| Line { rect: l.rect.offset(t.rect.l, t.rect.t), ..l }).collect())
+        Ok(read.into_iter().map(|l| l.offset(t.rect.l, t.rect.t)).collect())
     };
     let mut found = vec![];
     // More parts at the same time need too much memory.
@@ -128,12 +143,18 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
     if code {
         found = mono::improve(img, found);
     }
-    let line_h = median(found.iter().filter(|l| !l.code).map(|l| l.rect.h())).max(8.0);
+    let mut line_h = median(found.iter().filter(|l| !l.code).map(|l| l.rect.h())).max(8.0);
     // The lines of a table touch or hide the short texts between them.
-    let grid = if found.is_empty() { None } else { Grid::find(img, line_h) };
+    let grid = Grid::find(img, line_h);
     let clean = grid.as_ref().map(|g| g.erase(img));
     let img = clean.as_ref().unwrap_or(img);
-    let mut todo: Vec<(Rect, u32)> = unread(img, &found, false).into_iter().map(|r| (r, 0)).collect();
+    let shapes = shapes(img);
+    if found.is_empty() {
+        // The engine finds nothing in a table that has only digits.
+        line_h = letters(&shapes).unwrap_or(line_h);
+    }
+    let reader = numbers(img, &mut found, &shapes, grid.as_ref(), line_h);
+    let mut todo: Vec<(Rect, u32)> = unread(img, &found, line_h, Part::Text).into_iter().map(|r| (r, 0)).collect();
     // Lines with letters help to read short words near them.
     let helps = |n: usize| {
         let long = |l: &&Line| !l.code && l.rect.w() < line_h * 9.0 && l.text.chars().filter(|c| c.is_alphabetic()).count() >= n;
@@ -169,11 +190,11 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
             let x = r.l + gap(&part);
             todo.extend([(Rect { r: x, ..r }, depth + 1), (Rect { l: x, ..r }, depth + 1)]);
         }
-        let new = alone.into_iter().map(|l| Line { rect: l.rect.offset(r.l, r.t), ..l }).filter(|l| !is_icon(img, l, &found, line_h));
+        let new = alone.into_iter().map(|l| l.offset(r.l, r.t)).filter(|l| !is_icon(img, l, &found, line_h));
         found.extend(new.collect::<Vec<_>>());
     }
     found.retain(|l| l.code || l.rect.w() > line_h * 2.2 || plain(&l.text));
-    cells(img, &mut found, line_h, &sizes(img))?;
+    cells(img, &mut found, line_h, &sizes(img), reader.as_ref())?;
     percents(&mut found);
     if let Some(g) = grid {
         for i in 0..found.len() {
@@ -183,6 +204,242 @@ pub fn lines(img: &Image, scale: f32, code: bool) -> Result<Vec<Line>> {
         }
     }
     Ok(found)
+}
+
+/// The rectangles of all connected shapes, for example of single letters.
+fn shapes(img: &Image) -> Vec<Rect> {
+    let (w, h) = (img.w as usize, img.h as usize);
+    let edge = |a: usize, b: usize| (0..3).any(|k| img.px[a * 4 + k].abs_diff(img.px[b * 4 + k]) > 48);
+    let mut ink: Vec<bool> = (0..w * h).map(|i| i % w > 0 && edge(i, i - 1) || i >= w && edge(i, i - w)).collect();
+    let mut found = vec![];
+    for i in 0..w * h {
+        if !std::mem::take(&mut ink[i]) {
+            continue;
+        }
+        let (mut todo, mut b) = (vec![i], (w, h, 0, 0));
+        while let Some(i) = todo.pop() {
+            let (x, y) = (i % w, i / w);
+            b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+            for y in y.saturating_sub(1)..(y + 2).min(h) {
+                for x in x.saturating_sub(1)..(x + 2).min(w) {
+                    if std::mem::take(&mut ink[y * w + x]) {
+                        todo.push(y * w + x);
+                    }
+                }
+            }
+        }
+        // The last edge of a shape is beside it.
+        found.push(Rect { l: b.0 as f32, t: b.1 as f32, r: b.2.max(b.0 + 1) as f32, b: b.3.max(b.1 + 1) as f32 });
+    }
+    found
+}
+
+/// The usual height of the letters and digits.
+fn letters(shapes: &[Rect]) -> Option<f32> {
+    let one = |r: &&Rect| (6.0..90.0).contains(&r.h()) && r.w() < r.h() * 1.4;
+    let v: Vec<f32> = shapes.iter().filter(one).map(|r| r.h()).collect();
+    (!v.is_empty()).then(|| median(v.into_iter()))
+}
+
+/// Rows of shapes that can be numbers and that are not in one of the lines.
+fn loose(shapes: &[Rect], lines: &[Line], grid: Option<&Grid>, h: f32) -> Vec<Rect> {
+    let known = |r: &Rect| lines.iter().any(|l| l.rect.inset2(-h * 0.1, -h * 0.15).contains(r.center()));
+    // Digits can touch each other.
+    let fits = |r: &Rect| r.h() < h * 1.9 && r.w() < if r.h() > h * 0.5 { h * 8.0 } else { h * 1.9 };
+    let mut v: Vec<Rect> = shapes.iter().copied().filter(|r| fits(r) && !known(r)).collect();
+    v.sort_by(|a, b| a.l.total_cmp(&b.l));
+    let mut rows: Vec<Rect> = vec![];
+    for r in v {
+        // A comma is lower than the digits, and a minus is low.
+        let divided = |g: &Rect| grid.is_some_and(|l| l.divides(g.r - 1.0, r.l + 1.0, r.center().y));
+        let beside = |g: &Rect| !divided(g) && r.t < g.b + h * 0.1 && r.b > g.t - h * 0.1 && r.t.min(g.t) + h * 1.6 > r.b.max(g.b);
+        match rows.iter_mut().rev().find(|g| r.l - g.r < h && beside(g)) {
+            Some(g) => *g = g.union(&r),
+            None => rows.push(r),
+        }
+    }
+    rows.retain(|r| r.h() > h * 0.5);
+    rows
+}
+
+/// Reads the numbers with the digits of the installed fonts. This corrects the words of the
+/// engine and finds the numbers that it did not see.
+fn numbers(img: &Image, found: &mut Vec<Line>, shapes: &[Rect], grid: Option<&Grid>, h: f32) -> Option<digits::Reader> {
+    // All signs that the engine can mix up with a digit or with a sign near a number.
+    let like = |t: &str| {
+        let known = |c: char| c.is_ascii_digit() || " OoQDIl|iSBZgeEGCJfr{$€£%°.,:;'’\"/+-−–—()*•·".contains(c) || c == refine::UNCLEAR;
+        let n = t.chars().count();
+        n <= 16 && t.chars().all(known) && (n < 6 || t.contains(|c: char| c.is_ascii_digit()))
+    };
+    let digit = |t: &str| t.contains(|c: char| c.is_ascii_digit());
+    let mut places: Vec<Rect> = found.iter().filter(|l| !l.code).flat_map(|l| &l.words).filter(|w| like(&w.text) && digit(&w.text)).map(|w| w.rect).collect();
+    let cells = loose(shapes, found, grid, h);
+    places.extend(cells.iter().step_by(cells.len().div_ceil(24).max(1)));
+    let reader = digits::Reader::new(img, &places)?;
+    let divided = |a: f32, b: f32, y: f32| grid.is_some_and(|g| g.divides(a, b, y));
+    // Characters with a large gap or a table line between them are in different cells. The engine
+    // knows some of the gaps between words.
+    let parts = |n: &digits::Number, words: &[Word]| {
+        let (high, y) = (n.b - n.t, (n.t + n.b) / 2.0);
+        let mut v: Vec<Line> = vec![];
+        let space = |i: usize| n.chars[i].l - n.chars[i].sides.0 - n.chars[i - 1].r - n.chars[i - 1].sides.1;
+        // A small sign in a monospaced font has the same gap on both sides.
+        let middle = |i: usize| {
+            let (a, b) = (space(i), n.chars.get(i + 1).map_or(f32::MAX, |_| space(i + 1)));
+            ".,:-".contains(n.chars[i].c) && a.min(b) > high * 0.08 && a.max(b) < high * 0.6 && (a - b).abs() < high * 0.3
+        };
+        let known = |i: usize| {
+            let (a, b) = ((n.chars[i - 1].l + n.chars[i - 1].r) / 2.0, (n.chars[i].l + n.chars[i].r) / 2.0);
+            words.iter().skip(1).any(|w| w.rect.l > a && w.rect.l < b)
+        };
+        for (i, c) in n.chars.iter().enumerate() {
+            let r = Rect { l: c.l, r: c.r, t: n.t, b: n.b };
+            match v.last_mut().filter(|p| c.l - p.rect.r < high * 1.1 && !divided(p.rect.r - 1.0, c.l + 1.0, y)) {
+                Some(p) => {
+                    if space(i) > high * if known(i) { 0.15 } else { 0.27 } && !middle(i) && !(i > 1 && middle(i - 1)) {
+                        p.text.push(' ');
+                    }
+                    p.text.push(c.c);
+                    p.rect = p.rect.union(&r);
+                }
+                None => v.push(Line::one(c.c.to_string(), r)),
+            }
+        }
+        for l in &mut v {
+            // The end of the word before the number.
+            if let Some(rest) = l.text.strip_prefix([':', '.', ',', ';']).and_then(|t| t.strip_prefix(' ')) {
+                l.text = rest.into();
+            }
+            // A dash in front of a number is a minus.
+            if let Some(rest) = l.text.strip_prefix(['−', '–', '—']).filter(|t| t.starts_with(|c: char| c.is_ascii_digit())) {
+                l.text = format!("-{rest}");
+            }
+            l.text = l.text.replace('−', "-");
+        }
+        v.retain(|l| l.text.len() > 1 || !l.text.contains([':', '.', ',', ';']));
+        v.into_iter().map(|l| Line::one(l.text, l.rect)).collect::<Vec<_>>()
+    };
+    let mut new = vec![];
+    // The engine can divide a number into two lines. The first of them gets the complete number.
+    let mut taken: Vec<Rect> = vec![];
+    for l in found.iter_mut().filter(|l| !l.code) {
+        let mut changed = false;
+        let mut i = 0;
+        while i < l.words.len() {
+            let (first, y) = (l.words[i].rect, l.words[i].rect.center().y);
+            // The engine can join the titles of two columns.
+            let columns = divided(first.l + 1.0, first.r - 1.0, y);
+            if !like(&l.words[i].text) && !columns {
+                i += 1;
+                continue;
+            }
+            if taken.iter().any(|t| t.contains(first.center())) {
+                l.words.remove(i);
+                changed = true;
+                continue;
+            }
+            // The engine can also divide a number, for example "£15" into "EI 5".
+            let mut end = i + 1;
+            while end < l.words.len() && like(&l.words[end].text) && l.words[end].rect.l - l.words[end - 1].rect.r < h {
+                end += 1;
+            }
+            let read = |end: usize| {
+                let words = &l.words[i..end];
+                let text: String = words.iter().map(|w| w.text.as_str()).collect();
+                // Another line can have a part of the same number.
+                let r = taken.iter().filter(|t| t.intersects(&area(words))).fold(area(words), |r, t| r.union(t));
+                // The engine can lose the first or the last sign.
+                let (from, to) = (if i > 0 { l.words[i - 1].rect.r + 1.0 } else { 0.0 }, l.words.get(end).map_or(img.w as f32, |n| n.rect.l - 1.0));
+                // Another line can have the number beside it.
+                let row = || taken.iter().filter(|t| (t.t..t.b).contains(&y));
+                let from = row().map(|t| t.r + 1.0).filter(|x| *x < r.center().x).fold(from, f32::max);
+                let to = row().map(|t| t.l - 1.0).filter(|x| *x > r.center().x).fold(to, f32::min);
+                let (from, to) = ((r.l - h * 1.6).max(from).min(r.l), (r.r + h * 2.5).min(to).max(r.r));
+                let more = digits::grow(img, r, if divided(from, r.l + 1.0, y) { r.l } else { from }, if divided(r.r - 1.0, to, y) { r.r } else { to });
+                let after = i > 0 && digit(&l.words[i - 1].text);
+                let good = |r: &Rect| {
+                    let mut n = reader.read(img, *r)?;
+                    // With unsharp digits, the engine is better if both are possible.
+                    if n.chars.len() == text.chars().count() {
+                        for (c, own) in n.chars.iter_mut().zip(text.chars()).filter(|(c, own)| own.is_ascii_digit() && c.clear < if c.other == *own { 0.05 } else { 0.035 }) {
+                            (c.c, c.other) = (own, c.c);
+                        }
+                    }
+                    let mut v = parts(&n, words);
+                    // The order of the rows needs the height of a line.
+                    v.iter_mut().for_each(|p| (p.rect.t, p.rect.b) = (p.rect.t.min(r.t), p.rect.b.max(r.b)));
+                    let number = n.sure() && !v.is_empty() && (v.iter().all(|p| digit(&p.text)) || after && v.len() == 1);
+                    let titles = columns && v.len() > 1 && n.exact();
+                    // The reader can lose a small sign that the engine has.
+                    let only = |t: &str, f: fn(&char) -> bool| t.chars().filter(f).collect::<String>();
+                    let mine: String = v.iter().map(|p| p.text.as_str()).collect();
+                    let (a, b) = (only(&text, char::is_ascii_digit), only(&mine, char::is_ascii_digit));
+                    let small = |c: &char| matches!(c, '.' | ',');
+                    let sign = |t: &str| t.contains(['-', '+', '−', '–', '—']);
+                    // The engine can read a sign as digits, but it does not invent digits.
+                    let less = a.len() > b.len() && !mine.contains(['%', '°', '€', '£', '$', '/', ')', '(']);
+                    let lost = a == b && only(&text, small).len() > only(&mine, small).len() || sign(&text) && !sign(&mine) || less;
+                    // The spaces of the engine are better.
+                    let spaces = text.contains(", ") || !text.contains(' ');
+                    let bare = |t: &str| t.replace(' ', "");
+                    let own = spaces && !text.contains(['%', '°', '€', '$', '£']) && matches!(&v[..], [p] if words.len() == 1 && p.text != text && bare(&p.text) == bare(&text));
+                    ((number && !lost && !own) || titles).then_some(v)
+                };
+                [more, r].iter().find_map(good)
+            };
+            let Some((mut v, end)) = [end, i + 1].iter().find_map(|e| Some((read(*e)?, *e))) else {
+                i += 1;
+                continue;
+            };
+            changed = true;
+            taken.extend(v.iter().map(|p| p.rect));
+            let last = v.pop().unwrap();
+            let rest = l.words.split_off(end);
+            l.words.truncate(i);
+            if v.is_empty() {
+                l.words.push(Word { text: last.text, rect: last.rect });
+                l.words.extend(rest);
+                i += 1;
+                continue;
+            }
+            // The cells beside each other become their own lines.
+            new.extend(v);
+            new.push(last);
+            if !rest.is_empty() {
+                new.push(Line { text: text_of(&rest), rect: area(&rest), code: false, cell: false, words: rest });
+            }
+        }
+        if changed && !l.words.is_empty() {
+            (l.text, l.rect) = (text_of(&l.words), area(&l.words));
+        }
+    }
+    found.retain(|l| l.code || !l.words.is_empty());
+    found.extend(new);
+    let part = |w: &Word| taken.iter().any(|t| t.contains(w.rect.center()) && t.w() > w.rect.w() + h * 0.2);
+    for l in found.iter_mut().filter(|l| !l.code && l.words.iter().any(part)) {
+        l.words.retain(|w| !part(w));
+        if !l.words.is_empty() {
+            (l.text, l.rect) = (text_of(&l.words), area(&l.words));
+        }
+    }
+    found.retain(|l| l.code || !l.words.is_empty());
+    let all: Vec<digits::Number> = loose(shapes, found, grid, h).into_iter().filter_map(|r| reader.read(img, r)).collect();
+    let mut rows: Vec<f32> = all.iter().filter(|n| n.sure()).map(|n| (n.t + n.b) / 2.0).collect();
+    rows.extend(found.iter().filter(|l| !l.code && digit(&l.text)).map(|l| l.rect.center().y));
+    let row = |n: &digits::Number| rows.iter().any(|y| (y - (n.t + n.b) / 2.0).abs() < h * 0.35);
+    let seen: Vec<Line> = all.iter().filter(|n| n.sure() || n.is_digit() && row(n)).flat_map(|n| parts(n, &[])).filter(|l| digit(&l.text)).collect();
+    // A digit that is alone can be an icon. Another number is beside it, above it or below it.
+    let near = |a: &Rect, b: &Rect| {
+        let (x, y) = ((a.center().x - b.center().x).abs(), (a.center().y - b.center().y).abs());
+        (y < h * 0.35) != (x < h * 0.5 || (a.l - b.l).abs() < h * 0.35 || (a.r - b.r).abs() < h * 0.35)
+    };
+    let others: Vec<Rect> = found.iter().filter(|l| !l.code && digit(&l.text)).chain(&seen).map(|l| l.rect).collect();
+    let line = |l: Line| {
+        let (mid, half) = (l.rect.center().y, l.rect.h().max(h) / 2.0);
+        Line::one(l.text, Rect { t: mid - half, b: mid + half, ..l.rect })
+    };
+    found.extend(seen.into_iter().filter(|l| l.text.len() > 1 || others.iter().any(|o| near(o, &l.rect))).map(line));
+    Some(reader)
 }
 
 /// Reads the picture in more than one size. With `core`, only the words inside this area count.
@@ -436,11 +693,11 @@ fn is_icon(img: &Image, new: &Line, found: &[Line], h: f32) -> bool {
 
 /// The engine does not see many letters, digits, and dashes that are alone in a cell of a table.
 /// Without them, the next cells of the row move to the wrong column.
-fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()> {
+fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32], reader: Option<&digits::Reader>) -> Result<()> {
     let near = |a: f32, b: f32| (a - b).abs() < h * 0.35;
     let column = |a: &Rect, b: &Rect| !near(a.center().y, b.center().y) && (near(a.l, b.l) || near(a.r, b.r) || near(a.center().x, b.center().x));
     let mut cells: Vec<Rect> = vec![];
-    for r in unread(img, found, true) {
+    for r in unread(img, found, h, Part::Cell) {
         // The lines between the rows of a table are not a part of the text.
         let Some(r) = refine::sharp(img, r.inset2(0.0, h * 0.4)) else { continue };
         if r.w() <= h * 1.2 && !cells.iter().any(|c| c.intersects(&r)) {
@@ -467,7 +724,7 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
         let mut known: Vec<&Line> = table.iter().filter(|l| !l.code && column(&l.rect, r)).collect();
         // The base line of one character is not certain. Longer texts come first.
         let row = table.iter().filter(|l| !l.code && near(l.rect.center().y, r.center().y));
-        let far = |l: &Line| (l.text.chars().count() < 2, (l.rect.center().x - r.center().x).abs());
+        let far = |l: &Line| (l.text.chars().count() < 4, (l.rect.center().x - r.center().x).abs());
         let row = row.min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal));
         let others = cells.iter().filter(|c| column(c, r) && near(c.h(), r.h())).count();
         // Beside another number, a digit needs no column.
@@ -511,7 +768,13 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
                 known.splice(known.len().min(2)..known.len().min(2), more);
             }
             let rects: Vec<Rect> = known.iter().take(3).map(|l| l.rect).collect();
-            let text: String = between(img, *r, &rects, sizes)?.iter().map(|w| w.text.as_str()).collect();
+            // In a column of numbers, a digit can look like a letter.
+            let possible = |n: &digits::Number| n.exact() && n.chars.len() == 1 && !(number && n.chars[0].c.is_alphabetic());
+            let exact = reader.and_then(|d| d.read(img, *r)).filter(possible);
+            let text: String = match exact {
+                Some(n) => n.text(),
+                None => between(img, *r, &rects, sizes)?.iter().map(|w| w.text.as_str()).collect(),
+            };
             let mut chars = text.chars();
             let (Some(c), None) = (chars.next(), chars.next()) else { return Ok(None) };
             match c {
@@ -525,7 +788,7 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
         };
         // The order of the rows needs a rectangle with the height of a line.
         let (mid, half) = (r.center().y, r.h().max(h) / 2.0);
-        Ok(Some(Line { text, rect: Rect { t: mid - half, b: mid + half, ..*r }, code: false, cell: false }))
+        Ok(Some(Line::one(text, Rect { t: mid - half, b: mid + half, ..*r })))
     };
     // More than this are not a table, and the user waits for the result.
     let todo: Vec<&Rect> = cells.iter().take(600).collect();
@@ -556,13 +819,19 @@ fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()
     Ok(())
 }
 
+/// The parts of the picture that `unread` looks for.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// Lines of text.
+    Text,
+    /// One character.
+    Cell,
+}
+
 /// Sometimes the engine does not see a line at all. This finds areas that have the form of
 /// a line and that no result covers. The engine usually reads them if they are alone.
-fn unread(img: &Image, lines: &[Line], small: bool) -> Vec<Rect> {
-    if lines.is_empty() {
-        return vec![];
-    }
-    let h = median(lines.iter().filter(|l| !l.code).map(|l| l.rect.h())).max(8.0);
+/// `h` is the height of a line.
+fn unread(img: &Image, lines: &[Line], h: f32, part: Part) -> Vec<Rect> {
     let c = (h * 0.35).max(2.0);
     let (w, rows) = ((img.w as f32 / c).ceil() as usize, (img.h as f32 / c).ceil() as usize);
     // Cells with sharp edges can have text.
@@ -605,13 +874,16 @@ fn unread(img: &Image, lines: &[Line], small: bool) -> Vec<Rect> {
         }
         let r = Rect { l: b.0 as f32 * c, t: b.1 as f32 * c, r: (b.2 + 1) as f32 * c, b: (b.3 + 1) as f32 * c };
         // The squares are larger than the ink in them.
-        let fits = if small { r.w() <= h * 1.2 + c * 2.0 && r.h() < h * 1.8 } else { n > 5 && r.h() > h * 0.5 && r.h() < h * 5.0 && r.w() > h * 1.2 };
+        let fits = match part {
+            Part::Cell => r.w() <= h * 1.2 + c * 2.0 && r.h() < h * 1.8,
+            Part::Text => n > 5 && r.h() > h * 0.5 && r.h() < h * 5.0 && r.w() > h * 1.2,
+        };
         if fits {
             found.push(r.inset2(-h * 0.6, -h * 0.4).intersect(&rect(0.0, 0.0, img.w as f32, img.h as f32)));
         }
     }
     found.sort_by(|a, b| b.w().total_cmp(&a.w()));
-    if !small {
+    if part == Part::Text {
         found.truncate(24);
     }
     found.iter().map(|r| Rect { l: r.l.floor(), t: r.t.floor(), r: r.r.floor(), b: r.b.floor() }).collect()
@@ -699,7 +971,7 @@ fn vote(runs: &[Vec<Vec<Word>>]) -> Vec<Line> {
                 None => groups.push((w.1.rect.r, vec![w])),
             }
         }
-        let texts = groups.iter().filter_map(|(_, g)| {
+        let texts = groups.iter().map(|(_, g)| {
             let text = |i: usize| g.iter().filter(|w| w.0 == i).map(|w| w.1.text.as_str()).collect::<Vec<_>>().join(" ");
             let mut order = vec![text(*own)];
             order.extend((0..runs.len()).filter(|i| i != own).map(text));
@@ -712,10 +984,15 @@ fn vote(runs: &[Vec<Vec<Word>>]) -> Vec<Line> {
             let most = order.iter().map(votes).max().unwrap_or(0);
             order.iter().find(|t| votes(t) == most).cloned().filter(|t| !t.is_empty())
         });
-        let text = texts.collect::<Vec<_>>().join(" ");
-        Line { text: fix_words(&fix_numbers(&text)), rect: *a, code: false, cell: false }
+        let words: Vec<Word> = groups.iter().zip(texts).filter_map(|(g, t)| Some(Word { text: t?, rect: g.1.iter().map(|w| w.1.rect).reduce(|a, b| a.union(&b))? })).collect();
+        Line { text: text_of(&words), rect: *a, code: false, cell: false, words }
     };
     base.iter().map(line).filter(|l| !l.text.is_empty()).collect()
+}
+
+/// The text of a line without the typical errors.
+fn text_of(words: &[Word]) -> String {
+    fix_words(&fix_numbers(&words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")))
 }
 
 /// Bilinear scaling on the CPU, for threads that have no drawing context.
@@ -990,7 +1267,7 @@ mod tests {
     use super::*;
 
     fn line(text: &str, x: f32, y: f32) -> Line {
-        Line { text: text.into(), rect: rect(x, y, text.len() as f32 * 8.0, 16.0), code: false, cell: false }
+        Line::one(text.into(), rect(x, y, text.len() as f32 * 8.0, 16.0))
     }
 
     #[test]

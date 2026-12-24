@@ -344,6 +344,11 @@ impl Card {
     fn path(&self) -> PathBuf {
         self.e.path()
     }
+    /// Whether the card accepts clicks and keys. A second click while the card goes away must
+    /// not start the same action again.
+    fn active(&self) -> bool {
+        self.leave.is_none() && self.leave_after.is_none()
+    }
     fn done(&mut self, icon: &'static str, text: &str, now: f64, keep: bool) {
         self.status = Some((icon, text.into(), now + 0.9));
         if !keep {
@@ -704,7 +709,7 @@ impl View for Card {
                 relayout();
             });
         }
-        if body.double && self.ready {
+        if body.double && self.ready && self.active() {
             self.edit();
             self.close(ui);
         }
@@ -718,7 +723,7 @@ impl View for Card {
         if let Some(act) = ui.menu_pick(id("ctx")).and_then(|n| self.menu().get(n).map(|m| m.0)) {
             self.run(act, ui);
         }
-        if self.ready && hover {
+        if self.ready && hover && self.active() {
             self.keys(ui);
         }
 
@@ -768,13 +773,14 @@ impl Card {
 
     fn buttons(&mut self, ui: &mut Ui, r: Rect, h: f32) {
         let win = ui.win;
+        let active = self.active();
         let small = r.w() < 190.0;
         let q = if small { 23.0 } else { 26.0 };
         let img = self.e.media == Media::Image;
         let m = 8.0;
         let (l, t, rr, b) = (r.l + m, r.t + m, r.r - m - q, r.b - m - q);
         let corner = |x: f32, y: f32| rect(x, y, q, q);
-        if corner_button(ui, id("close"), corner(l, t), "x", tr("Close\tCtrl+W"), h).clicked {
+        if corner_button(ui, id("close"), corner(l, t), "x", tr("Close\tCtrl+W"), h).clicked && active {
             self.close(ui);
         }
         // Automatic saving makes a file that the user does not always want.
@@ -782,7 +788,7 @@ impl Card {
         let auto = if img { s.after_shot.save } else { s.after_rec.save };
         if auto && self.e.saved.is_some() {
             let tip = tr("Delete the capture and the saved file");
-            if corner_button(ui, id("trash"), corner(l + q + 7.0, t), "trash-2", tip, h).clicked {
+            if corner_button(ui, id("trash"), corner(l + q + 7.0, t), "trash-2", tip, h).clicked && active {
                 if let Some(p) = self.e.saved.clone() {
                     ui.defer(move || util::recycle(&p));
                 }
@@ -790,18 +796,18 @@ impl Card {
             }
         }
         if img {
-            if corner_button(ui, id("pin"), corner(rr, t), "pin", tr("Pin to the screen\tCtrl+P"), h).clicked {
+            if corner_button(ui, id("pin"), corner(rr, t), "pin", tr("Pin to the screen\tCtrl+P"), h).clicked && active {
                 self.pin(ui);
             }
-        } else if corner_button(ui, id("look"), corner(rr, t), "eye", tr("Quick look\tSpace"), h).clicked {
+        } else if corner_button(ui, id("look"), corner(rr, t), "eye", tr("Quick look\tSpace"), h).clicked && active {
             self.run(Act::Look, ui);
         }
         let (icon, tip) = if img { ("pencil", tr("Annotate\tCtrl+E")) } else { ("scissors", tr("Edit\tCtrl+E")) };
-        if corner_button(ui, id("edit"), corner(l, b), icon, tip, h).clicked {
+        if corner_button(ui, id("edit"), corner(l, b), icon, tip, h).clicked && active {
             self.edit();
             self.close(ui);
         }
-        if corner_button(ui, id("share"), corner(rr, b), "share", tr("Share"), h).clicked {
+        if corner_button(ui, id("share"), corner(rr, b), "share", tr("Share"), h).clicked && active {
             let p = self.path();
             ui.defer(move || share::files(win, &[p]));
         }
@@ -811,7 +817,7 @@ impl Card {
         let pw = text(tr("Copy")).max(text(label)).max(pw).min(r.w() - 2.0 * (m + 4.0));
         let mid = r.center();
         let gap = 7.0;
-        if pill(ui, id("copy"), rect(mid.x - pw / 2.0, mid.y - ph - gap / 2.0, pw, ph), tr("Copy"), h).clicked {
+        if pill(ui, id("copy"), rect(mid.x - pw / 2.0, mid.y - ph - gap / 2.0, pw, ph), tr("Copy"), h).clicked && active {
             self.act_copy(ui, ui.i.alt);
         }
         if let Some(i) = self.info.as_ref().filter(|i| !i.bytes.is_empty()) {
@@ -825,7 +831,7 @@ impl Card {
                 ui.c.text(text, area, &st);
             }
         }
-        if pill(ui, id("save"), rect(mid.x - pw / 2.0, mid.y + gap / 2.0, pw, ph), label, h).clicked {
+        if pill(ui, id("save"), rect(mid.x - pw / 2.0, mid.y + gap / 2.0, pw, ph), label, h).clicked && active {
             self.act_save(ui, ui.i.alt);
         }
     }
