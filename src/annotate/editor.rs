@@ -1251,12 +1251,21 @@ impl Editor {
         });
     }
 
+    /// Other windows can save the capture to a file while the editor is open. The entry must
+    /// keep the link to this file.
+    fn follow_entry(&mut self) {
+        if let Some(e) = history::load(&self.entry.id) {
+            (self.entry.file, self.entry.saved) = (e.file, e.saved);
+        }
+    }
+
     /// Stores the changes in the current thread.
     fn keep(&mut self) {
         self.end_edit();
         if !self.dirty() {
             return;
         }
+        self.follow_entry();
         let e = &mut self.entry;
         // The document has all changes. It comes first, because the picture can fail.
         let r = std::fs::create_dir_all(e.dir()).map_err(|x| x.to_string());
@@ -1289,8 +1298,8 @@ impl Editor {
             let bg = self.st.doc.bg.clone();
             settings::update(|s| s.last_bg = bg);
         }
-        self.entry.w = img.w;
-        self.entry.h = img.h;
+        self.follow_entry();
+        (self.entry.w, self.entry.h) = (img.w, img.h);
         let (st, e, img) = (self.st.clone(), self.entry.clone(), img.clone());
         let keep = SendBox(app::KeepAlive::new());
         let then = SendBox(then);

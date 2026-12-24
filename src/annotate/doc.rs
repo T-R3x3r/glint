@@ -57,7 +57,7 @@ pub struct Obj {
     pub width: f32,
     /// The part of the document that shows the object. A crop cuts the marks together with the
     /// image, and the cut parts must not come back in the space of a background. The limit ends
-    /// when the user moves the object.
+    /// when the user moves the object or changes its text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<Rect>,
 }

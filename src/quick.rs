@@ -196,9 +196,12 @@ pub fn saved(e: &Entry) {
         (c.saved, c.outdated) = (true, false);
     });
 }
-/// Replaces the picture and the metadata of a card after an edit. An earlier saved file does
-/// not contain a `changed` picture.
+/// Replaces the picture and the metadata of a card after an edit. An earlier saved file and a
+/// pin do not contain a `changed` picture.
 pub fn update(e: &Entry, img: &Image, changed: bool) {
+    if changed {
+        crate::pin::separate(&e.path());
+    }
     by_id(&e.id, |c| {
         if changed {
             (c.saved, c.outdated) = (false, true);

@@ -83,6 +83,8 @@ pub fn keep_inside(c: &Canvas, o: &mut Obj, page: Rect) {
     let Shape::Text { wrap, limit, .. } = &mut o.shape else { return };
     let fixed = wrap.is_some();
     *limit = None;
+    // The limit of an earlier crop belongs to the old content.
+    o.clip = None;
     measure(c, o);
     let Shape::Text { at, size, limit, area, .. } = &mut o.shape else { return };
     // A text that the user moved out of the picture stays there.

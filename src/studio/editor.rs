@@ -877,8 +877,9 @@ impl Studio {
         let c = ui.c;
         let th = ui.th;
         c.fill(r, if self.big { rgb(0x0b0b0d) } else { th.canvas });
+        // The zooms move in the time of the finished video.
         let key = |a: &Project, b: &Project| {
-            a.zooms == b.zooms && a.cursor_smooth == b.cursor_smooth && a.zoom_speed == b.zoom_speed && a.bg == b.bg
+            a.zooms == b.zooms && (a.zooms.is_empty() || a.clips == b.clips) && a.cursor_smooth == b.cursor_smooth && a.zoom_speed == b.zoom_speed && a.bg == b.bg
         };
         if !key(&self.p, &self.motion_for) {
             self.motion = scene::motion(&self.src, &self.p);

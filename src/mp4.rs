@@ -153,14 +153,14 @@ pub fn shifts(path: &Path, kind: &[u8; 4]) -> Vec<f64> {
     let Ok(moov) = index(path) else { return vec![] };
     let movie = child(&moov, b"mvhd").and_then(scale).unwrap_or(1.0);
     let tracks = boxes(&moov[8..]).into_iter().filter(|(k, t)| *k == b"trak" && handler(t) == Some(kind));
-    tracks.map(|(_, t)| shift(t, movie).unwrap_or(0.0)).collect()
+    tracks.map(|(_, t)| shift(t, movie, kind == b"vide").unwrap_or(0.0)).collect()
 }
 /// The time units for each second from a `mvhd` or `mdhd` box.
 fn scale(b: &[u8]) -> Option<f64> {
     let v = u32_at(b, if *b.get(8)? == 1 { 28 } else { 20 }).ok()?;
     (v > 0).then_some(v as f64)
 }
-fn shift(trak: &[u8], movie: f64) -> Option<f64> {
+fn shift(trak: &[u8], movie: f64, video: bool) -> Option<f64> {
     let list = child(child(trak, b"edts")?, b"elst")?;
     let units = scale(child(child(trak, b"mdia")?, b"mdhd")?)?;
     let long = *list.get(8)? == 1;
@@ -173,7 +173,9 @@ fn shift(trak: &[u8], movie: f64) -> Option<f64> {
         };
         // An entry without a position in the track is a pause.
         if from >= 0 {
-            return Some(delay - from as f64 / units);
+            // After a pause, the system already subtracts the position from the times of the pictures.
+            let done = video && delay > 0.0;
+            return Some(delay - if done { 0.0 } else { from as f64 / units });
         }
         delay += dur as f64 / movie;
     }
@@ -581,12 +583,14 @@ mod tests {
             make(b"trak", &[&make(b"edts", &[&full(b"elst", list)]), &make(b"mdia", &[&mdhd])])
         };
         // The first 2.5 seconds of the track are hidden.
-        assert_eq!(shift(&track(&[0, 1, 6000, 2500, 0x10000]), 600.0), Some(-2.5));
+        assert_eq!(shift(&track(&[0, 1, 6000, 2500, 0x10000]), 600.0, true), Some(-2.5));
         // A pause of one second comes before the samples.
-        assert_eq!(shift(&track(&[0, 2, 600, u32::MAX, 0x10000, 6000, 0, 0x10000]), 600.0), Some(1.0));
+        assert_eq!(shift(&track(&[0, 2, 600, u32::MAX, 0x10000, 6000, 0, 0x10000]), 600.0, true), Some(1.0));
         // Positions with 64 bits.
-        assert_eq!(shift(&track(&[1 << 24, 1, 0, 6000, 0, 500, 0x10000]), 600.0), Some(-0.5));
-        assert_eq!(shift(&track(&[0, 0]), 600.0), None);
+        assert_eq!(shift(&track(&[1 << 24, 1, 0, 6000, 0, 500, 0x10000]), 600.0, true), Some(-0.5));
+        assert_eq!(shift(&track(&[0, 0]), 600.0, true), None);
+        let late = track(&[0, 2, 600, u32::MAX, 0x10000, 6000, 500, 0x10000]);
+        assert_eq!((shift(&late, 600.0, true), shift(&late, 600.0, false)), (Some(1.0), Some(0.5)));
     }
 
     /// A file with one track and two fragments with three samples each.

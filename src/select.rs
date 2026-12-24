@@ -377,11 +377,14 @@ impl Select {
             ui.cursor = Cursor::Arrow;
             if body.clicked {
                 if let Some(i) = self.hover {
-                    if self.mode == Mode::Record || self.mode == Mode::Scrolling {
-                        self.sel = Some(self.windows[i].rect.intersect(&all));
-                        self.pick = false;
-                    } else {
-                        self.finish_window(ui, i);
+                    let r = self.windows[i].rect.intersect(&all);
+                    match self.mode {
+                        Mode::Record | Mode::Scrolling => (self.sel, self.pick) = (Some(r), false),
+                        Mode::Ocr | Mode::Timer => {
+                            self.sel = Some(r);
+                            self.finish_area(ui, self.mode);
+                        }
+                        _ => self.finish_window(ui, i),
                     }
                 }
             }

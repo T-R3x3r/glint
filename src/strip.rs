@@ -94,7 +94,10 @@ impl Strip {
                 ui.defer(move || {
                     let mut e = e;
                     match shot::save_copy(&mut e) {
-                        Ok(p) => toast::show("check", "Saved", &p.to_string_lossy()),
+                        Ok(p) => {
+                            quick::saved(&e);
+                            toast::show("check", "Saved", &p.to_string_lossy());
+                        }
                         Err(m) if m.is_empty() => {}
                         Err(m) => toast::error("The file could not be saved", &m),
                     }

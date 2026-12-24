@@ -3,7 +3,7 @@
 //! The result is a table with a fixed rate. Preview and export read the same table and
 //! thus show the same movement at any time, also after a jump.
 
-use super::project::{Project, Zoom};
+use super::project::{Clip, Project, Zoom};
 use crate::record::events::Events;
 
 pub const RATE: f64 = 120.0;
@@ -63,7 +63,7 @@ impl Motion {
         let cursor = if ev.path.is_empty() { vec![] } else { pointer(ev, n, p.cursor_smooth) };
         let pan = follow(&cursor, n, (ev.w.max(1.0), ev.h.max(1.0)), part, p.bg.align);
         let inside: Vec<(f32, f32)> = cursor.iter().zip(pan.iter().chain(std::iter::repeat(&(0.0, 0.0)))).map(|(c, p)| (c.0 - p.0, c.1 - p.1)).collect();
-        let view = if p.zooms.is_empty() { vec![] } else { views(&p.zooms, &inside, n, p.zoom_speed, place) };
+        let view = if p.zooms.is_empty() { vec![] } else { source_views(p, &inside, n, secs, place) };
         Motion { view, cursor, pan }
     }
     pub fn pan(&self, t: f64) -> (f32, f32) {
@@ -173,6 +173,19 @@ fn smooth(src: &[f64], half: f64) -> Vec<f64> {
         }
     }
     list
+}
+
+/// The view for each time of the source. The zooms move in the time of the finished video. Thus a
+/// movement continues across a cut, and a zoom in a removed part has no effect.
+fn source_views(p: &Project, cursor: &[(f32, f32)], n: usize, secs: f64, place: impl Fn(f32, f32) -> (f32, f32)) -> Vec<View> {
+    let all = Project { clips: vec![Clip { a: 0.0, b: secs }], ..Default::default() };
+    let cuts = if p.clips.is_empty() { &all } else { p };
+    let zooms: Vec<Zoom> = p.zooms.iter().filter(|z| p.shows(z)).map(|z| Zoom { a: cuts.timeline(z.a), b: cuts.timeline(z.b), ..*z }).collect();
+    let m = (cuts.secs() * RATE).ceil() as usize + 2;
+    let point = |i: usize| cursor[((cuts.source(i as f64 / RATE).1 * RATE).round() as usize).min(cursor.len() - 1)];
+    let path: Vec<(f32, f32)> = if cursor.is_empty() { vec![] } else { (0..m).map(point).collect() };
+    let v = views(&zooms, &path, m, p.zoom_speed, place);
+    (0..n).filter_map(|i| at(&v, cuts.timeline(i as f64 / RATE), |a: View, b, k| a.mix(b, k))).collect()
 }
 
 fn views(zooms: &[Zoom], cursor: &[(f32, f32)], n: usize, speed: u32, place: impl Fn(f32, f32) -> (f32, f32)) -> Vec<View> {
@@ -328,6 +341,22 @@ mod tests {
             let m = Motion::new(&p, &e, 3.0, (337.0, 600.0), |x, y| (x / 337.0, y / 600.0));
             assert_eq!(m.pan(1.0), (want, 0.0));
         }
+    }
+
+    #[test]
+    fn a_zoom_in_a_removed_part_has_no_effect() {
+        let zoom = |a, b| Zoom { a, b, level: 2.0, ..Default::default() };
+        let clips = vec![Clip { a: 0.0, b: 3.0 }, Clip { a: 6.0, b: 10.0 }];
+        let new = |p: &Project| Motion::new(p, &ev(), 10.0, (1000.0, 600.0), |x, y| (x / 1000.0, y / 600.0));
+        let p = Project { zooms: vec![zoom(3.5, 5.5)], clips: clips.clone(), ..Default::default() };
+        let m = new(&p);
+        for i in (0..300).chain(601..1000) {
+            assert_eq!(m.view(i as f64 / 100.0).zoom, 1.0, "{i}");
+        }
+        // A movement continues across the cut. The time of the removed part does not count.
+        let m = new(&Project { zooms: vec![zoom(2.8, 8.0)], clips, ..Default::default() });
+        assert!((m.view(3.0).zoom - m.view(6.0).zoom).abs() < 0.03, "{:?} {:?}", m.view(3.0), m.view(6.0));
+        assert!(m.view(6.05).zoom < 1.8 && (m.view(7.2).zoom - 2.0).abs() < 0.05);
     }
 
     #[test]

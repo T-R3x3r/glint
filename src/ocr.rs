@@ -334,13 +334,17 @@ fn percents(found: &mut [Line]) {
     }
 }
 
-/// Whether a short text looks like a word or a number. The engine reads icons as texts such
-/// as "Q))" or "-ä-".
+/// Whether a short text looks like a word, a number, or the mark of a list item such as "a)".
+/// The engine reads icons as texts such as "Q))" or "-ä-".
 fn plain(text: &str) -> bool {
-    let known = |c: char| c.is_alphanumeric() || ".,:;!?%€$£+-–—−/'’\"°#&* ".contains(c);
+    let word = text.contains(char::is_alphanumeric);
+    // An arrow or a menu button looks like one of the other signs. Beside a number, they are text.
+    let known = |c: char| c.is_alphanumeric() || ".,:;!?%€$£¥+-–—−/'’\"°#&* ".contains(c) || word && "<>≤≥=±~≈×_|\\§²³".contains(c);
     let sides = text.len() > 2 && text.starts_with('-') && text.ends_with('-');
     let brackets = text.starts_with(['(', '[']) && text.ends_with([')', ']']);
-    !sides && (brackets || text.chars().all(known))
+    // A round icon with waves beside it looks like "Q)" or "O)".
+    let mark = text.strip_suffix([')', ']']).is_some_and(|m| m.len() < 4 && !m.contains(['Q', 'O']) && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'));
+    !sides && (brackets || mark && word || text.chars().all(known))
 }
 
 /// Icons are larger than letters. Thus they go below the base line of the text beside them.
@@ -359,39 +363,81 @@ fn is_icon(img: &Image, new: &Line, found: &[Line], h: f32) -> bool {
     }
 }
 
-/// The engine does not see a "0" or a dash that is alone in a cell of a table. Without them,
-/// the next cells of the row move to the wrong column.
+/// The engine does not see many letters, digits, and dashes that are alone in a cell of a table.
+/// Without them, the next cells of the row move to the wrong column.
 fn cells(img: &Image, found: &mut Vec<Line>, h: f32, sizes: &[f32]) -> Result<()> {
     let near = |a: f32, b: f32| (a - b).abs() < h * 0.35;
-    let mut new = vec![];
-    for r in unread(img, found, true) {
-        let Some(r) = refine::sharp(img, r) else { continue };
-        let row = |l: &Line| near(l.rect.center().y, r.center().y);
-        if new.iter().any(|l: &Line| l.rect.intersects(&r)) {
-            continue;
+    let column = |a: &Rect, b: &Rect| !near(a.center().y, b.center().y) && (near(a.l, b.l) || near(a.r, b.r) || near(a.center().x, b.center().x));
+    let mut cells: Vec<Rect> = vec![];
+    for r in unread(img, found, true).into_iter().filter_map(|r| refine::sharp(img, r)) {
+        if !cells.iter().any(|c| c.intersects(&r)) {
+            cells.push(r);
         }
-        let column = |l: &Line| near(l.rect.l, r.l) || near(l.rect.r, r.r) || near(l.rect.center().x, r.center().x);
-        let mut column: Vec<&Line> = found.iter().filter(|l| !l.code && !row(l) && column(l)).collect();
-        if column.len() < 2 || new.len() > 60 || !found.iter().any(row) {
+    }
+    let letters = |l: &Line| l.text.chars().filter(|c| c.is_alphabetic()).count();
+    let digits = |l: &Line| l.text.contains(|c: char| c.is_ascii_digit());
+    let mut new = vec![];
+    for r in &cells {
+        let mut known: Vec<&Line> = found.iter().filter(|l| !l.code && column(&l.rect, r)).collect();
+        let row = found.iter().filter(|l| !l.code && near(l.rect.center().y, r.center().y));
+        let Some(row) = row.min_by(|a, b| (a.rect.center().x - r.center().x).abs().total_cmp(&(b.rect.center().x - r.center().x).abs())) else { continue };
+        let others = cells.iter().filter(|c| column(c, r) && near(c.h(), r.h())).count();
+        if known.len() + others < 2 || new.len() > 60 {
             continue;
         }
         let text = if r.h() < h * 0.2 && r.w() > h * 0.3 {
+            if known.len() < 2 {
+                continue;
+            }
             if r.w() > h * 0.7 { "\u{2014}" } else { "-" }.to_string()
-        } else if column.iter().any(|l| l.text.contains(|c: char| c.is_ascii_digit())) {
+        } else {
+            // Icons are higher or lower than the letters of their row.
+            let base = refine::base(img, row.rect);
+            let Some(ink) = refine::sharp(img, row.rect) else { continue };
+            if (r.b - base).abs() > (h * 0.08).max(1.2) || r.t < ink.t - (h * 0.06).max(1.2) {
+                continue;
+            }
+            let number = known.iter().any(|l| digits(l)) && !known.iter().any(|l| l.text.chars().count() < 3 && letters(l) > 0);
             // Texts with some letters help the engine more than other numbers.
-            column.sort_by_key(|l| std::cmp::Reverse(l.text.chars().filter(|c| c.is_alphabetic()).count().min(4)));
-            let known: Vec<Rect> = column.iter().take(3).map(|l| l.rect).collect();
-            let words = between(img, r, &known, sizes)?;
-            match words.iter().map(|w| w.text.as_str()).collect::<String>().replace(['O', 'o'], "0") {
-                t if t.len() == 1 && t.as_bytes()[0].is_ascii_digit() => t,
+            known.sort_by_key(|l| std::cmp::Reverse(letters(l).min(4)));
+            known.retain(|l| l.text.chars().count() > 1);
+            if known.iter().filter(|l| letters(l) > 1).count() < 3 {
+                let far = |l: &Line| (l.rect.center().y - r.center().y).abs();
+                let mut more: Vec<&Line> = found.iter().filter(|l| !l.code && letters(l) > 3 && l.rect.w() < h * 9.0).collect();
+                more.sort_by(|a, b| far(a).total_cmp(&far(b)));
+                more.truncate(3);
+                known.splice(known.len().min(2)..known.len().min(2), more);
+            }
+            let rects: Vec<Rect> = known.iter().take(3).map(|l| l.rect).collect();
+            let text: String = between(img, *r, &rects, sizes)?.iter().map(|w| w.text.as_str()).collect();
+            let mut chars = text.chars();
+            let (Some(c), None) = (chars.next(), chars.next()) else { continue };
+            match c {
+                'O' | 'o' if number => "0".into(),
+                c if refine::SAME.contains(c) && r.h() > (base - ink.t) * 0.86 => c.to_uppercase().to_string(),
+                // An icon has the height of a capital letter, but these letters are lower.
+                'a' | 'e' | 'm' | 'n' | 'r' | 'u' if r.h() > (base - ink.t) * 0.86 => continue,
+                c if c.is_ascii_alphanumeric() => text,
                 _ => continue,
             }
-        } else {
-            continue;
         };
         // The order of the rows needs a rectangle with the height of a line.
         let (mid, half) = (r.center().y, r.h().max(h) / 2.0);
-        new.push(Line { text, rect: Rect { t: mid - half, b: mid + half, ..r }, code: false });
+        new.push(Line { text, rect: Rect { t: mid - half, b: mid + half, ..*r }, code: false });
+    }
+    // Some letters have the same form in both cases. Only their height is different.
+    for i in 0..found.len() {
+        let r = found[i].rect;
+        if found[i].code || found[i].text.chars().count() != 1 || !refine::SAME.contains(&found[i].text) {
+            continue;
+        }
+        let row = found.iter().filter(|l| letters(l) > 1 && near(l.rect.center().y, r.center().y));
+        let Some(row) = row.min_by(|a, b| (a.rect.l - r.l).abs().total_cmp(&(b.rect.l - r.l).abs())) else { continue };
+        if let (Some(a), Some(b)) = (refine::sharp(img, r), refine::sharp(img, row.rect)) {
+            if a.h() > (refine::base(img, row.rect) - b.t) * 0.86 {
+                found[i].text = found[i].text.to_uppercase();
+            }
+        }
     }
     found.extend(new);
     Ok(())
@@ -843,10 +889,10 @@ mod tests {
 
     #[test]
     fn icons_are_not_words() {
-        for t in ["Copy", "48%", "€9.99", "n/a", "-3%", "7", "(2)", "[x]", "\u{2014}", "Größe"] {
+        for t in ["Copy", "48%", "€9.99", "n/a", "-3%", "7", "(2)", "[x]", "\u{2014}", "Größe", "1)", "a)", "12)", "A)", "<5", ">12", "±1", "x²"] {
             assert!(plain(t), "{t}");
         }
-        for t in ["Q))", "-ä-", "[b", "-8-", "@"] {
+        for t in ["Q))", "-ä-", "[b", "-8-", "@", "Q)", "O)", ")", "<", ">"] {
             assert!(!plain(t), "{t}");
         }
     }

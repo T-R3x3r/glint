@@ -272,7 +272,7 @@ impl Studio {
         let o = ui.interact_below(id("zoom-track"), track);
         let span = |p: &Project, z: &Zoom| (ax.x(p.timeline(z.a)) - 2.0)..(ax.x(p.timeline(z.b)) + 2.0);
         let over = self.p.zooms.iter().any(|z| span(&self.p, z).contains(&mouse.x));
-        if self.p.zooms.is_empty() && !o.hover {
+        if !self.p.zooms.iter().any(|z| self.p.shows(z)) && !o.hover {
             let s = "Click or drag to add zoom";
             let vis = track.intersect(&view);
             let w = c.measure(s, &ts(12.5, th.text2), 0.0).0;
@@ -321,12 +321,12 @@ impl Studio {
 
     /// The end of the free part of the zoom track after `t`, in timeline seconds.
     fn free_until(&self, t: f64, skip: usize) -> f64 {
-        let v = self.p.zooms.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, z)| self.p.timeline(z.a));
+        let v = self.p.zooms.iter().enumerate().filter(|(i, z)| *i != skip && self.p.shows(z)).map(|(_, z)| self.p.timeline(z.a));
         v.filter(|a| *a >= t - 1e-6).fold(self.p.secs(), f64::min)
     }
     /// The start of the free part before `t`.
     fn free_from(&self, t: f64, skip: usize) -> f64 {
-        let v = self.p.zooms.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, z)| self.p.timeline(z.b));
+        let v = self.p.zooms.iter().enumerate().filter(|(i, z)| *i != skip && self.p.shows(z)).map(|(_, z)| self.p.timeline(z.b));
         v.filter(|b| *b <= t + 1e-6).fold(0.0, f64::max)
     }
 

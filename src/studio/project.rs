@@ -192,6 +192,11 @@ impl Project {
         true
     }
 
+    /// Whether a zoom is visible in the finished video. In a removed part it is not.
+    pub fn shows(&self, z: &Zoom) -> bool {
+        self.clips.is_empty() || self.timeline(z.b) - self.timeline(z.a) > 0.05
+    }
+
     /// Corrects zooms that cover each other. This occurs when a part of the source comes back
     /// that contains a zoom and a newer zoom goes across the cut.
     pub fn separate_zooms(&mut self) {
@@ -213,7 +218,7 @@ impl Project {
         self.zooms = v;
     }
 
-    /// Adds a zoom for each group of clicks.
+    /// Adds a zoom for each group of clicks in the visible parts.
     pub fn zoom_to_clicks(&mut self, ev: &Events, secs: f64) {
         let mut v: Vec<Zoom> = vec![];
         let clicks = ev.clicks.iter().filter(|c| c.button == 0).map(|c| (c.t as f64, false));
@@ -228,7 +233,7 @@ impl Project {
                 _ => v.push(Zoom { a, b, level: 1.8, ..Default::default() }),
             }
         }
-        v.retain(|z| z.b - z.a > 0.8 && !self.zooms.iter().any(|o| o.a < z.b && z.a < o.b));
+        v.retain(|z| z.b - z.a > 0.8 && self.shows(z) && !self.zooms.iter().any(|o| o.a < z.b && z.a < o.b));
         self.zooms.extend(v);
         self.zooms.sort_by(|a, b| a.a.total_cmp(&b.a));
     }

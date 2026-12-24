@@ -69,7 +69,7 @@ fn signature(row: &[u8]) -> Row {
 
 /// The difference of two rows. A block with other content counts only up to a limit, because
 /// a scroll bar or an animation changes some blocks.
-fn diff(a: &Row, b: &Row) -> u32 {
+fn diff(a: &[u8], b: &[u8]) -> u32 {
     a.iter().zip(b).map(|(a, b)| (a.abs_diff(*b) as u32).min(24)).sum()
 }
 fn equal(a: &Row, b: &Row) -> bool {
@@ -100,6 +100,8 @@ struct Shift {
     head: usize,
     foot: usize,
     cost: f32,
+    /// Nearly all rows are equal.
+    sure: bool,
 }
 
 enum Found {
@@ -141,26 +143,34 @@ fn find(a: &Pic, b: &Pic, guess: i64) -> Found {
     // Short movements and a constant speed are more probable.
     let rare = |by: i64| 0.25 * by.unsigned_abs() as f32 / h as f32 + 0.15 * (by - guess).unsigned_abs() as f32 / h as f32;
     let max = (size - size / 9) as i64;
-    let mut list = rows.lowest(-max, max);
+    let mut list = rows.lowest(-max, max, false);
     list.sort_by(|a, b| (a.0 + rare(a.1)).total_cmp(&(b.0 + rare(b.1))));
     // Some of the most probable movements and the ones with the smallest difference.
     let mut rest = list.split_off(list.len().min(8));
     rest.sort_by(|a, b| a.0.total_cmp(&b.0));
-    list.extend(rest.into_iter().take(12));
+    list.extend(rest.into_iter().take(14));
+    // A mark below the pointer changes the brightness of its rows, but not their contrast.
+    let mut other = rows.lowest(-max, max, true);
+    other.sort_by(|a, b| (a.0 + 0.1 * rare(a.1)).total_cmp(&(b.0 + 0.1 * rare(b.1))));
+    other.retain(|m| list.iter().all(|l| l.1 != m.1));
+    list.extend(other.into_iter().take(10));
 
     // The order of the movements comes from the exact pixels. Numbers in a list of similar items
     // are only a small part of a row, thus the mean values do not show them.
-    let test = |list: Vec<(f32, i64)>, part: usize| {
-        let m = list.into_iter().filter_map(|(cost, by)| Match::new(a, b, by, cost, (t, e), &xs, part));
-        let mut v: Vec<(f32, Match)> = m.map(|m| (m.wrong + 0.05 * rare(m.by) + 0.01 * m.cost, m)).collect();
+    let test = |list: Vec<(f32, i64)>, step: usize| {
+        let m = list.into_iter().filter_map(|(cost, by)| Match::new(a, b, by, cost, (t, e), &xs, step));
+        // The correct movement has many equal rows and not many wrong ones.
+        let points = |m: &Match| (m.bad as f32 * 2.5 - m.good.len() as f32) * step as f32 / size as f32 + 0.05 * m.soft;
+        let mut v: Vec<(f32, Match)> = m.map(|m| (points(&m) + 0.05 * rare(m.by) + 0.01 * m.cost, m)).collect();
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
         v
     };
+    let half = |m: &Match| m.by.unsigned_abs() as usize * 2 < size;
     // Some of the rows are sufficient to find the best ones.
     let mut found = vec![];
-    for (_, m) in test(list, 5).into_iter().take(6) {
+    for (_, m) in test(list, 5).into_iter().take(12) {
         found.extend(test(vec![(m.cost, m.by)], 1));
-        if found.last().is_some_and(|m| m.1.wrong == 0.0) {
+        if found.last().is_some_and(|m| m.1.bad == 0 && half(&m.1)) {
             break;
         }
     }
@@ -168,99 +178,87 @@ fn find(a: &Pic, b: &Pic, guess: i64) -> Found {
     if found.first().is_some_and(|m| m.1.by == 0) {
         return Found::Same;
     }
-    // Animations and marks below the pointer make a difference in some places. In content that
-    // repeats, a wrong movement has a difference in most of the items.
-    let period = std::cell::OnceCell::new();
-    let fits = |m: &Match| {
+    let certain = |m: &Match| {
         let common = size - m.by.unsigned_abs() as usize;
-        if m.by == 0 || m.wrong < 0.005 && common > size / 2 {
-            return m.by != 0;
-        }
-        // The complete width can show the items when only their numbers changed.
-        let all = vec![true; columns.len()];
-        let look = |c: &[bool]| Rows::new(a, a, t, e, c).and_then(|r| r.period(a, t, c));
-        let both = || match (look(&columns), look(&all)) {
-            // Numbers can also repeat after some items.
-            (Some(p), Some(q)) if p.max(q) % p.min(q) < 3 => Some(p.min(q)),
-            (p, q) => p.max(q),
-        };
-        match *period.get_or_init(both) {
-            Some(k) if m.wrong < 0.005 => common * 3 > k * 4,
-            Some(k) => m.places * k * 5 < common * 2,
-            None => true,
-        }
+        // An animation or a mark below the pointer is only in some places. In content that
+        // repeats, a wrong movement has a difference in most of the items.
+        // When a list moves by complete items, only its numbers change. Then few edges are left.
+        let least = if m.bad == 0 && common * 10 > size * 4 { 200 } else { 1200 };
+        let clean = m.places <= 2 + common / 200 && if half(m) { m.bad < m.good.len() } else { m.sure() && (m.edges >= least || m.good.len() >= 100) };
+        m.by != 0 && (m.bad * 200 < m.good.len() && half(m) || clean && m.proves(a, b, &rows, t, &xs))
     };
-    match found.iter().find(|m| fits(&m.1)) {
-        Some((_, m)) => Found::Shift(Shift { by: m.by, head, foot, cost: m.cost }),
-        None => Found::None,
-    }
+    let Some((_, m)) = found.iter().find(|m| certain(&m.1)) else { return Found::None };
+    // In a soft picture, also the next positions are similar.
+    let near = if m.bad > 0 { test((-4..=4).map(|d| (m.cost, m.by + d)).collect(), 1) } else { vec![] };
+    let m = near.first().map(|n| &n.1).filter(|n| certain(n)).unwrap_or(m);
+    Found::Shift(Shift { by: m.by, head, foot, cost: m.cost, sure: m.sure() })
 }
 
-/// The values of the rows between a fixed start and a fixed end of two pictures. Blocks that do
-/// not move have no values.
+/// The values of the rows between a fixed start and a fixed end of two pictures. They contain only
+/// the columns that move.
 struct Rows {
     a: Vec<Row>,
     b: Vec<Row>,
     /// Rows with content. Empty rows fit to all others, thus they count less.
     info: Vec<bool>,
-    /// The number of values for each row.
-    count: f32,
 }
 
 impl Rows {
     /// Returns `None` if no part moves.
     fn new(a: &Pic, b: &Pic, t: usize, e: usize, columns: &[bool]) -> Option<Rows> {
-        let mut on = [false; BLOCKS];
-        for (i, _) in columns.iter().enumerate().filter(|c| *c.1) {
-            on[((1 + i * column_step(a.w)) * BLOCKS / a.w).min(BLOCKS - 1)] = true;
+        let step = column_step(a.w);
+        let moves = |x: usize| columns[(x.max(1) - 1).min((columns.len() - 1) * step) / step];
+        let xs: Vec<usize> = (0..a.w).filter(|x| moves(*x)).collect();
+        let mut row = vec![0; xs.len() * 4];
+        let mut part = |p: &Pic| -> Vec<Row> {
+            if xs.len() == p.w {
+                return p.sig[t..e].to_vec();
+            }
+            let one = |y: usize| {
+                let px = p.rows(y, y + 1);
+                row.as_chunks_mut::<4>().0.iter_mut().zip(&xs).for_each(|(q, x)| q.copy_from_slice(&px[x * 4..x * 4 + 4]));
+                signature(&row)
+            };
+            (t..e).map(one).collect()
+        };
+        if xs.is_empty() {
+            return None;
         }
-        let n = on.iter().filter(|b| **b).count();
-        let part = |p: &Pic| p.sig[t..e].iter().map(|s| std::array::from_fn(|i| if on[i % BLOCKS] { s[i] } else { 0 })).collect::<Vec<Row>>();
         let (a, b) = (part(a), part(b));
-        let content = |y: usize| a[y][BLOCKS..].iter().any(|v| *v > 1) || y > 0 && diff(&a[y], &a[y - 1]) as usize > n / 4;
+        let content = |y: usize| a[y][BLOCKS..].iter().any(|v| *v > 1) || y > 0 && diff(&a[y], &a[y - 1]) as usize > BLOCKS / 4;
         let info = (0..a.len()).map(content).collect();
-        (n > 0).then_some(Rows { a, b, info, count: n as f32 * 2.0 })
+        Some(Rows { a, b, info })
     }
 
-    /// The mean difference for a movement. `None` means that the common part is too small.
-    fn cost(&self, by: i64, step: usize) -> Option<f32> {
+    /// The mean difference for a movement, or with `contrast` only the difference of the contrast.
+    /// `None` means that the common part is too small.
+    fn cost(&self, by: i64, step: usize, contrast: bool) -> Option<f32> {
         let size = self.a.len();
         let (from, to) = ((-by).max(0) as usize, (size as i64).min(size as i64 - by).max(0) as usize);
         if to < from + 16.max(size / 9) {
             return None;
         }
+        // An animation or a mark below the pointer must not be more important than the other rows.
+        let most = LARGEST * 1.5 * SIG as f32;
+        let skip = if contrast { BLOCKS } else { 0 };
         let (mut sum, mut n, mut hits) = (0.0f32, 0.0f32, 0);
         for y in (from..to).step_by(step) {
             let o = (y as i64 + by) as usize;
             let k = if self.info[o] { 1.0 } else { 0.06 };
-            sum += diff(&self.a[o], &self.b[y]) as f32 * k;
+            sum += (diff(&self.a[o][skip..], &self.b[y][skip..]) as f32).min(most) * k;
             n += k;
             hits += self.info[o] as usize;
         }
-        (hits * step >= 3).then(|| sum / n / self.count)
+        (hits * step >= 3).then(|| sum / n / SIG as f32)
     }
 
     /// The movements with a smaller difference than the ones next to them.
-    fn lowest(&self, min: i64, max: i64) -> Vec<(f32, i64)> {
+    fn lowest(&self, min: i64, max: i64, contrast: bool) -> Vec<(f32, i64)> {
         let step = (self.a.len() / 160).max(1);
-        let all: Vec<f32> = (min..=max).map(|by| self.cost(by, step).unwrap_or(f32::MAX)).collect();
+        let all: Vec<f32> = (min..=max).map(|by| self.cost(by, step, contrast).unwrap_or(f32::MAX)).collect();
         let low = |i: usize| all[i] < LARGEST * 1.5 && (i == 0 || all[i - 1] >= all[i]) && (i + 1 == all.len() || all[i + 1] >= all[i]);
-        let exact = |i: usize| Some((self.cost(min + i as i64, 1).filter(|c| *c < LARGEST)?, min + i as i64));
+        let exact = |i: usize| Some((self.cost(min + i as i64, 1, contrast).filter(|c| *c < LARGEST)?, min + i as i64));
         (0..all.len()).filter(|i| low(*i)).filter_map(exact).collect()
-    }
-
-    /// The height of the items in a list of similar items. `a` is the picture for both sides.
-    fn period(&self, a: &Pic, t: usize, columns: &[bool]) -> Option<usize> {
-        let size = self.a.len();
-        let mut list = self.lowest(12, (size - size / 9) as i64);
-        let xs = selected(columns, a.w);
-        list.retain(|m| Match::new(a, a, m.1, m.0, (t, t + size), &xs, 3).is_some());
-        // Lines inside an item can also be similar, but the difference is larger. A comparison of
-        // less than the half of the rows is not exact.
-        let half = list.iter().filter(|m| m.1 as usize * 2 <= size).count();
-        list.truncate(if half > 0 { half } else { list.len() });
-        let best = list.iter().map(|m| m.0).fold(f32::MAX, f32::min);
-        list.iter().find(|m| m.0 <= best * 2.0 + 0.05).map(|m| m.1 as usize)
     }
 }
 
@@ -268,43 +266,113 @@ impl Rows {
 struct Match {
     by: i64,
     cost: f32,
-    /// The part of the rows with other content than expected, 0 to 1.
-    wrong: f32,
+    /// The number of rows with other content than expected.
+    bad: usize,
     /// The number of separate places with such rows.
     places: usize,
+    /// The mean difference of the pixels in the other rows. It is zero in a still picture.
+    soft: f32,
+    /// The number of equal edges, about 1000 for a line of text.
+    edges: usize,
+    /// The rows of the second picture that have content and are equal in the two pictures.
+    good: Vec<usize>,
 }
 
 impl Match {
-    /// Compares the pixels at `xs` in one of `part` rows. `None` means that the movement is not
+    /// Compares the pixels at `xs` in one of `step` rows. `None` means that the movement is not
     /// possible.
-    fn new(a: &Pic, b: &Pic, by: i64, cost: f32, (t, e): (usize, usize), xs: &[usize], part: usize) -> Option<Match> {
+    fn new(a: &Pic, b: &Pic, by: i64, cost: f32, (t, e): (usize, usize), xs: &[usize], step: usize) -> Option<Match> {
         let from = (t as i64).max(t as i64 - by) as usize;
         let to = (e as i64).min(e as i64 - by) as usize;
         // Edges with equal and other pixels, and rows with content and wrong rows.
-        let (mut n, mut bad, mut rows, mut wrong) = (0u32, 0u32, 0u32, 0u32);
+        let (mut n, mut bad, mut wrong) = (0u32, 0u32, 0u32);
+        let mut good = vec![];
         let (mut places, mut last) = (0, None);
-        for y in (from..to).step_by(((e - t) / 800).max(1) * part) {
+        let (mut soft, mut still) = (0u32, 1u32);
+        for y in (from..to).step_by(((e - t) / 800).max(1) * step) {
             let o = (y as i64 + by) as usize;
             let (p, q) = (a.rows(o, o + 1), b.rows(y, y + 1));
-            let (mut some, mut other) = (0, 0);
+            let (mut some, mut other, mut sum) = (0, 0, 0u32);
             for x in xs {
                 let (edge, same) = compare(p, q, *x);
+                sum += p[x * 4 + 1].abs_diff(q[x * 4 + 1]) as u32;
                 n += edge as u32;
                 bad += (edge && !same) as u32;
-                some += (edge || !same) as u32;
+                some += edge as u32;
                 other += !same as u32;
             }
-            rows += (some > 0) as u32;
             if other > 0 {
                 wrong += 1;
                 places += last.is_none_or(|l| y > l + 8) as usize;
                 last = Some(y);
+                continue;
+            }
+            soft += sum;
+            still += xs.len() as u32;
+            if some > 0 {
+                good.push(y);
             }
         }
         let near = (to - from) * 2 > e - t;
-        let enough = |least: u32| n >= least / part as u32;
-        let possible = if wrong == 0 { near || enough(24) } else { enough(60) && bad * 3 < n };
-        possible.then(|| Match { by, cost, wrong: wrong as f32 / rows.max(1) as f32, places })
+        let enough = |least: u32| n - bad >= least / step as u32;
+        let possible = if wrong == 0 { near || enough(24) } else { enough(60) && good.len() * 3 > wrong as usize };
+        possible.then(|| Match { by, cost, bad: wrong as usize, places, edges: (n - bad) as usize * column_step(a.w), soft: soft as f32 / still as f32, good })
+    }
+
+    fn sure(&self) -> bool {
+        self.bad * 8 < self.good.len()
+    }
+
+    /// Tells if the equal rows prove the movement. This is not so if they also fit to another
+    /// place of the same picture. Examples are the frames in a list of similar items, vertical
+    /// lines, and empty space.
+    fn proves(&self, a: &Pic, b: &Pic, all: &Rows, t: usize, xs: &[usize]) -> bool {
+        let most = |p: &Row, q: &Row| p.iter().zip(q).fold(0, |m, (a, b)| m.max(a.abs_diff(*b)));
+        // A row that is equal to the rows next to it, for example with vertical lines, says nothing.
+        let other = |y: usize, z: usize| z < all.b.len() && most(&all.b[y], &all.b[z]) > 0;
+        let good = self.good.iter().map(|y| y - t).filter(|y| other(*y, y.wrapping_sub(1)) || other(*y, y + 1));
+        let good: Vec<i64> = good.map(|y| y as i64).collect();
+        let every = (good.len() / 120).max(1);
+        let rows: Vec<i64> = good.into_iter().step_by(every).collect();
+        let max = all.a.len() as i64;
+        // Without a wrong row, a smaller proof is sufficient. `part` is the smallest part of the
+        // rows that the other place must have. `least` and `low` are the number and the share of the
+        // different rows.
+        let common = max - self.by.abs();
+        let part = if self.bad == 0 && common * 10 > max * 3 { 2 } else { 5 };
+        let (least, low) = if self.bad == 0 && common * 10 > max * 4 { (3, 0.03) } else { (8, 0.06) };
+        let sum = (self.bad + self.good.len()) as f32;
+        let fits = |by: i64, d: i64, other: &dyn Fn(usize, usize) -> bool| {
+            let (mut n, mut wrong, mut places, mut last, mut end) = (0, 0, 0, i64::MIN / 2, (i64::MAX, 0));
+            for y in rows.iter().map(|y| y + by).filter(|y| (0..max).contains(&(y + d))) {
+                n += 1;
+                end = (end.0.min(y), y);
+                if other(y as usize, (y + d) as usize) {
+                    wrong += 1;
+                    places += (y > last + 8 + every as i64) as usize;
+                    last = y;
+                }
+            }
+            if n * part < rows.len() {
+                return false;
+            }
+            let share = wrong as f32 / n as f32;
+            // The items of a list have some equal rows and some different ones. A wrong movement
+            // has a difference in most of the items, but an animation or a mark below the pointer
+            // is only in some places.
+            let places = places as f32 * (max - self.by.abs()) as f32 / (end.1 - end.0 + 1) as f32;
+            let alike = share < 0.5 && self.bad as f32 > sum * share * 0.35 && self.places as f32 > places * 0.4;
+            wrong * every < least || share < low || alike
+        };
+        // The short values are quick. Only the pixels show a difference in a fine pattern.
+        let place = |p: &Pic, rows: &[Row], by: i64, d: i64| {
+            let pixels = |y: usize, z: usize| {
+                let (q, r) = (p.rows(y + t, y + t + 1), p.rows(z + t, z + t + 1));
+                xs.iter().any(|x| !compare(q, r, *x).1)
+            };
+            fits(by, d, &|y, z| most(&rows[y], &rows[z]) > 2) && fits(by, d, &pixels)
+        };
+        !(1..max).flat_map(|d| [d, -d]).any(|d| place(b, &all.b, 0, d) || place(a, &all.a, self.by, d))
     }
 }
 
@@ -410,12 +478,12 @@ impl Stitch {
                 let b2 = Pic::new(h, w, transpose(w, h, &b.px));
                 let x = find(&a2, &b2, 0);
                 match (v, x) {
-                    (Found::Shift(v), Found::Shift(x)) if x.cost < v.cost => self.begin(Axis::Horizontal, a2, b2, x),
+                    (Found::Shift(v), Found::Shift(x)) if x.sure && (!v.sure || x.cost < v.cost) => self.begin(Axis::Horizontal, a2, b2, x),
                     (Found::Shift(v), _) => {
                         let a = std::mem::replace(&mut self.last, Pic { w, h, px: vec![], sig: vec![] });
                         self.begin(Axis::Vertical, a, b, v)
                     }
-                    (_, Found::Shift(x)) => self.begin(Axis::Horizontal, a2, b2, x),
+                    (_, Found::Shift(x)) if x.sure => self.begin(Axis::Horizontal, a2, b2, x),
                     _ => Step::Lost,
                 }
             }
@@ -710,7 +778,7 @@ mod tests {
         let (w, h) = (900, 700);
         for row in [36, 62] {
             let p = items(w, 9000 / row, row);
-            for jump in [40, 62, 250, 270, 310, 372, 500] {
+            for jump in [40, 62, 250, 270, 310, 372] {
                 let shot = |y: usize| bar(view(&p, w, y, h, 0, 0), w, h, y / 14);
                 let mut s = Stitch::new(w as u32, h as u32, shot(20));
                 let mut y = 20;
@@ -722,6 +790,13 @@ mod tests {
                 assert_eq!(i.h as usize, y - 20 + h, "row {row}, jump {jump}");
                 let part = |v: &[u8]| v.chunks(w * 4).flat_map(|r| r[..(w - 16) * 4].to_vec()).collect::<Vec<u8>>();
                 assert!(part(&i.px) == part(&p[20 * w * 4..(y + h) * w * 4]), "row {row}, jump {jump}");
+            }
+            // With a small common part, only the numbers of a few items could prove the movement.
+            // Then the result is exact, or the picture is not used.
+            let mut s = Stitch::new(w as u32, h as u32, view(&p, w, 20, h, 0, 0));
+            match s.push(view(&p, w, 520, h, 0, 0)) {
+                Step::Moved => assert_eq!(s.size(), (900, 1200), "row {row}"),
+                step => assert_eq!(step, Step::Lost, "row {row}"),
             }
             // Without a common part, the result is not a guess.
             for jump in [690, 744, 2480] {

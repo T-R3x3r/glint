@@ -5,7 +5,7 @@ use crate::history::{self, Entry, Media};
 use crate::ui::window::{self, Event, Opts, View, Win};
 use crate::ui::*;
 use crate::{annotate, app, clipboard, files, pin, quick, studio, toast, util};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 const PAD: f32 = 36.0;
@@ -44,14 +44,19 @@ fn apply(e: Entry, file: String, copied: bool) {
     if file == e.file {
         return;
     }
-    let to = util::unique_path(&e.dir().join(&file));
+    // A change from small to capital letters gives the same file for Windows.
+    let free = |old: &Path, new: PathBuf| {
+        let same = new.to_string_lossy().to_lowercase() == old.to_string_lossy().to_lowercase();
+        if same { new } else { util::unique_path(&new) }
+    };
+    let to = free(&e.path(), e.dir().join(&file));
     let from = e.path();
     if let Err(m) = std::fs::rename(&from, &to) {
         return toast::error("The name could not be changed", &m.to_string());
     }
     e.file = to.file_name().unwrap_or_default().to_string_lossy().to_string();
     if let Some(old) = e.saved.clone().filter(|p| p.exists()) {
-        let new = util::unique_path(&old.with_file_name(&e.file));
+        let new = free(&old, old.with_file_name(&e.file));
         if std::fs::rename(&old, &new).is_ok() {
             e.saved = Some(new);
         }

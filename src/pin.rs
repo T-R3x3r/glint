@@ -4,7 +4,7 @@ use crate::gfx::*;
 use crate::history;
 use crate::ui::window::{self, Opts, View, Win};
 use crate::ui::*;
-use crate::{annotate, app, clipboard, files, settings, shot, toast, util};
+use crate::{annotate, app, clipboard, files, quick, settings, shot, toast, util};
 use std::path::{Path, PathBuf};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -65,6 +65,14 @@ pub fn renamed(old: &Path, new: &Path) {
         });
     });
 }
+/// The pins of a changed capture continue to show the old picture. Thus they no longer belong to it.
+pub fn separate(path: &Path) {
+    each(|w| {
+        w.with::<Pin, _>(|p| {
+            p.path.take_if(|p| p == path);
+        });
+    });
+}
 fn each(f: impl Fn(&Win)) {
     for w in window::all().iter().filter(|w| w.is::<Pin>()) {
         f(w);
@@ -114,7 +122,11 @@ impl Pin {
     }
     fn save(&self) -> Result<PathBuf, String> {
         if let Some(mut e) = self.path.as_ref().and_then(|p| history::of_file(p)) {
-            return shot::save_copy(&mut e);
+            let r = shot::save_copy(&mut e);
+            if r.is_ok() {
+                app::defer(move || quick::saved(&e));
+            }
+            return r;
         }
         let p = util::unique_path(&settings::get().export_path().join(format!("{}.png", shot::next_name("", ""))));
         files::save(&self.img, &p).map(|_| p)

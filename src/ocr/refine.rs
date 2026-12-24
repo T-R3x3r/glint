@@ -9,7 +9,7 @@ use super::Word;
 use crate::gfx::{Image, Rect};
 
 /// Letters that have the same form in both cases.
-const SAME: &str = "cosvwxz";
+pub const SAME: &str = "cosvwxz";
 
 /// Stands for a percent sign or the number 96, if the picture of the word is not clear. The
 /// other texts of the picture then decide.
