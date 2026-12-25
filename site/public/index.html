@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Glint: Snipping Tool, if Microsoft actually tried</title>
-<meta name="description" content="Screenshots, screen recordings and an editor for both, in one 8 MB app for Windows. Press Print Screen, drag, and paste the result anywhere. Free and open source.">
+<meta name="description" content="Glint is a free screenshot and screen recording app for Windows with a built-in editor. Press Print Screen to get started.">
 <link rel="canonical" href="https://glint.simonwagenfuehrer.com/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://glint.simonwagenfuehrer.com/">
 <meta property="og:title" content="Snipping Tool, if Microsoft actually tried. That’s Glint.">
-<meta property="og:description" content="Screenshots, screen recordings and an editor for both, in one 8 MB app for Windows. Free and open source.">
+<meta property="og:description" content="A free screenshot and screen recording app for Windows with a built-in editor.">
 <meta property="og:image" content="https://glint.simonwagenfuehrer.com/social.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -38,7 +38,7 @@
       <a href="#record">Record</a>
       <a href="#share">Share</a>
       <a href="#compare">Compare</a>
-      <a href="#questions">Questions</a>
+      <a href="#questions">FAQ</a>
       <a href="/features">All features</a>
     </nav>
     <button class="btn quiet square" id="theme" aria-label="Switch between light and dark"><svg class="light-only"><use href="icons.svg#moon"/></svg><svg class="dark-only"><use href="icons.svg#sun"/></svg></button>
@@ -52,12 +52,12 @@
 <section class="hero wide" id="top">
   <h1>Snipping Tool, <span class="if">if Microsoft actually tried.</span> <span class="thats">That’s <img src="img/icon.svg" width="72" height="72" alt="">Glint.</span></h1>
   <div class="pitch">
-    <p>Screenshots, screen recordings and an editor for both. Press Print Screen, drag, and paste the result anywhere.</p>
+    <p>Take a screenshot or record your screen with the Print Screen key. Then edit it and paste it into any app.</p>
     <div class="row">
       <a class="btn accent big" href="https://github.com/T-R3x3r/glint/releases/latest/download/glint.exe"><svg><use href="icons.svg#download"/></svg>Download for Windows</a>
       <a class="btn big" href="https://github.com/T-R3x3r/glint"><svg><use href="icons.svg#github"/></svg>View on GitHub</a>
     </div>
-    <p class="small">Free and open source. 8 MB. Windows 11 and 10.</p>
+    <p class="small">Free and open source. Works on Windows 11 and Windows 10.</p>
   </div>
 </section>
 
@@ -71,15 +71,15 @@
       <div class="cards"></div>
       <svg class="ghost" viewBox="0 0 24 24" hidden><path d="M5 2.5v16.2l4.1-3.9 2.7 6.2 2.9-1.3-2.7-6 5.6-.5z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>
     </div>
-    <div class="tip"><span class="fine">Go ahead: drag across this desktop, or click a window.</span><span class="touch">Take a real screenshot of this desktop.</span><button class="btn" id="demo"><span class="fine">Do it for me</span><span class="touch">Capture</span></button></div>
+    <div class="tip"><span class="fine">Try it here. Drag to select an area, or click a window.</span><span class="touch">Try it here with a real screenshot.</span><button class="btn" id="demo"><span class="fine">Show me</span><span class="touch">Capture</span></button></div>
     <div class="toast" role="status" hidden></div>
   </div>
 </section>
 
 <section class="wide split tasks" id="light">
   <div>
-    <h2>You’ll forget it’s running</h2>
-    <p>Glint waits in the tray until you press a key. The overlay is on your screen 15 to 40 milliseconds later. In between, there is next to nothing to see in Task Manager.</p>
+    <h2>Light on your PC</h2>
+    <p>Glint uses less than 5 MB of memory while it waits in the system tray. When you press Print Screen, it’s ready to capture in 15 to 40 milliseconds.</p>
   </div>
   <div class="win" role="img" aria-label="Glint in the background: 0 percent CPU, 1.7 megabytes for the tray process, less than 3 megabytes in use for the part that opens captures, no network traffic.">
     <div class="cap"><img src="img/icon.svg" width="16" height="16" alt="">Processes<i></i></div>
@@ -94,15 +94,15 @@
 <section class="band" id="capture">
   <div class="wide">
     <div class="head">
-      <h2>One key, every kind of capture</h2>
-      <p>Print Screen opens the All-In-One bar. Pick a mode there, or give each one its own shortcut.</p>
+      <h2>Choose how you capture</h2>
+      <p>Press Print Screen to open the capture bar, and then select a mode. You can also set up a keyboard shortcut for each one.</p>
     </div>
     <div class="modes">
       <div class="list" role="tablist" aria-label="Capture modes" aria-orientation="vertical">
-        <button role="tab" id="t-area" aria-controls="p-area" aria-selected="true"><svg><use href="icons.svg#area"/></svg><span><b>Area</b>Crosshair, magnifier and exact pixels. Edges snap to windows.</span></button>
-        <button role="tab" id="t-window" aria-controls="p-window" aria-selected="false" tabindex="-1"><svg><use href="icons.svg#window"/></svg><span><b>Window</b>Round corners and a soft shadow, even if another window is in front.</span></button>
-        <button role="tab" id="t-scroll" aria-controls="p-scroll" aria-selected="false" tabindex="-1"><svg><use href="icons.svg#scroll"/></svg><span><b>Scrolling</b>The whole page in one picture. Fixed headers appear only once.</span></button>
-        <button role="tab" id="t-record" aria-controls="p-record" aria-selected="false" tabindex="-1"><svg><use href="icons.svg#record"/></svg><span><b>Recording</b>MP4 or GIF, with sound, camera, clicks and keystrokes.</span></button>
+        <button role="tab" id="t-area" aria-controls="p-area" aria-selected="true"><svg><use href="icons.svg#area"/></svg><span><b>Area</b>Drag to select any part of your screen. The selection snaps to the edges of your windows.</span></button>
+        <button role="tab" id="t-window" aria-controls="p-window" aria-selected="false" tabindex="-1"><svg><use href="icons.svg#window"/></svg><span><b>Window</b>Capture a whole window with one click, even if another window covers it.</span></button>
+        <button role="tab" id="t-scroll" aria-controls="p-scroll" aria-selected="false" tabindex="-1"><svg><use href="icons.svg#scroll"/></svg><span><b>Scrolling</b>Capture a long page or chat in a single image.</span></button>
+        <button role="tab" id="t-record" aria-controls="p-record" aria-selected="false" tabindex="-1"><svg><use href="icons.svg#record"/></svg><span><b>Recording</b>Record your screen as a video or a GIF.</span></button>
       </div>
       <div class="panes">
         <div role="tabpanel" id="p-area" aria-labelledby="t-area"><img src="img/area.webp" width="1920" height="1080" loading="lazy" alt="The All-In-One bar under a selected chart, with buttons for area, fullscreen, window, scrolling, timer, text and recording."></div>
@@ -117,21 +117,21 @@
 <section class="wide split cards-sec">
   <img class="shot" src="img/cards.webp" width="1080" height="920" loading="lazy" alt="Three captures as cards at the edge of the screen. One of them shows the buttons Copy, Save, Edit, Pin and Share.">
   <div>
-    <h2>It stays in the corner until you need it</h2>
-    <p>Every capture is in the clipboard at once, and also becomes a small card. What happens next is up to you.</p>
+    <h2>Your capture is ready to use</h2>
+    <p>Glint copies every capture to your clipboard, so you can paste it right away. It also shows a small card in the corner of your screen.</p>
     <ul class="points">
-      <li><svg><use href="icons.svg#drag"/></svg><span><b>Drag it</b> into a chat, a mail or a folder.</span></li>
-      <li><svg><use href="icons.svg#pin"/></svg><span><b>Pin it</b> above all windows while you work from it.</span></li>
-      <li><svg><use href="icons.svg#edit"/></svg><span><b>Edit it</b> with one click, and change your mind later. Arrows stay arrows.</span></li>
-      <li><svg><use href="icons.svg#history"/></svg><span><b>Closed it too soon?</b> The history brings it back.</span></li>
+      <li><svg><use href="icons.svg#drag"/></svg><span><b>Drag the card</b> into an email or a chat to attach your capture.</span></li>
+      <li><svg><use href="icons.svg#pin"/></svg><span><b>Pin it</b> to keep it on top of your other windows while you work.</span></li>
+      <li><svg><use href="icons.svg#edit"/></svg><span><b>Edit it</b> with one click. You can come back and change your edits later.</span></li>
+      <li><svg><use href="icons.svg#history"/></svg><span><b>Find it in your history</b> if you closed the card too soon.</span></li>
     </ul>
   </div>
 </section>
 
 <section class="wide" id="edit">
   <div class="head">
-    <h2>Make your point, then make it look good</h2>
-    <p>Arrows, text, counters, a highlighter that snaps to lines, and blur that nobody can reverse. Then add a background, and it’s ready for the slide.</p>
+    <h2>Editing is built in</h2>
+    <p>Point out what matters with arrows and text, and hide personal details before you share. If it’s for a presentation, add a background.</p>
   </div>
   <div class="compare" id="slider">
     <img src="img/after.webp" width="2005" height="1384" loading="lazy" draggable="false" alt="The same screenshot after the edit: a box, an arrow with the words Friday peak, three counters, hidden names and a blue-green background.">
@@ -140,7 +140,7 @@
     <span class="grip" aria-hidden="true"></span>
   </div>
   <div class="tools">
-    <p>A box, an arrow, two words, three counters, no customer names and a background. <span class="fine">Try it here with the same tools.</span></p>
+    <p>Drag the slider to see the screenshot before and after editing. <span class="fine">You can also try the editor in your browser.</span></p>
     <button class="btn accent big" id="try"><svg><use href="icons.svg#edit"/></svg>Open the editor</button>
   </div>
 </section>
@@ -148,8 +148,8 @@
 <section class="band" id="record">
   <div class="wide">
     <div class="head">
-      <h2>Record once, skip the video editor</h2>
-      <p>Studio Mode zooms in on every click, smooths the cursor and shows your shortcuts. This clip came straight out of the Export button.</p>
+      <h2>Record your screen</h2>
+      <p>Studio Mode zooms in where you click and smooths out your mouse movements, so your recording is easy to follow. This video was made with Glint.</p>
     </div>
     <figure class="video">
       <video id="clip" src="img/recording.mp4" poster="img/recording-poster.webp" width="1920" height="1080" muted loop playsinline preload="none" aria-label="A screen recording of an order dashboard with automatic zooms on each click."></video>
@@ -158,10 +158,10 @@
     <div class="studio">
       <div class="win shot"><img class="dark-only" src="img/studio-dark.webp" width="1860" height="1290" loading="lazy" alt="The video editor with a preview, background options and a timeline with two zooms."><img class="light-only" src="img/studio-light.webp" width="1860" height="1290" loading="lazy" alt="The video editor with a preview, background options and a timeline with two zooms."></div>
       <dl>
-        <dt>Nothing is baked in</dt><dd>Screen, cursor, camera and both sounds stay separate until you export. Resize the cursor or move the camera afterwards.</dd>
-        <dt>Up to 120 frames per second</dt><dd>Your graphics card does the encoding, so your computer stays free for the thing you’re recording.</dd>
-        <dt>Safe while it runs</dt><dd>The recording goes to the disk while you make it. After a crash or a power cut, it’s back in your history.</dd>
-        <dt>GIF, if it must be</dt><dd>The editor tells you the file size before you export, so you can shrink it first.</dd>
+        <dt>Make changes after you record</dt><dd>Glint records your camera and cursor separately from the screen. You can still move or resize them when you edit the video.</dd>
+        <dt>Record at up to 120 frames per second</dt><dd>Your graphics card processes the video, so your PC stays responsive while you record.</dd>
+        <dt>Recover your recording</dt><dd>Glint saves your recording as you go. If your PC shuts down unexpectedly, you’ll find it in your history.</dd>
+        <dt>Check the size before you export</dt><dd>Save your recording as an MP4 or a GIF. The editor shows you the file size first, so you can make it smaller.</dd>
       </dl>
     </div>
   </div>
@@ -169,8 +169,8 @@
 
 <section class="wide ocr" id="text">
   <div class="head">
-    <h2>Copy the text out of anything</h2>
-    <p>Pictures, videos, error messages that refuse to be selected. Tables keep their columns, and all of it happens on your computer.</p>
+    <h2>Copy text from your screen</h2>
+    <p>Select an area to copy the text in it, even from an image or a video. Tables keep their columns when you paste them into Excel. Your PC does all the work, so nothing is uploaded.</p>
   </div>
   <div class="read">
     <div class="from"><img src="img/ocr.webp" width="1800" height="1000" loading="lazy" alt="A table in a dashboard, selected for text recognition."></div>
@@ -190,8 +190,8 @@
 
 <section class="wide split share" id="share">
   <div>
-    <h2>Share from your cloud, not ours</h2>
-    <p>Glint has no server and no account. Connect a cloud you already pay for: one click uploads the capture, and the link is in your clipboard. Edit the capture later, and the link stays the same.</p>
+    <h2>Share with your own cloud storage</h2>
+    <p>Connect the cloud storage you already use. When you select <b>Share</b>, Glint uploads your capture and copies the link for you. The link still works after you edit the capture.</p>
     <ul class="clouds">
       <li><img src="img/onedrive.png" width="28" height="28" alt="">OneDrive</li>
       <li><img src="img/dropbox.png" width="28" height="28" alt="">Dropbox</li>
@@ -199,7 +199,7 @@
       <li><img src="img/mega.png" width="28" height="28" alt="">MEGA</li>
       <li><img src="img/nextcloud.png" width="28" height="28" alt="">Nextcloud</li>
     </ul>
-    <p class="small">Google Drive needs your own free app key, and MEGA its free app MEGAcmd. <a href="https://github.com/T-R3x3r/glint/blob/main/docs/cloud-setup.md">How to connect each cloud</a></p>
+    <p class="small">Google Drive requires your own free app key. MEGA requires the free MEGAcmd app. <a href="https://github.com/T-R3x3r/glint/blob/main/docs/cloud-setup.md">Learn how to connect your cloud storage</a></p>
   </div>
   <div class="win shot"><img class="dark-only" src="img/cloud-dark.webp" width="1410" height="1050" loading="lazy" alt="The cloud settings with OneDrive and Dropbox connected."><img class="light-only" src="img/cloud-light.webp" width="1410" height="1050" loading="lazy" alt="The cloud settings with OneDrive and Dropbox connected."></div>
 </section>
@@ -207,12 +207,12 @@
 <section class="wide" id="native">
   <div class="split">
     <div>
-      <h2>It looks like it came with Windows</h2>
-      <p>Mica, Fluent icons, light and dark, and the accent color you chose for the rest of your PC. Pick one here and watch this page.</p>
+      <h2>At home on Windows 11</h2>
+      <p>Glint matches your Windows theme and accent color. Select a color to try it on this page.</p>
       <div class="swatches" role="radiogroup" aria-label="Accent color of this page">
         <button role="radio" aria-checked="true" data-accent="blue" aria-label="Blue"></button><button role="radio" aria-checked="false" data-accent="teal" aria-label="Teal"></button><button role="radio" aria-checked="false" data-accent="green" aria-label="Green"></button><button role="radio" aria-checked="false" data-accent="orange" aria-label="Orange"></button><button role="radio" aria-checked="false" data-accent="rose" aria-label="Rose"></button><button role="radio" aria-checked="false" data-accent="violet" aria-label="Violet"></button>
       </div>
-      <p class="small">In English, German, French and Spanish.</p>
+      <p class="small">Available in English, French, German, and Spanish.</p>
     </div>
     <div class="themes">
       <div class="win"><img src="img/annotate-light.webp" width="1821" height="1353" loading="lazy" alt="The Glint editor in the light theme."></div>
@@ -220,65 +220,66 @@
     </div>
   </div>
   <div class="keys">
-    <h3>Shortcuts, and you can change all of them</h3>
+    <h3>Keyboard shortcuts</h3>
     <dl>
-      <div><dt>All-In-One</dt><dd><kbd>PrtScn</kbd></dd></div>
-      <div><dt>Area</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>4</kbd></dd></div>
-      <div><dt>Full screen</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>3</kbd></dd></div>
+      <div><dt>Open the capture bar</dt><dd><kbd>PrtScn</kbd></dd></div>
+      <div><dt>Capture an area</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>4</kbd></dd></div>
+      <div><dt>Capture the full screen</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>3</kbd></dd></div>
       <div><dt>Copy text</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>2</kbd></dd></div>
-      <div><dt>Record the screen</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>5</kbd></dd></div>
-      <div><dt>Record, no questions asked</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>6</kbd></dd></div>
+      <div><dt>Record your screen</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>5</kbd></dd></div>
+      <div><dt>Record with your last settings</dt><dd><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>6</kbd></dd></div>
     </dl>
+    <p class="small">You can change these shortcuts in settings.</p>
   </div>
 </section>
 
 <section class="band" id="compare">
   <div class="wide">
-    <div class="head"><h2>Next to the Snipping Tool</h2><p>To be fair, it’s free too, and it’s already there.</p></div>
+    <div class="head"><h2>Compare Glint and Snipping Tool</h2><p>Snipping Tool comes with Windows and covers the basics. Here’s how the two apps compare.</p></div>
     <div class="scroll" tabindex="0" role="region" aria-label="Comparison table">
     <table class="versus">
       <thead><tr><td></td><th scope="col">Snipping Tool</th><th scope="col"><img src="img/icon.svg" width="20" height="20" alt="">Glint</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Area, window and full screen</th><td data-y>Yes</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Text recognition with tables</th><td data-y>Yes</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Screen recording with microphone</th><td data-y>Yes</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Recording as GIF</th><td>30 seconds</td><td data-y>Any length</td></tr>
+        <tr><th scope="row">Area, window, and full-screen capture</th><td data-y>Yes</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Copy text and tables</th><td data-y>Yes</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Screen recording with a microphone</th><td data-y>Yes</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Record a GIF</th><td>Up to 30 seconds</td><td data-y>Any length</td></tr>
         <tr><th scope="row">Scrolling capture</th><td data-n>No</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Automatic zooms and smooth cursor</th><td data-n>No</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Camera, clicks and keystrokes in the video</th><td data-n>No</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Counters, spotlight, blur and pixelate</th><td data-n>No</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Backgrounds, padding and shadow</th><td data-n>No</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Pin a capture above all windows</th><td data-n>No</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">A link from your own cloud</th><td data-n>No</td><td data-y>Yes</td></tr>
-        <tr><th scope="row">Code signature</th><td data-y>Yes</td><td data-n>Not yet</td></tr>
-        <tr><th scope="row">Already on your PC</th><td data-y>Yes</td><td data-n>No, but it’s 8 MB</td></tr>
+        <tr><th scope="row">Automatic zoom in recordings</th><td data-n>No</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Camera and keystrokes in recordings</th><td data-n>No</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Blur and numbered steps</th><td data-n>No</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Backgrounds for screenshots</th><td data-n>No</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Pin a capture on top of other windows</th><td data-n>No</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Share a link from your own cloud storage</th><td data-n>No</td><td data-y>Yes</td></tr>
+        <tr><th scope="row">Digitally signed</th><td data-y>Yes</td><td data-n>Not yet</td></tr>
+        <tr><th scope="row">Included with Windows</th><td data-y>Yes</td><td data-n>No</td></tr>
       </tbody>
     </table>
     </div>
-    <p class="small">From Microsoft’s documentation of the Snipping Tool in December 2026. “No” means that the documentation doesn’t mention the feature.</p>
-    <a class="btn big more" href="/features">See all features of Glint</a>
+    <p class="small">Based on Microsoft’s documentation for Snipping Tool in December 2026. “No” means the documentation doesn’t mention the feature.</p>
+    <a class="btn big more" href="/features">See all features</a>
   </div>
 </section>
 
 <section class="wide faq" id="questions">
-  <h2>Questions</h2>
+  <h2>Frequently asked questions</h2>
   <div>
-    <details><summary>Is it really free?</summary><p>Yes. Glint is open source under the MIT license. There is no paid version, no trial and no account.</p></details>
-    <details><summary>Why does Windows warn me at the first start?</summary><p>The file has no code signature yet, so Windows can show “Windows protected your PC”. Select <b>More info</b>, then <b>Run anyway</b>. If you’d rather not, read the source and build it yourself. That takes one command.</p></details>
-    <details><summary>Does it send anything anywhere?</summary><p>No. There’s no telemetry, no update check and no server. The only traffic starts when you connect a cloud, and then it goes to that cloud. For OneDrive and Dropbox, Glint asks you first and then downloads the open-source tool rclone.</p></details>
-    <details><summary>Can it take over the Print Screen key?</summary><p>Yes. The welcome window asks if Glint may use the key instead of the Snipping Tool. You can turn that off again, or pick any other shortcut.</p></details>
-    <details><summary>Does it run on Windows 10?</summary><p>Yes, on version 2004 and later. You need no administrator rights, because it installs for your user account only.</p></details>
-    <details><summary>How do I update or remove it?</summary><p>To update, download the new file and start it. Glint replaces the old version and keeps your settings and your history. To remove it, use <b>Installed apps</b> in the Windows settings, like for any other app.</p></details>
-    <details><summary>Is this made by Microsoft?</summary><p>No, and that’s rather the joke. Glint is an independent open-source project.</p></details>
+    <details><summary>Is Glint free?</summary><p>Yes. Glint is open source under the MIT license, and there’s no paid version.</p></details>
+    <details><summary>Why does Windows show a warning when I open Glint?</summary><p>Glint isn’t digitally signed yet, so you might see “Windows protected your PC” the first time you open it. To continue, select <b>More info</b>, and then select <b>Run anyway</b>. If you prefer, you can review the source code on GitHub and build Glint yourself.</p></details>
+    <details><summary>Does Glint collect my data?</summary><p>No. Your captures stay on your PC unless you upload them to your own cloud storage. Glint goes online only for the cloud storage you connect. To connect OneDrive or Dropbox, it uses an open-source tool called rclone and asks before downloading it.</p></details>
+    <details><summary>Can I open Glint with the Print Screen key?</summary><p>Yes. When you first open Glint, it asks if you want to use the Print Screen key for Glint instead of Snipping Tool. You can change this at any time in settings.</p></details>
+    <details><summary>Does Glint work on Windows 10?</summary><p>Yes. You’ll need Windows 10, version 2004 or later. You don’t need administrator rights to install Glint.</p></details>
+    <details><summary>How do I update or uninstall Glint?</summary><p>To update, download the latest version and open it. Glint keeps your settings and history. To uninstall, open <b>Settings</b> in Windows and go to <b>Apps</b> &gt; <b>Installed apps</b>.</p></details>
+    <details><summary>Is Glint made by Microsoft?</summary><p>No. Glint is an independent open-source project.</p></details>
   </div>
 </section>
 
 <section class="last">
   <img src="img/wallpaper.webp" width="2200" height="1238" loading="lazy" alt="">
   <div class="wide">
-    <h2>Give your Print Screen key a&nbsp;better&nbsp;job</h2>
+    <h2>Get started with&nbsp;Glint</h2>
     <a class="btn accent big" href="https://github.com/T-R3x3r/glint/releases/latest/download/glint.exe"><svg><use href="icons.svg#download"/></svg>Download for Windows</a>
-    <p class="small">Free and open source. 8 MB. Windows 11 and 10.</p>
+    <p class="small">Free and open source. Works on Windows 11 and Windows 10.</p>
   </div>
 </section>
 
@@ -293,7 +294,7 @@
     <a href="https://github.com/T-R3x3r/glint/blob/main/LICENSE">MIT license</a>
     <a href="https://simonwagenfuehrer.com">simonwagenfuehrer.com</a>
   </nav>
-  <p>Glint is an independent project. It is not made, endorsed or sponsored by Microsoft. Microsoft, Windows, Snipping Tool and OneDrive are trademarks of the Microsoft group of companies. The other cloud names and logos belong to their owners. This page uses no cookies and no tracking.</p>
+  <p>Glint is an independent project and isn’t affiliated with or endorsed by Microsoft. Microsoft, Windows, Excel, Snipping Tool, and OneDrive are trademarks of the Microsoft group of companies. All other trademarks belong to their owners. This website doesn’t use cookies or tracking.</p>
 </footer>
 
 <dialog class="win editor" id="editor" aria-label="Glint editor">

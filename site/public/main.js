@@ -155,7 +155,7 @@ async function capture(box) {
   card.classList.toggle("fill", ratio > .9 && ratio < 2.2);
   card.blob = blob;
   const leave = () => { card.classList.add("out"); setTimeout(() => card.remove(), still.matches ? 0 : 200); };
-  doCopy.onclick = () => copy(blob).then(() => { say("Copied. Paste it into any app."); leave(); }, () => say("This browser keeps the clipboard closed. Save works."));
+  doCopy.onclick = () => copy(blob).then(() => { say("Copied to your clipboard"); leave(); }, () => say("Your browser blocked the clipboard. Select Save instead."));
   doSave.onclick = () => { save(blob); leave(); };
   close.onclick = leave;
   pin.onclick = () => { stick(url, box); leave(); };
@@ -184,7 +184,7 @@ function stick(url, box) {
     pin.onpointerup = pin.onpointercancel = () => { pin.onpointermove = null; };
   });
   $(".pins").append(pin);
-  say("Pinned. Drag it around, double-click to close.");
+  say("Pinned. Drag to move it, or double-click to close it.");
 }
 
 let from = null;
@@ -363,7 +363,7 @@ $("#e-save").onclick = async () => { finishNote(); save(await png(sheet)); };
 $("#e-copy").onclick = (e) => {
   finishNote();
   const b = e.target, tell = (t) => { b.textContent = t; setTimeout(() => { b.textContent = "Copy"; }, 1800); };
-  copy(png(sheet)).then(() => tell("Copied"), () => tell("Not allowed here"));
+  copy(png(sheet)).then(() => tell("Copied"), () => tell("Your browser blocked the clipboard"));
 };
 $("#try").onclick = async () => {
   await desk.decode();

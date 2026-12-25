@@ -8,6 +8,9 @@ features (`features.html`). They have only files, no build step and no code on t
 | `public` | The files that the server sends |
 | `art` | The sources of the pictures and of the video, and the scripts that make them |
 
+The text follows the [Microsoft Writing Style Guide](https://learn.microsoft.com/en-us/style-guide/top-10-tips-style-voice):
+short sentences, a verb first, contractions, no jokes, and no chains of three things.
+
 Look at it on your computer, and publish it to Cloudflare (needs a sign-in with `wrangler login`):
 
 ```

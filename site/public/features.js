@@ -39,7 +39,7 @@ function search() {
     s.el.hidden = !some; count += some;
   }
   all.classList.toggle("searching", on);
-  found.textContent = !on ? "" : count ? `${count} ${count === 1 ? "feature" : "features"} for “${field.value.trim()}”` : `Nothing for “${field.value.trim()}”. Try another word.`;
+  found.textContent = !on ? "" : count ? `${count} ${count === 1 ? "feature" : "features"} for “${field.value.trim()}”` : `No results for “${field.value.trim()}”`;
   for (const a of links) a.classList.toggle("none", $(a.hash).hidden);
   mark(words);
 }
