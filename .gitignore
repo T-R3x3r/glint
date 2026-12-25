@@ -1,3 +1,5 @@
 target/
 *.pdb
 /scratch/
+.wrangler/
+site/art/wallpaper.png

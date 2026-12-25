@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "glint-site",
+  "compatibility_date": "2026-10-13",
+  // The site has only files and no code.
+  "assets": { "directory": "./public", "not_found_handling": "404-page" },
+  "routes": [{ "pattern": "glint.simonwagenfuehrer.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

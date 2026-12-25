@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- An invented shop application for the recording on the website. show(t) draws the state at the time t in seconds. -->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1280px; height: 800px; overflow: hidden; background: #fff; color: #1d2430; font: 14px "Segoe UI Variable Text", "Segoe UI"; }
+  .tb { height: 40px; background: #eef1f6; display: flex; align-items: center; padding-left: 14px; font-size: 12px; color: #38404d; }
+  .url { margin-left: 60px; width: 560px; height: 28px; border-radius: 14px; background: #fff; padding: 5px 14px; color: #5a6474; }
+  .cap { margin-left: auto; display: flex; } .cap i { width: 46px; text-align: center; font: 10px "Segoe Fluent Icons"; }
+  .side { position: absolute; left: 0; top: 40px; bottom: 0; width: 210px; background: #f7f8fb; border-right: 1px solid #e9ecf2; padding: 22px 16px; color: #5b6472; }
+  .side b { display: block; font-size: 17px; color: #141a24; margin-bottom: 20px; } .side p { padding: 9px 12px; border-radius: 8px; margin-bottom: 3px; }
+  .side .on { background: #e4ecff; color: #1f5bff; font-weight: 600; }
+  h1 { position: absolute; left: 240px; top: 62px; font: 600 27px "Segoe UI Variable Display", "Segoe UI"; letter-spacing: -.4px; }
+  .find { position: absolute; left: 950px; top: 64px; width: 300px; height: 36px; border-radius: 6px; border: 1px solid #dfe3ea; padding: 8px 12px 0 36px; color: #8a93a3; background: #fff; }
+  .find::before { content: "\E721"; font: 14px "Segoe Fluent Icons"; position: absolute; left: 12px; top: 10px; }
+  .find::after { content: ""; position: absolute; left: -1px; right: -1px; bottom: -1px; height: 2px; border-radius: 0 0 6px 6px; background: #1f5bff; opacity: var(--f, 0); }
+  .find span { color: #1d2430; } .find u { display: inline-block; width: 1px; height: 17px; background: #1d2430; vertical-align: -3px; margin-left: 1px; }
+  .chip { position: absolute; top: 122px; height: 34px; border-radius: 17px; border: 1px solid #dfe3ea; padding: 6px 16px; font-weight: 600; font-size: 13px; color: #5b6472; background: #fff; }
+  .chip.on { background: #1f5bff; border-color: #1f5bff; color: #fff; }
+  .head, .row { position: absolute; left: 240px; width: 1010px; height: 52px; display: grid; grid-template-columns: 90px 210px 270px 160px 1fr; align-items: center; padding: 0 14px; border-bottom: 1px solid #eef0f4; }
+  .head { top: 172px; height: 40px; color: #6c7686; font-size: 13px; } .row { background: #fff; }
+  .pill { justify-self: start; padding: 4px 11px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+  .Ready { background: #def5ea; color: #0d7f58; } .Roasting { background: #fff0d6; color: #a96300; } .Shipped { background: #e4ecff; color: #1f5bff; }
+  .panel { position: absolute; right: 0; top: 40px; bottom: 0; width: 390px; background: #fff; border-left: 1px solid #e6e9f0; box-shadow: -24px 0 60px #1d24301f; padding: 30px 28px; }
+  .panel h2 { font: 600 23px "Segoe UI Variable Display", "Segoe UI"; margin: 4px 0 14px; } .panel small { color: #6c7686; font-size: 13px; }
+  .line { display: flex; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid #eef0f4; } .line span { color: #6c7686; }
+  .steps { margin: 24px 0 26px; } .steps div { display: flex; gap: 12px; align-items: center; padding: 8px 0; color: #6c7686; }
+  .steps i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #cfd5df; display: grid; place-items: center; font: 11px "Segoe Fluent Icons"; color: #fff; }
+  .steps .ok { color: #1d2430; } .steps .ok i { background: #12996b; border-color: #12996b; }
+  .btn { height: 42px; border-radius: 6px; background: #1f5bff; color: #fff; font-weight: 600; display: grid; place-items: center; }
+  .toast { position: absolute; right: 78px; bottom: 60px; background: #1b1d23; color: #fff; border-radius: 8px; padding: 13px 20px; box-shadow: 0 12px 34px #0004; font-weight: 600; }
+</style>
+<div class="tb">Fernlight Coffee<div class="url">fernlight.example/orders</div><div class="cap"><i>&#xE921;</i><i>&#xE922;</i><i>&#xE8BB;</i></div></div>
+<div class="side"><b>Fernlight</b><p>Overview</p><p class="on">Orders</p><p>Products</p><p>Customers</p><p>Roasting plan</p><p>Reports</p><p>Settings</p></div>
+<h1>Orders</h1><div class="find" id="find"></div><div id="chips"></div>
+<div class="head"><span>Order</span><span>Customer</span><span>Blend</span><span>Total</span><span>Status</span></div>
+<div id="rows"></div>
+<div class="panel" id="panel"><small>Order #4820</small><h2>Tomas Eberle</h2><span class="pill" id="state"></span>
+  <div style="height:16px"></div><div class="line"><span>Ethiopia Guji, 500 g</span>€19.50</div><div class="line"><span>Grind</span>Whole bean</div><div class="line"><span>Pick-up</span>Today, 16:00</div>
+  <div class="steps"><div class="ok"><i>&#xE73E;</i>Paid</div><div class="ok"><i>&#xE73E;</i>Roasted this morning</div><div id="last"><i>&#xE73E;</i>Ready for pick-up</div></div>
+  <div class="btn" id="btn">Mark as ready</div></div>
+<div class="toast" id="toast">Tomas gets a message now</div>
+<script>
+  const $ = (id) => document.getElementById(id), clamp = (x) => Math.min(1, Math.max(0, x));
+  const ease = (t, a, d) => { const x = clamp((t - a) / d); return 1 - (1 - x) ** 3; };
+  const T = window.T = { chip: 1.6, find: 3.3, type: 3.9, row: 6.1, done: 8.2 };
+  const data = [["4823", "Priya Raman", "House espresso, 1 kg", "€31.00", "Ready"], ["4822", "Jonas Weil", "Colombia Huila, 250 g", "€11.20", "Shipped"], ["4821", "Mara Lindqvist", "House espresso, 2 kg", "€58.00", "Ready"],
+    ["4820", "Tomas Eberle", "Ethiopia Guji, 500 g", "€19.50", "Roasting"], ["4819", "Café Nordlys", "Filter blend, 10 kg", "€240.00", "Shipped"], ["4818", "Ines Duarte", "Ethiopia Guji, 1 kg", "€36.00", "Roasting"],
+    ["4817", "Oskar Lund", "Decaf, 500 g", "€17.80", "Roasting"], ["4816", "Hanna Brandt", "Colombia Huila, 1 kg", "€34.00", "Shipped"], ["4815", "Studio Aalto", "House espresso, 5 kg", "€139.00", "Roasting"], ["4814", "Leo Marchetti", "Filter blend, 1 kg", "€27.00", "Ready"]];
+  const chips = [["All", 64], ["Ready", 9], ["Roasting", 23], ["Shipped", 32]];
+  let x = 240;
+  for (const [n, c] of chips) { const e = document.createElement("div"); e.className = "chip"; e.textContent = `${n}  ${c}`; e.style.left = x + "px"; $("chips").append(e); x += e.offsetWidth + 10; }
+  for (const d of data) { const e = document.createElement("div"); e.className = "row"; e.innerHTML = `<b>#${d[0]}</b><span>${d[1]}</span><span>${d[2]}</span><span>${d[3]}</span><span class="pill ${d[4]}">${d[4]}</span>`; $("rows").append(e); }
+  const place = (test) => { let n = 0; return data.map((d) => test(d) ? n++ : -1); };
+  const all = place(() => true), roast = place((d) => d[4] === "Roasting"), guji = place((d) => d[4] === "Roasting" && d[2].includes("Guji"));
+  window.show = (t) => {
+    [...$("chips").children].forEach((e, i) => e.classList.toggle("on", i === (t < T.chip ? 0 : 2)));
+    const typed = "guji".slice(0, Math.max(0, Math.floor((t - T.type) / .16) + 1)), focus = ease(t, T.find, .2);
+    $("find").style.setProperty("--f", focus);
+    $("find").innerHTML = t < T.find ? "Search orders" : `<span>${typed}</span>${Math.floor(t * 1.9) % 2 ? "" : "<u></u>"}`;
+    const a = ease(t, T.chip, .45), b = ease(t, T.type + .55, .45);
+    [...$("rows").children].forEach((e, i) => {
+      const at = (v) => v[i] < 0 ? { y: all[i], o: 0 } : { y: v[i], o: 1 };
+      const p = at(all), q = at(roast), r = at(guji);
+      q.y = roast[i] < 0 ? p.y : q.y; r.y = guji[i] < 0 ? q.y : r.y;
+      const y = p.y + (q.y - p.y) * a + (r.y - q.y) * b, o = p.o + (q.o - p.o) * Math.min(1, a * 1.6) + (r.o - q.o) * Math.min(1, b * 1.6);
+      e.style.top = 212 + y * 52 + "px"; e.style.opacity = o; e.style.zIndex = o > .5 ? 1 : 0;
+      e.style.background = i === 3 && t > T.row - .45 ? "#f1f5ff" : "#fff";
+    });
+    const p = ease(t, T.row, .5), ok = t >= T.done;
+    $("panel").style.transform = `translateX(${(1 - p) * 440}px)`; $("panel").style.zIndex = 5; $("panel").style.visibility = p ? "visible" : "hidden";
+    $("state").className = "pill " + (ok ? "Ready" : "Roasting"); $("state").textContent = ok ? "Ready" : "Roasting"; $("last").className = ok ? "ok" : "";
+    $("btn").textContent = ok ? "Done" : "Mark as ready"; $("btn").style.background = ok ? "#12996b" : t > T.done - .6 ? "#164fe6" : "#1f5bff"; $("btn").style.transform = `scale(${1 - .03 * clamp(1 - Math.abs(t - T.done) / .09)})`;
+    const s = [...$("rows").children][3].lastElementChild; s.className = "pill " + (ok ? "Ready" : "Roasting"); s.textContent = ok ? "Ready" : "Roasting";
+    const m = ease(t, T.done + .25, .4); $("toast").style.cssText = `z-index:9;opacity:${m};transform:translateY(${(1 - m) * 24}px)`;
+  };
+  show(+(new URLSearchParams(location.search).get("t") ?? 0));
+</script>
