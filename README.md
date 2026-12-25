@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/icon/app.png" width="96" alt=""></p>
 <h1 align="center">Glint</h1>
 <p align="center">Screenshots and screen recording for Windows. Native, fast and yours.</p>
-<p align="center"><a href="https://glint.simonwagenfuehrer.com">Website</a> · <a href="https://github.com/T-R3x3r/glint/releases/latest/download/glint.exe">Download</a></p>
+<p align="center"><a href="https://glint.simonwagenfuehrer.com">Website</a> · <a href="https://glint.simonwagenfuehrer.com/features">All features</a> · <a href="https://github.com/T-R3x3r/glint/releases/latest/download/glint.exe">Download</a></p>
 
 <p align="center"><img src="docs/demo.webp" width="860" alt="A recording with automatic zooms, a smooth cursor, keystrokes and a camera"></p>
 

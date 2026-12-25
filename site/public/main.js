@@ -3,11 +3,8 @@ const root = document.documentElement, still = matchMedia("(prefers-reduced-moti
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* The choice then lasts until the page closes. */ } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const icon = (name) => `<svg aria-hidden="true"><use href="img/icons.svg#${name}"/></svg>`;
+const icon = (name) => `<svg aria-hidden="true"><use href="icons.svg#${name}"/></svg>`;
 const make = (html) => { const t = document.createElement("template"); t.innerHTML = html; return t.content.firstElementChild; };
-
-/* Theme and accent color */
-$("#theme").onclick = () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; keep("theme", root.dataset.theme); };
 
 /* Moves the selection of a group with the arrow keys, as controls of Windows do. */
 function arrows(items, pick) {
@@ -22,6 +19,8 @@ function arrows(items, pick) {
     });
   });
 }
+
+/* Accent color */
 const swatches = $$(".swatches button");
 const accent = (b) => {
   root.dataset.accent = b.dataset.accent; keep("accent", b.dataset.accent);
@@ -31,7 +30,7 @@ arrows(swatches, accent);
 accent(swatches.find((s) => s.dataset.accent === root.dataset.accent) ?? swatches[0]);
 
 /* The section in view gets the mark in the bar. */
-const links = $$(".bar nav a");
+const links = $$(".bar nav a[href^='#']");
 new Map(links.map((a) => [$(a.hash), a])).forEach((a, section, all) => {
   new IntersectionObserver(([e]) => {
     if (e.isIntersecting) all.forEach((o) => o === a ? o.setAttribute("aria-current", "true") : o.removeAttribute("aria-current"));
