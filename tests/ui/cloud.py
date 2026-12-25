@@ -1,25 +1,33 @@
 """A server on this computer that behaves like the clouds. It is strict: a request that the real
 cloud would refuse gets an error here also.
 
-    python cloud.py <port> <folder>
+    python cloud.py <port> <folder> [<certificate> <key> <ZIP file of rclone>]
 
-The first part of a path is the name of the original server. The folder receives the uploaded files
+The first part of a path is the name of the original server. The tool rclone uses this server as a
+proxy: its encrypted requests end here also. The folder receives the uploaded files
 and `requests.txt`, which marks a wrong request with BAD. `/control?expire=1` ends the access tokens,
-`revoke=1` ends the sign-ins, `team=1` forbids links for everyone, `full=1` fills the drives, and
+`revoke=1` ends the sign-ins, `empty=1` deletes the files, `team=1` forbids links for everyone, `full=1` fills the drives, and
 `slow=0.2` is the time in seconds for 8 MB of a long upload.
 """
 
-import base64, hashlib, json, os, re, sys, threading, time
+import base64, hashlib, json, os, re, shutil, ssl, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 PORT, OUT = int(sys.argv[1]), sys.argv[2]
 LOCK = threading.RLock()
-MODE = {"expire": 0, "revoke": 0, "team": 0, "full": 0, "slow": 0, "busy": 0}
+MODE = {"expire": 0, "revoke": 0, "team": 0, "full": 0, "slow": 0, "busy": 0, "damage": 0}
 CODES, ACCESS, REFRESH, FILES, SESSIONS, SHARES, LOGINS = {}, set(), {}, {}, {}, {}, {}
 COUNT = [0]
 
+TLS = None
+if len(sys.argv) > 3:
+    TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    TLS.load_cert_chain(sys.argv[3], sys.argv[4])
+
 IDS = {"dropbox": "dbx-key", "onedrive": "ms-id", "google": "g-id"}
+# The public ids of the tool rclone.
+TOOL = {"dropbox": "5jcck7diasz0rqy", "onedrive": "b15665d9-eda6-4092-8539-0eec376afd59"}
 SCOPES = {
     "dropbox": {"account_info.read", "files.content.write", "sharing.read", "sharing.write"},
     "onedrive": {"offline_access", "Files.ReadWrite", "openid", "email"},
@@ -57,8 +65,34 @@ def put_file(cloud, name, data, folder="", rename=True):
     return key
 
 
+def dropbox_hash(data):
+    sums = [hashlib.sha256(data[i:i + (4 << 20)]).digest() for i in range(0, len(data), 4 << 20)]
+    return hashlib.sha256(b"".join(sums)).hexdigest()
+
+
 class Server(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # The server at the end of a tunnel.
+    tunnel = ""
+
+    def do_CONNECT(self):
+        self.send_response(200, "Connected")
+        self.end_headers()
+        self.tunnel = "/" + self.path.split(":")[0]
+        try:
+            self.connection = TLS.wrap_socket(self.connection, server_side=True)
+        except OSError:
+            self.close_connection = True
+            return
+        self.rfile, self.wfile = self.connection.makefile("rb"), self.connection.makefile("wb", 0)
+        self.close_connection = False
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            if self.tunnel:
+                self.connection.close()
 
     def log_message(self, *_):
         pass
@@ -90,8 +124,15 @@ class Server(BaseHTTPRequestHandler):
 
     def handle_all(self):
         n = int(self.headers.get("Content-Length") or 0)
-        self.data = self.read_all(n)
-        u = urlsplit(self.path)
+        if self.headers.get("Transfer-Encoding") == "chunked":
+            self.data = b""
+            while n := int(self.rfile.readline(), 16):
+                self.data += self.read_all(n)
+                self.rfile.readline()
+            self.rfile.readline()
+        else:
+            self.data = self.read_all(n)
+        u = urlsplit(self.tunnel + self.path)
         self.q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
         _, host, path = (u.path + "/").split("/", 2)
         path = "/" + path[:-1]
@@ -102,13 +143,17 @@ class Server(BaseHTTPRequestHandler):
                     MODE[k] = float(v)
                     if k == "expire":
                         ACCESS.clear()
+                    if k == "empty":
+                        FILES.clear(), MODE.pop("onedrive-folder", 0)
+                        for c in ("dropbox", "onedrive"):
+                            shutil.rmtree(os.path.join(OUT, c), ignore_errors=True)
                     if k == "revoke":
                         ACCESS.clear(), REFRESH.clear(), LOGINS.clear()
                 return self.answer(200, {})
             if MODE["busy"] > 0 and self.command in ("PUT", "POST") and "token" not in path:
                 MODE["busy"] -= 1
                 status = 429
-                return self.answer(429, {"error_summary": "too_many_requests/"}, head=[("Retry-After", "0.3")])
+                return self.answer(429, {"error_summary": "too_many_requests/..", "error": {"reason": {".tag": "too_many_requests"}, "retry_after": 1}}, head=[("Retry-After", "0.3")])
             with LOCK:
                 r = self.route(host, path)
             status = r[0]
@@ -142,17 +187,31 @@ class Server(BaseHTTPRequestHandler):
             "www.dropbox.com": self.dropbox_page, "api.dropboxapi.com": self.dropbox, "content.dropboxapi.com": self.dropbox,
             "login.microsoftonline.com": self.microsoft_page, "graph.microsoft.com": self.graph, "up.onedrive.test": self.graph_part,
             "accounts.google.com": self.google_page, "oauth2.googleapis.com": self.google_token, "www.googleapis.com": self.google,
-            "cloud.test": self.nextcloud,
+            "cloud.test": self.nextcloud, "downloads.rclone.org": self.zip,
         }.items():
             if h == host:
                 return f(path)
         need(False, "unknown server " + host)
+
+    def zip(self, path):
+        need(re.fullmatch(r"/v([\d.]+)/rclone-v\1-windows-amd64\.zip", path), "path")
+        with open(sys.argv[5], "rb") as f:
+            data = f.read()
+        if MODE["damage"]:
+            data = data[:-1] + b"?"
+        return 200, data, "application/zip"
 
     # --- Sign-in ---
 
     def page(self, cloud, back, extra):
         q = self.q
         need(self.command == "GET", "the page needs GET")
+        if q.get("client_id") == TOOL.get(cloud):
+            need(q.get("redirect_uri") == "http://localhost:53682/", "redirect_uri")
+            code = new("tool")
+            CODES[code] = (cloud,)
+            end = "error=access_denied&error_description=No" if MODE.pop("deny", 0) else "code=" + code
+            return 302, b"", "text/plain", [("Location", f"{q['redirect_uri']}?{end}&state={quote(q['state'])}")]
         need(q.get("client_id") == IDS[cloud], "client_id")
         need(q.get("response_type") == "code" and q.get("code_challenge_method") == "S256", "PKCE")
         need(len(q.get("code_challenge", "")) == 43, "code_challenge")
@@ -167,12 +226,23 @@ class Server(BaseHTTPRequestHandler):
 
     def token(self, cloud, more, renew, secret=None):
         f = self.form()
-        need(self.command == "POST" and not self.headers.get("Authorization"), "token request")
-        need(f.get("client_id") == IDS[cloud], "client_id")
-        need(f.get("client_secret") == secret, "client_secret")
+        # The library of rclone sends its id in a header or in the form.
+        a = base64.b64decode((self.headers.get("Authorization") or "")[6:]).decode()
+        if TOOL.get(cloud) in (a.split(":")[0], f.get("client_id")):
+            # The tool gets a new access token 10 seconds before the end of the last one. Its setup
+            # needs the first token for some steps.
+            renew, more = cloud == "onedrive", {"expires_in": 15 if f.get("refresh_token") else 60}
+        else:
+            need(self.command == "POST" and not a, "token request")
+            need(f.get("client_id") == IDS[cloud], "client_id")
+            need(f.get("client_secret") == secret, "client_secret")
         if f.get("grant_type") == "authorization_code":
             c = CODES.pop(f.get("code"), None)
             need(c and c[0] == cloud, "code")
+        if f.get("grant_type") == "authorization_code" and len(c) == 1:
+            r = new("refresh")
+            REFRESH[r] = cloud
+        elif f.get("grant_type") == "authorization_code":
             d = base64.urlsafe_b64encode(hashlib.sha256(f.get("code_verifier", "").encode()).digest()).rstrip(b"=").decode()
             need(d == c[1], "code_verifier")
             need(f.get("redirect_uri") == c[2], "redirect_uri")
@@ -206,6 +276,8 @@ class Server(BaseHTTPRequestHandler):
         self.user("dropbox")
         need(self.command == "POST" and path.startswith("/2/"), "path")
         what = path[3:]
+        if "rclone" in self.headers.get("User-Agent", ""):
+            return self.tool_dropbox(what)
         if what.startswith("files/upload"):
             need(self.headers.get("Content-Type") == "application/octet-stream", "type of the data")
             raw = self.headers.get("Dropbox-API-Arg")
@@ -281,6 +353,10 @@ class Server(BaseHTTPRequestHandler):
 
     def graph(self, path):
         self.user("onedrive")
+        if "rclone" in self.headers.get("User-Agent", ""):
+            return self.tool_graph(path)
+        if path == "/v1.0/me/drive":
+            return 200, {"owner": {"user": {"displayName": "Ann", "email": "ann@outlook.example"}}}
         need(path.startswith("/v1.0/me/drive/"), "path")
         what = unquote(path[len("/v1.0/me/drive/"):])
         rule = self.q.get("@microsoft.graph.conflictBehavior")
@@ -328,6 +404,8 @@ class Server(BaseHTTPRequestHandler):
         s = path[1:]
         need(not self.headers.get("Authorization"), "the address has its own key")
         need(self.q.get("sig") == "a+b", "sig")
+        if self.command == "GET":
+            return 200, {"nextExpectedRanges": [f"{len(SESSIONS[s][2])}-"]}
         if self.command == "DELETE":
             SESSIONS.pop(s, None)
             return 204, b""
@@ -346,8 +424,136 @@ class Server(BaseHTTPRequestHandler):
             FILES[key]["data"] = data
         else:
             key = put_file("onedrive", name, data)
+        FILES[key].pop("time", None)
         self.keep(key)
-        return status, {"id": key, "name": FILES[key]["name"], "webUrl": "https://private.example"}
+        return status, self.tool_item(key)
+
+    # --- The requests of rclone. It gives the files by their path ---
+
+    def at(self, cloud, name):
+        return next((k for k, f in FILES.items() if f["cloud"] == cloud and f["name"] == name), None)
+
+    def tool_dropbox(self, what):
+        arg = json.loads((self.headers.get("Dropbox-API-Arg") or "").encode("latin-1") or self.data or "{}")
+        about = lambda k: {
+            ".tag": "file", "id": k, "name": FILES[k]["name"], "path_display": "/Glint/" + FILES[k]["name"], "rev": "a1c10ce0dd78",
+            "path_lower": "/glint/" + FILES[k]["name"].lower(), "size": len(FILES[k]["data"]),
+            "client_modified": FILES[k].get("time", "2026-01-01T00:00:00Z"), "server_modified": "2026-01-01T00:00:00Z",
+            "is_downloadable": True, "content_hash": dropbox_hash(FILES[k]["data"]),
+        }
+        if what == "users/get_space_usage":
+            return 200, {"used": 5, "allocation": {".tag": "individual", "allocated": 1 << 31}}
+        if what.startswith("files/upload"):
+            if MODE["full"]:
+                raise Wrong(409, {"error_summary": "path/insufficient_space/..", "error": {".tag": "path", "reason": {".tag": "insufficient_space"}, "upload_session_id": "x"}})
+            commit, data = arg, self.data
+            if what == "files/upload_session/start":
+                s = new("session")
+                SESSIONS[s] = bytearray(self.data)
+                return 200, {"session_id": s}
+            if what != "files/upload":
+                have = SESSIONS[arg["cursor"]["session_id"]]
+                need(arg["cursor"]["offset"] == len(have), "offset")
+                have += self.data
+                if what == "files/upload_session/append_v2":
+                    return 200, "null"
+                need(what == "files/upload_session/finish", "path " + what)
+                commit, data = arg["commit"], bytes(have)
+            m = re.fullmatch(r"/Glint/([^/]+)", commit["path"])
+            need(m, "path")
+            key = self.at("dropbox", m[1])
+            need(not key or commit["mode"] == {".tag": "overwrite"} or commit["mode"] == "overwrite", "mode")
+            key = key or put_file("dropbox", m[1], b"")
+            FILES[key].update(data=data, time=commit["client_modified"])
+            self.keep(key)
+            return 200, about(key)
+        path = arg.get("path", "")
+        if path == "/Glint" and what == "files/get_metadata":
+            return 200, {".tag": "folder", "id": "id:folder", "name": "Glint", "path_lower": "/glint", "path_display": "/Glint"}
+        key = self.at("dropbox", path.rsplit("/", 1)[-1])
+        if not key:
+            raise Wrong(409, {"error_summary": "path/not_found/..", "error": {".tag": "path", "path": {".tag": "not_found"}}})
+        if what == "files/get_metadata":
+            return 200, about(key)
+        if what == "files/delete_v2":
+            data = about(key)
+            del FILES[key]
+            return 200, {"metadata": data}
+        links = FILES[key]["links"]
+        link = lambda u: {".tag": "file", "url": u, "name": FILES[key]["name"], "link_permissions": {"can_revoke": True}}
+        if what == "sharing/create_shared_link_with_settings":
+            need(arg["settings"]["requested_visibility"] == {".tag": "public"}, "settings")
+            if links:
+                raise Wrong(409, {"error_summary": "shared_link_already_exists/..", "error": {".tag": "shared_link_already_exists"}})
+            links.append(f"https://www.dropbox.com/scl/fi/{new('k')}/{quote(FILES[key]['name'])}?rlkey=abc123def456&dl=0")
+            return 200, link(links[0])
+        need(what == "sharing/list_shared_links" and arg.get("direct_only") is True, "path " + what)
+        return 200, {"links": [link(u) for u in links], "has_more": False}
+
+    def tool_item(self, key):
+        f, time = FILES[key], "2026-01-01T00:00:00Z"
+        return {
+            "id": key, "name": f["name"], "size": len(f["data"]), "file": {"hashes": {}}, "webUrl": "https://private.example",
+            "createdDateTime": time, "lastModifiedDateTime": time, "fileSystemInfo": f.get("time", {"lastModifiedDateTime": time}),
+            "parentReference": {"driveId": "d1", "id": "folder", "driveType": "personal"},
+        }
+
+    def tool_graph(self, path):
+        if path == "/v1.0/me/drives":
+            # A private account can also have drives of the system.
+            names = [("b1", "Bundles_b896e2"), ("m1", "ODCMetadataArchive"), ("d1", "OneDrive")]
+            return 200, {"value": [{"id": i, "name": n, "driveType": "personal"} for i, n in names]}
+        if path == "/v1.0/me/drive":
+            return 200, {"id": "d1", "driveType": "personal"}
+        need(path.startswith("/v1.0/drives/d1"), "path " + path)
+        what = unquote(path[len("/v1.0/drives/d1"):])
+        folder = lambda i, n: {"id": i, "name": n, "folder": {"childCount": 1}, "webUrl": "https://x.example", "parentReference": {"driveId": "d1", "id": "root", "driveType": "personal"}}
+        missing = Wrong(404, {"error": {"code": "itemNotFound", "message": "Item not found"}})
+        if what == "":
+            return 200, {"id": "d1", "driveType": "personal", "quota": {"total": 9, "used": 1, "remaining": 8, "deleted": 0}}
+        if what == "/root":
+            return 200, folder("root", "root")
+        if what in ("/items/root/children", "/root/children") and self.command == "POST":
+            need(self.json()["name"] == "Glint", "folder")
+            MODE["onedrive-folder"] = 1
+            return 201, folder("folder", "Glint")
+        if what.rstrip(":") in ("/root:/Glint", "/items/root:/Glint"):
+            if "onedrive-folder" not in MODE:
+                raise missing
+            return 200, folder("folder", "Glint")
+        if what == "/items/root/children":
+            return 200, {"value": [folder("folder", "Glint")] if "onedrive-folder" in MODE else []}
+        m = re.fullmatch(r"/(?:items/folder:|root:/Glint|items/root:/Glint)/([^/]+?):?(?:/(content|createUploadSession))?", what)
+        if m:
+            name, what, key = m[1], m[2], self.at("onedrive", m[1])
+            if "onedrive-folder" not in MODE or not key and not what:
+                raise missing
+        else:
+            m = re.fullmatch(r"/items/([^/:]+)(?:/(createLink))?", what)
+            need(m, "path " + what)
+            what, key = m[2], m[1]
+            if key not in FILES:
+                raise missing
+        if what is None:
+            if self.command == "DELETE":
+                del FILES[key]
+                return 204, b""
+            if self.command == "PATCH":
+                FILES[key]["time"] = self.json()["fileSystemInfo"]
+            return 200, self.tool_item(key)
+        if what == "createLink":
+            v = self.json()
+            need(v.get("type") == "view" and v.get("scope") in ("anonymous", "organization"), "createLink")
+            if MODE["team"] and v["scope"] == "anonymous":
+                raise Wrong(403, {"error": {"code": "accessDenied", "message": "Sharing for everyone is disabled."}})
+            return 201, {"link": {"webUrl": f"https://1drv.ms/{'i' if v['scope'] == 'anonymous' else 'org'}/s!{key[1:]}", **v}}
+        if MODE["full"]:
+            raise Wrong(507, {"error": {"code": "insufficientStorage", "message": "Quota"}})
+        if what == "content":
+            return self.item(key, name, self.data)
+        s = new("part")
+        SESSIONS[s] = (key, name, bytearray())
+        return 200, {"uploadUrl": f"https://up.onedrive.test/{s}?sig=a%2Bb"}
 
     # --- Google Drive ---
 

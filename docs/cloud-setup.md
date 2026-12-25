@@ -1,14 +1,40 @@
 # Connect Glint to a cloud
 
-MEGA and Nextcloud need no registration. OneDrive, Dropbox and Google Drive let an app sign in only
-if the app has an id. Each registration is free and takes 5 to 10 minutes.
+| Cloud | What you do |
+| --- | --- |
+| OneDrive, Dropbox | Select *Connect*. Glint uses the tool rclone. An own app key is optional |
+| Nextcloud | Select *Connect*, and enter the address of your server |
+| MEGA | Install MEGAcmd, and select *Connect* |
+| Google Drive | Make an app key one time, and then select *Connect* |
 
+## OneDrive and Dropbox with rclone
+
+These clouds let an app sign in only if the app has an id. The free open source tool rclone
+(https://rclone.org, MIT license) has these ids, thus Glint uses it for the sign-in and the uploads.
+
+- Glint asks you before it downloads rclone. The download is 32 MB and comes from rclone.org. Glint
+  compares its checksum with the one of the examined version, and starts no other file.
+- The page in the browser shows the name rclone. The access includes all files in the cloud,
+  because the registration of rclone needs that. Glint uses only the folder `Glint`.
+- rclone does not always run in the background. Glint starts it for a sign-in or an upload, and ends
+  it five minutes after the last upload. Thus the next upload is faster.
+- *Disconnect* deletes the sign-in data on this computer. After the last account, it also deletes
+  rclone. To end the access in the cloud also, remove rclone on the page of your account:
+  https://account.microsoft.com/privacy/app-access or
+  https://www.dropbox.com/account/connected_apps
+- A company or a school can block rclone. Ask the administrator, or use an own app key.
+
+## Own app keys
+
+With an own app key, Glint talks directly to the cloud, without rclone. The page in the browser then
+shows the name of your registration. Each registration is free and takes 5 to 10 minutes.
+
+- **You use Glint only for yourself:** register it in your account, select the gear symbol of the
+  cloud in *Settings > Cloud*, and enter the key. An own key always replaces the built-in way.
 - **You publish Glint:** register it one time, and put the ids into `src/cloud/keys.rs`. All
   users then click *Connect* and sign in. The ids are public and not confidential.
-- **You use Glint only for yourself:** register it in your account, and enter the id in
-  *Settings > Cloud*. An own id always replaces the built-in one.
 
-## OneDrive
+### OneDrive
 
 1. Open https://entra.microsoft.com and sign in. Select *Entra ID > App registrations >
    New registration*. A private Microsoft account can need a free Azure directory first.
@@ -26,7 +52,7 @@ if the app has an id. Each registration is free and takes 5 to 10 minutes.
 A client secret is not necessary. The administrator of a company or a school can block apps that
 he did not permit.
 
-## Dropbox
+### Dropbox
 
 1. Open https://www.dropbox.com/developers/apps and select *Create app*.
 2. Select *Scoped access* and *App folder*. The name must be unique, for example `Glint` with
@@ -44,7 +70,7 @@ A new app works only for your own account. *Enable additional users* on the tab 
 up to 500 users. When 50 users are connected, Dropbox gives you two weeks to apply for the
 production status.
 
-## Google Drive
+### Google Drive
 
 1. Open https://console.cloud.google.com and make a project.
 2. Open *APIs & Services > Library*, and enable the *Google Drive API*.
@@ -72,11 +98,13 @@ browser. The server must have https.
 
 | Cloud | Access |
 | --- | --- |
-| OneDrive | Read and write files. The permission for only one folder cannot make links |
-| Dropbox | Only the folder `Apps/Glint` |
+| OneDrive, Dropbox with rclone | Read and write all files, through rclone |
+| OneDrive with an own key | Read and write files. The permission for only one folder cannot make links |
+| Dropbox with an own key | Only the folder `Apps/Glint` |
 | Google Drive | Only the files that Glint made |
 | MEGA | The complete account, through MEGAcmd |
 | Nextcloud | The account, with a password only for Glint that you can delete on the server |
 
-Windows encrypts the sign-in data for your user account in `%LOCALAPPDATA%\Glint\cloud.dat`.
+Windows encrypts the sign-in data for your user account in `%LOCALAPPDATA%\Glint\cloud.dat`. The
+settings file of rclone is in the same folder, and its password is in `cloud.dat`.
 *Disconnect* deletes them and, where the cloud permits it, also ends the access there.

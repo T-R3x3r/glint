@@ -35,6 +35,17 @@ const PAGES: [(&str, &str, &str); 10] = [
 pub fn logo() -> Option<Image> {
     files::decode(include_bytes!("../assets/icon/app.png")).ok()
 }
+/// The logo of a cloud. `tools/licenses/logos.txt` has the sources.
+fn cloud_logo(c: Cloud) -> Option<Image> {
+    let png: &[u8] = match c {
+        Cloud::OneDrive => include_bytes!("../assets/cloud/onedrive.png"),
+        Cloud::Dropbox => include_bytes!("../assets/cloud/dropbox.png"),
+        Cloud::Google => include_bytes!("../assets/cloud/google.png"),
+        Cloud::Mega => include_bytes!("../assets/cloud/mega.png"),
+        Cloud::Nextcloud => include_bytes!("../assets/cloud/nextcloud.png"),
+    };
+    files::decode(png).ok()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Sheet {
@@ -70,8 +81,12 @@ struct Prefs {
     history_size: Option<u64>,
     /// The cloud whose fields are open, and the address of the server that the user types.
     cloud_form: Option<Cloud>,
+    /// Whether the fields are the ones for an own app key.
+    cloud_own: bool,
     cloud_server: String,
     cloud_wrong: bool,
+    /// The logos in the order of `cloud::ALL`. They load when the page opens.
+    cloud_logos: Vec<Option<Image>>,
 }
 
 pub fn open(page: &str) {
@@ -106,8 +121,10 @@ pub fn open(page: &str) {
         print_free: install::print_screen_free(),
         history_size: None,
         cloud_form: None,
+        cloud_own: false,
         cloud_server: String::new(),
         cloud_wrong: false,
+        cloud_logos: vec![],
     };
     let o = Opts { min: (780, 480), ..Opts::app(tr("Glint Settings"), r.round()) };
     if let Err(e) = window::open(o, Box::new(p)) {
@@ -662,31 +679,37 @@ impl Prefs {
         let form = self.cloud_form == Some(c) && !waits;
         let note = match acc {
             _ if waits && c == Cloud::Mega => tr("Sign in to the window of MEGAcmd: login name@example.com").to_string(),
-            _ if waits => tr("Continue in your browser...").into(),
+            _ if waits => match cloud::download() {
+                Some(100..) => tr("Installing rclone...").into(),
+                Some(p) => trf!("Downloading rclone: {0} %", p),
+                None if cloud::uses_rclone(c) => tr("Continue in your browser. The page shows the name rclone.").into(),
+                None => tr("Continue in your browser...").into(),
+            },
             Some(a) if a.lost => tr("The sign-in is not valid any more.").into(),
+            Some(a) if a.app == cloud::RCLONE && a.name.is_empty() => tr("Connected with rclone. Files go to the folder Glint.").into(),
+            Some(a) if a.app == cloud::RCLONE => trf!("{0} through rclone", a.name),
             Some(a) => a.name.clone(),
             None if !ready => tr("Needs the free app MEGAcmd from MEGA.").into(),
             None if c == Cloud::Nextcloud => tr("Your own server.").into(),
-            None => match c {
-                Cloud::Dropbox => tr("Files go to the folder Apps/Glint.").into(),
-                _ => tr("Files go to the folder Glint.").into(),
-            },
+            None if c == Cloud::Google && !cloud::has_key(c) => tr("Needs a free app key from Google.").into(),
+            None if c == Cloud::Dropbox && !cloud::uses_rclone(c) => tr("Files go to the folder Apps/Glint.").into(),
+            None => tr("Files go to the folder Glint.").into(),
         };
+        if waits && cloud::download().is_some() {
+            ui.wake_in(0.2);
+        }
         let high = 64.0 + if form { self.cloud_form_height(ui, f.w - 2.0 * PAD, c) } else { 0.0 };
         let r = rect(f.x, f.y, f.w, high);
         card(ui, r);
         f.y += high + 4.0;
         let q = rect(r.l + PAD, r.t, r.w() - 2.0 * PAD, 64.0);
         let tile = rect(q.l, q.center().y - 18.0, 36.0, 36.0);
-        let color = match c {
-            Cloud::OneDrive => rgb(0x0f6cbd),
-            Cloud::Dropbox => rgb(0x0061ff),
-            Cloud::Google => rgb(0x1e8e3e),
-            Cloud::Mega => rgb(0xd9272e),
-            Cloud::Nextcloud => rgb(0x0082c9),
-        };
-        ui.c.fill_round(tile, PANEL_RADIUS, color);
-        ui.c.icon(if acc.is_some_and(|a| !a.lost) { "cloud-check" } else { "cloud" }, tile, 20.0, Color::WHITE);
+        if self.cloud_logos.is_empty() {
+            self.cloud_logos = cloud::ALL.into_iter().map(cloud_logo).collect();
+        }
+        if let Some(i) = &self.cloud_logos[c as usize] {
+            ui.c.image(i, tile, 1.0);
+        }
 
         // --- Buttons, from right to left ---
         let mut x = q.r;
@@ -713,36 +736,56 @@ impl Prefs {
                 cloud::disconnect(c);
             }
             if (acc.is_none() || lost) && button(ui, "cloud-on", if lost { tr("Sign In") } else { tr("Connect") }, Kind::Normal) {
-                if c == Cloud::Nextcloud || !cloud::has_key(c) {
-                    self.cloud_form = if form { None } else { Some(c) };
+                // The user must agree to the download of a tool.
+                let tool = cloud::uses_rclone(c);
+                if c == Cloud::Nextcloud || if tool { !cloud::rclone_installed() } else { !cloud::has_key(c) } {
+                    self.cloud_form = if form && self.cloud_own != tool { None } else { Some(c) };
+                    self.cloud_own = !tool;
                     self.cloud_server = acc.map(|a| a.server.clone()).unwrap_or_default();
                     self.cloud_wrong = false;
-                    ui.m.focus = Some(id("cloud-field"));
+                    ui.m.focus = Some(id(if tool { "cloud-go" } else { "cloud-field" }));
                 } else {
                     self.cloud_form = None;
                     cloud::connect(c, "");
                 }
             }
-            // The user can change an own app key again.
-            if self.s.cloud_keys.get(key).is_some_and(|k| !k.is_empty()) {
+            // The user can enter an own app key, and change it again.
+            let free = acc.is_none_or(|a| a.app == cloud::RCLONE) && matches!(c, Cloud::OneDrive | Cloud::Dropbox);
+            if free || self.s.cloud_keys.get(key).is_some_and(|k| !k.is_empty()) {
                 x -= 32.0;
                 let b = rect(x, q.center().y - CTL / 2.0, 32.0, CTL);
                 x -= 8.0;
                 if ui.icon_button(id("cloud-key") ^ id(key), b, ib("settings", tr("App key"))).clicked {
-                    self.cloud_form = if form { None } else { Some(c) };
+                    self.cloud_form = if form && self.cloud_own { None } else { Some(c) };
+                    self.cloud_own = true;
+                    ui.m.focus = Some(id("cloud-field"));
                 }
             }
         }
         let text = rect(tile.r + 14.0, q.t, x - tile.r - 22.0, q.h());
         ui.c.text(c.name(), rect(text.l, q.t + 13.0, text.w(), 20.0), &ts(14.0, th.text));
         let warn = if th.dark { rgb(0xfce100) } else { rgb(0x9d5d00) };
-        ui.c.text(&note, rect(text.l, q.t + 34.0, text.w(), 17.0), &ts(12.0, if lost { warn } else { th.text2 }));
+        let mut line = rect(text.l, q.t + 34.0, text.w(), 17.0);
+        if acc.is_some() && !lost && !waits {
+            ui.c.icon("check", rect(line.l, line.t + 1.0, 15.0, 15.0), 15.0, if th.dark { rgb(0x6ccb5f) } else { rgb(0x0f7b0f) });
+            line.l += 20.0;
+        }
+        ui.c.text(&note, line, &ts(12.0, if lost { warn } else { th.text2 }));
         if form {
             self.cloud_fields(ui, Rect { t: r.t + 64.0, l: q.l, r: q.r, b: r.b }, c);
         }
     }
 
-    fn key_note(c: Cloud) -> String {
+    /// The text above the fields for a cloud.
+    fn form_note(&self, c: Cloud) -> String {
+        if !self.cloud_own {
+            let first = trf!("Glint signs in through the free open source tool rclone. It downloads this tool from rclone.org one time ({0} MB).", cloud::RCLONE_MEGABYTES);
+            let second = trf!("The sign-in page shows the name rclone. The access includes all files in {0}, but Glint uses only the folder Glint.", c.name());
+            return format!("{first}\n{second}");
+        }
+        if matches!(c, Cloud::OneDrive | Cloud::Dropbox) {
+            return trf!("With an own app key, Glint signs in to {0} without rclone. Register Glint one time in your account. This is free.", c.name());
+        }
         trf!("{0} needs to know the app. Register Glint one time in your account. This is free, and Glint then uses your key.", c.name())
     }
     fn cloud_form_height(&self, ui: &Ui, w: f32, c: Cloud) -> f32 {
@@ -750,7 +793,8 @@ impl Prefs {
             return if self.cloud_wrong { 72.0 } else { 48.0 };
         }
         let st = ts(12.0, ui.th.text2).wrap().top();
-        ui.c.measure(&Self::key_note(c), &st, w).1.ceil() + 12.0 + 40.0 * cloud::key_fields(c).len() as f32 + 52.0
+        let fields = if self.cloud_own { cloud::key_fields(c).len() } else { 0 };
+        ui.c.measure(&self.form_note(c), &st, w).1.ceil() + 12.0 + 40.0 * fields as f32 + 52.0
     }
     /// The fields for the address of a server or for an own app key.
     fn cloud_fields(&mut self, ui: &mut Ui, r: Rect, c: Cloud) {
@@ -778,10 +822,24 @@ impl Prefs {
             return;
         }
         let st = ts(12.0, th.text2).wrap().top();
-        let note = Self::key_note(c);
+        let note = self.form_note(c);
         let nh = ui.c.measure(&note, &st, r.w()).1.ceil();
         ui.c.text(&note, rect(r.l, r.t, r.w(), nh + 1.0), &st);
         let mut y = r.t + nh + 12.0;
+        if !self.cloud_own {
+            let label = tr("Download and Connect");
+            let w = ui.button_width(label);
+            if ui.button(id("cloud-go"), rect(r.r - w, y, w, CTL), label, Kind::Primary).clicked {
+                self.cloud_form = None;
+                cloud::connect(c, "");
+            }
+            let label = tr("Use an Own App Key");
+            if ui.button(id("cloud-own"), rect(r.l, y, ui.button_width(label), CTL), label, Kind::Normal).clicked {
+                self.cloud_own = true;
+                ui.m.focus = Some(id("cloud-field"));
+            }
+            return;
+        }
         let mut full = true;
         for (i, (name, label)) in cloud::key_fields(c).iter().enumerate() {
             ui.c.text(tr(label), rect(r.l, y, 176.0, CTL), &ts(14.0, th.text));

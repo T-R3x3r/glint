@@ -1,7 +1,7 @@
 // Collects the license texts of all components of the program into THIRD-PARTY.txt.
 // Usage: node tools/licenses.mjs
-// The folder tools/licenses has the text for the icons and the texts of components that do not
-// contain their license.
+// The folder tools/licenses has the texts for the icons and the logos, and the texts of components
+// that do not contain their license.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -31,6 +31,8 @@ const line = '='.repeat(78)
 let out = 'Glint contains the following open source components.\n'
 const icons = readFileSync(join('tools', 'licenses', 'fluent-icons.txt'), 'utf8')
 out += `\n${line}\nFluent System Icons  https://github.com/microsoft/fluentui-system-icons\n${line}\n\n${icons.trim()}\n`
+const logos = readFileSync(join('tools', 'licenses', 'logos.txt'), 'utf8')
+out += `\n${line}\nLogos of the clouds\n${line}\n\n${logos.trim()}\n`
 for (const [body, names] of texts) out += `\n${line}\n${names.join('\n')}\n${line}\n\n${body}\n`
 writeFileSync('THIRD-PARTY.txt', out)
 console.log(`${texts.size} texts`)

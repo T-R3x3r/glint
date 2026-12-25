@@ -13,7 +13,7 @@ use windows::Win32::Security::Cryptography::*;
 /// Dropbox accepts only complete addresses, thus the port is always the same.
 const DROPBOX_PORT: u16 = 47815;
 /// The time for the sign-in in seconds.
-const PATIENCE: u64 = 900;
+pub const PATIENCE: u64 = 900;
 
 struct Way {
     /// The pages for the sign-in and for the tokens.
@@ -48,15 +48,22 @@ fn way(c: Cloud) -> Way {
 
 // --- The sign-in that runs now ---
 
-struct Wait {
+pub struct Wait {
     cloud: Cloud,
-    stop: AtomicBool,
+    pub stop: AtomicBool,
+    /// The progress while Glint downloads the tool for the sign-in: 1 to 99, and 100 for the
+    /// installation. Zero means that the user signs in.
+    pub percent: AtomicU32,
 }
 static WAIT: Mutex<Option<Arc<Wait>>> = Mutex::new(None);
 
 /// The cloud for which the user signs in at this moment.
 pub fn waiting() -> Option<Cloud> {
     WAIT.lock().unwrap().as_ref().map(|w| w.cloud)
+}
+/// The progress of the download that the sign-in needs, from 1 to 100.
+pub fn download() -> Option<u32> {
+    WAIT.lock().unwrap().as_ref().map(|w| w.percent.load(Relaxed)).filter(|p| *p > 0)
 }
 pub fn cancel_sign_in() {
     if let Some(w) = WAIT.lock().unwrap().take() {
@@ -67,7 +74,7 @@ pub fn cancel_sign_in() {
 /// Starts the sign-in. `server` is the address of a Nextcloud.
 pub fn connect(cloud: Cloud, server: &str) {
     cancel_sign_in();
-    let w = Arc::new(Wait { cloud, stop: AtomicBool::new(false) });
+    let w = Arc::new(Wait { cloud, stop: AtomicBool::new(false), percent: AtomicU32::new(0) });
     *WAIT.lock().unwrap() = Some(w.clone());
     let server = server.to_string();
     let keep = shot::SendBox(app::KeepAlive::new());
@@ -77,16 +84,21 @@ pub fn connect(cloud: Cloud, server: &str) {
         let r = match cloud {
             Cloud::Mega => mega::sign_in(&w.stop),
             Cloud::Nextcloud => nextcloud::sign_in(&server, &w.stop, util::open_url),
+            _ if rclone::serves(cloud) => rclone::sign_in(cloud, &w),
             _ => sign_in(cloud, &w.stop),
         };
         app::post(move || {
             let _keep = keep.take();
             let mut now = WAIT.lock().unwrap();
-            if !now.as_ref().is_some_and(|n| Arc::ptr_eq(n, &w)) {
+            let current = now.as_ref().is_some_and(|n| Arc::ptr_eq(n, &w));
+            if current {
+                *now = None;
+            }
+            drop(now);
+            if !current {
+                std::thread::spawn(|| rclone::tidy(false));
                 return;
             }
-            *now = None;
-            drop(now);
             match r {
                 Ok(a) => {
                     toast::show_long("cloud-check", &trf!("{0} is connected", cloud.name()), &a.name);
@@ -95,6 +107,8 @@ pub fn connect(cloud: Cloud, server: &str) {
                 Err(Error::Cancelled) => {}
                 Err(x) => toast::error(&trf!("{0} is not connected", cloud.name()), &x.text(cloud)),
             }
+            // A failed sign-in and an earlier one to the same cloud can have files.
+            std::thread::spawn(|| rclone::tidy(false));
             crate::ui::window::all().iter().for_each(|w| w.invalidate());
         });
     });
@@ -170,7 +184,7 @@ fn id_name(v: &Value) -> String {
 /// The access tokens of the sign-ins. They are valid for some hours and stay only in memory.
 static ACCESS: Mutex<Vec<(u64, String, Instant)>> = Mutex::new(vec![]);
 
-fn remember(id: u64, v: &Value) -> String {
+pub fn remember(id: u64, v: &Value) -> String {
     let token = v["access_token"].as_str().unwrap_or_default().to_string();
     let secs = v["expires_in"].as_u64().unwrap_or(3600).clamp(60, 86400) - 50;
     let mut all = ACCESS.lock().unwrap();
@@ -193,6 +207,10 @@ pub fn header(a: &Account, fresh: bool) -> Res<String> {
         if let Some(t) = all.iter().find(|t| t.0 == a.id && t.2 > Instant::now()) {
             return Ok(format!("Bearer {}", t.1));
         }
+    }
+    // The tool gets the new tokens of its accounts.
+    if a.app == rclone::APP {
+        return Err(Error::SignIn);
     }
     let token = store::token(a);
     let mut fields = vec![("grant_type", "refresh_token"), ("refresh_token", token.as_str()), ("client_id", &a.app)];
@@ -253,18 +271,18 @@ impl Door {
                 if !data.windows(4).any(|w| w == b"\r\n\r\n") {
                     return data.len() < 32768;
                 }
-                let (status, title, text) = match answer(&String::from_utf8_lossy(data), state) {
+                let (status, body) = match answer(&String::from_utf8_lossy(data), state) {
                     Answer::Code(c) => {
                         result = Some(Ok(c));
-                        ("200 OK", trf!("{0} is connected to Glint", cloud.name()), tr("You can close this page."))
+                        ("200 OK", message(cloud, true))
                     }
                     Answer::Refused(m) => {
                         result = Some(Err(m));
-                        ("200 OK", trf!("{0} is not connected", cloud.name()), tr("You can close this page."))
+                        ("200 OK", message(cloud, false))
                     }
-                    Answer::Nothing => ("404 Not Found", "Glint".to_string(), ""),
+                    Answer::Nothing => ("404 Not Found", "<h1>Glint</h1>".into()),
                 };
-                reply(s, status, &title, text);
+                reply(s, status, &body);
                 false
             });
             match result {
@@ -300,14 +318,24 @@ fn answer(request: &str, state: &str) -> Answer {
     }
 }
 
-fn reply(s: &mut TcpStream, status: &str, title: &str, text: &str) {
+/// The page that the browser shows at the end of the sign-in.
+pub fn page(body: &str) -> String {
     // The script removes the code from the address bar and from the history of the browser.
-    let page = format!(
+    format!(
         "<!doctype html><html><head><meta charset=utf-8><meta name=color-scheme content='light dark'><title>Glint</title><style>\
          body{{font:16px 'Segoe UI',sans-serif;display:grid;place-content:center;height:100vh;margin:0;text-align:center}}\
          h1{{font-size:26px;font-weight:600;margin:0 0 8px}}p{{margin:0;opacity:.7}}</style></head>\
-         <body><script>history.replaceState(null,'','/')</script><h1>{title}</h1><p>{text}</p></body></html>"
-    );
+         <body><script>history.replaceState(null,'','/')</script>{body}</body></html>"
+    )
+}
+/// The text of the page.
+pub fn message(cloud: Cloud, connected: bool) -> String {
+    let title = if connected { trf!("{0} is connected to Glint", cloud.name()) } else { trf!("{0} is not connected", cloud.name()) };
+    format!("<h1>{title}</h1><p>{}</p>", tr("You can close this page."))
+}
+
+fn reply(s: &mut TcpStream, status: &str, body: &str) {
+    let page = page(body);
     let head = "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close";
     let _ = s.set_nonblocking(false);
     let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
@@ -318,13 +346,13 @@ fn reply(s: &mut TcpStream, status: &str, title: &str, text: &str) {
 // --- Texts ---
 
 /// A random text that nobody can guess.
-fn secret_text() -> Res<String> {
+pub fn secret_text() -> Res<String> {
     let mut b = [0u8; 48];
     let r = unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
     r.ok().map_err(|e| Error::Other(e.message()))?;
     Ok(base64(&b, true))
 }
-fn sha256(data: &[u8]) -> Res<[u8; 32]> {
+pub fn sha256(data: &[u8]) -> Res<[u8; 32]> {
     let mut out = [0u8; 32];
     let r = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) };
     r.ok().map_err(|e| Error::Other(e.message()))?;
@@ -339,7 +367,7 @@ fn letters(url: bool) -> [u8; 64] {
     v
 }
 /// The variant for addresses has other signs and no "=" at the end.
-fn base64(data: &[u8], url: bool) -> String {
+pub fn base64(data: &[u8], url: bool) -> String {
     let abc = letters(url);
     let mut out = String::new();
     for c in data.chunks(3) {
@@ -354,7 +382,7 @@ fn base64(data: &[u8], url: bool) -> String {
     }
     out
 }
-fn unbase64(s: &str) -> Option<Vec<u8>> {
+pub fn unbase64(s: &str) -> Option<Vec<u8>> {
     let abc = letters(true);
     let (mut out, mut n, mut bits) = (vec![], 0u32, 0);
     for b in s.trim_end_matches('=').bytes() {

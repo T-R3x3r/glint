@@ -10,12 +10,14 @@ mod keys;
 mod mega;
 mod nextcloud;
 mod onedrive;
+mod rclone;
 mod store;
 
-pub use auth::{cancel_sign_in, connect, waiting};
+pub use auth::{cancel_sign_in, connect, download, waiting};
 pub use keys::{fields as key_fields, has_key, page as key_page};
 pub use mega::{installed as mega_installed, PAGE as MEGA_PAGE};
 pub use nextcloud::server as nextcloud_server;
+pub use rclone::{installed as rclone_installed, serves as uses_rclone, APP as RCLONE, MEGABYTES as RCLONE_MEGABYTES};
 pub use store::{accounts, disconnect, Account};
 
 use crate::history::Entry;
@@ -382,7 +384,7 @@ pub fn upload(e: &Entry, to: Option<Cloud>) {
 /// Uploads the file and makes its link. The text is a note for the user about the link.
 fn run(acc: &Account, j: &Job, e: &Entry) -> Res<(Link, Option<String>)> {
     let c = Client { acc: acc.clone(), job: Some(j) };
-    let api = acc.cloud.api();
+    let api = acc.api();
     let path = e.path();
     let size = path.metadata().map_err(|x| Error::Other(x.to_string()))?.len();
     let old = link(e).map(|l| l.0).filter(|l| l.cloud == acc.cloud && extension(&l.name) == extension(&e.file));
@@ -452,7 +454,7 @@ pub fn delete(e: &Entry) {
     let e = e.clone();
     let keep = shot::SendBox(app::KeepAlive::new());
     std::thread::spawn(move || {
-        let r = l.cloud.api().delete(&Client { acc, job: None }, &l.id);
+        let r = acc.api().delete(&Client { acc, job: None }, &l.id);
         app::post(move || {
             let _keep = keep.take();
             match r {

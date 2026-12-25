@@ -11,12 +11,12 @@ once, and a small card at the edge of the screen lets you copy, save, drag, pin 
   computer. If you connect OneDrive, Dropbox, Google Drive, MEGA or Nextcloud, one click uploads a
   capture and copies the link.
 - **No other network access.** Glint sends nothing until you connect a cloud, and then only to that
-  cloud. Thus Glint also does not look for new versions: *Settings > About* opens the list of
-  releases.
+  cloud. For OneDrive and Dropbox, it asks you before it downloads the tool rclone. Glint also does
+  not look for new versions: *Settings > About* opens the list of releases.
 - **Light in the background.** The tray process has 1.7 MB of private memory and uses no CPU time.
 - **Instant.** The overlay is on the screen 15 to 40 ms after you press the key, or 70 ms after a
   long break.
-- **One file.** `glint.exe` has about 7 MB and needs no runtime.
+- **One file.** `glint.exe` has about 8 MB and needs no runtime.
 - **At home in Windows 11.** Mica, the Fluent icons, your accent color, and light or dark mode.
 - **English, German, French and Spanish.** Glint uses the display language of Windows, or the
   language that you select in *Settings > General*.
@@ -63,19 +63,22 @@ capture, and the link is in the clipboard. The card shows the progress, and then
 change the capture later, Glint replaces the file and the link stays the same. The history and
 both editors have the same button.
 
-| Cloud | Sign-in | Link |
-| --- | --- | --- |
-| OneDrive | In the browser | Everyone with the link. A company can limit it to its own people |
-| Dropbox | In the browser | Everyone with the link |
-| Google Drive | In the browser | Everyone with the link |
-| Nextcloud | In the browser, with the address of your server | Everyone with the link, if the server permits it |
-| MEGA | In the free app MEGAcmd | Everyone with the link |
+| | Cloud | Sign-in | Link |
+| --- | --- | --- | --- |
+| <img src="assets/cloud/onedrive.png" width="20" align="center" alt=""> | OneDrive | In the browser, through rclone or with an own app key | Everyone with the link. A company can limit it to its own people |
+| <img src="assets/cloud/dropbox.png" width="20" align="center" alt=""> | Dropbox | In the browser, through rclone or with an own app key | Everyone with the link |
+| <img src="assets/cloud/google.png" width="20" align="center" alt=""> | Google Drive | In the browser, with an own app key | Everyone with the link |
+| <img src="assets/cloud/mega.png" width="20" align="center" alt=""> | MEGA | In the free app MEGAcmd | Everyone with the link |
+| <img src="assets/cloud/nextcloud.png" width="20" align="center" alt=""> | Nextcloud | In the browser, with the address of your server | Everyone with the link, if the server permits it |
 
 *Settings > General > After Capture* can upload each screenshot or each recording automatically.
 You can also upload without a link, or delete a file from the cloud in the menu of its card.
 
-OneDrive, Dropbox and Google Drive must know the app. [docs/cloud-setup.md](docs/cloud-setup.md)
-tells you how to register Glint in your account, and what Glint can do there.
+OneDrive, Dropbox and Google Drive let only registered apps sign in. For OneDrive and Dropbox you
+need no registration: Glint signs in through the free open source tool [rclone](https://rclone.org),
+which it downloads one time after you agree (32 MB). Google Drive needs an own app key.
+[docs/cloud-setup.md](docs/cloud-setup.md) has the steps, and tells what Glint can do in your
+account.
 
 ### Annotate
 
@@ -213,6 +216,7 @@ bash tests/ui/pictures.sh   # makes the pictures of this page
 
 ## License
 
-[MIT](LICENSE). [THIRD-PARTY.txt](THIRD-PARTY.txt) lists the components of other authors.
+[MIT](LICENSE). [THIRD-PARTY.txt](THIRD-PARTY.txt) lists the components of other authors and the
+sources of the cloud logos, which are trademarks of their owners.
 
 Glint is an independent project. It has no connection to CleanShot X or its maker.

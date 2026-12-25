@@ -66,6 +66,14 @@ impl Request {
     /// Sends the request and waits for the answer. `sent` receives the number of bytes that are
     /// on their way, and it returns `false` to stop.
     pub fn send(&self, sent: &dyn Fn(u64) -> bool) -> Result<Reply, Fail> {
+        self.exchange(MAX_REPLY, sent, &|_, _| true)
+    }
+    /// Gets a file with a maximum of `limit` bytes. `got` receives the number of bytes that are
+    /// here and the size of the file, and it returns `false` to stop.
+    pub fn download(&self, limit: usize, got: &dyn Fn(u64, u64) -> bool) -> Result<Reply, Fail> {
+        self.exchange(limit, &|_| got(0, 0), got)
+    }
+    fn exchange(&self, limit: usize, sent: &dyn Fn(u64) -> bool, got: &dyn Fn(u64, u64) -> bool) -> Result<Reply, Fail> {
         let offline = |e: windows::core::Error| Fail::Offline(e.message().trim().to_string());
         let url = real_address(&self.url);
         let (secure, host, port, path) = split(&url).ok_or_else(|| Fail::Offline(format!("wrong address: {}", self.url)))?;
@@ -117,7 +125,8 @@ impl Request {
             }
             let (mut status, mut n) = (0u32, 4u32);
             WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut u32 as _), &mut n, std::ptr::null_mut()).map_err(offline)?;
-            let mut body = vec![];
+            let mut reply = Reply { status, body: vec![], headers: raw_headers(r.0) };
+            let size = reply.header("Content-Length").and_then(|n| n.parse().ok()).unwrap_or(0);
             let mut buf = vec![0u8; 64 << 10];
             loop {
                 let mut n = 0;
@@ -125,15 +134,15 @@ impl Request {
                 if n == 0 {
                     break;
                 }
-                body.extend_from_slice(&buf[..n as usize]);
-                if body.len() > MAX_REPLY {
+                reply.body.extend_from_slice(&buf[..n as usize]);
+                if reply.body.len() > limit {
                     return Err(Fail::Offline("the answer is too large".into()));
                 }
-                if !sent(total) {
+                if !sent(total) || !got(reply.body.len() as u64, size) {
                     return Err(Fail::Cancelled);
                 }
             }
-            Ok(Reply { status, body, headers: raw_headers(r.0) })
+            Ok(reply)
         }
     }
     /// Sends a short request that nobody needs to stop.

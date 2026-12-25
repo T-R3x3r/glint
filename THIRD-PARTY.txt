@@ -27,6 +27,22 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
+Logos of the clouds
+==============================================================================
+
+The settings show the logos of the clouds, so that you find your cloud quickly. The files are from
+Wikimedia Commons, where they have the mark "public domain", because they have only simple shapes:
+
+OneDrive      https://commons.wikimedia.org/wiki/File:Microsoft_OneDrive_Icon_(2025_-_present).svg
+Dropbox       https://commons.wikimedia.org/wiki/File:Dropbox_logo_2017.svg
+Google Drive  https://commons.wikimedia.org/wiki/File:Google_Drive_icon_(2026).svg
+MEGA          https://commons.wikimedia.org/wiki/File:01_mega_logo.svg
+Nextcloud     https://commons.wikimedia.org/wiki/File:Nextcloud_Logo.svg
+
+The names and the logos are trademarks of their owners. Glint is an independent project. The owners
+do not make, support or examine it.
+
+==============================================================================
 accesskit 0.25.2 (MIT OR Apache-2.0)  https://github.com/AccessKit/accesskit
 accesskit_consumer 0.39.3 (MIT OR Apache-2.0)  https://github.com/AccessKit/accesskit
 accesskit_windows 0.35.3 (MIT OR Apache-2.0)  https://github.com/AccessKit/accesskit

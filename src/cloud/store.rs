@@ -1,6 +1,6 @@
 //! The connected accounts. Windows encrypts them for the current user of this computer.
 
-use super::{Client, Cloud};
+use super::{rclone, Api, Client, Cloud};
 use crate::{app, util};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -31,6 +31,9 @@ impl Account {
     pub fn new(cloud: Cloud) -> Account {
         let e = String::new;
         Account { cloud, id: util::random(), name: e(), token: e(), app: e(), secret: e(), server: e(), user: e(), lost: false }
+    }
+    pub(super) fn api(&self) -> &'static dyn Api {
+        if self.app == rclone::APP { &rclone::Rclone } else { self.cloud.api() }
     }
 }
 
@@ -101,7 +104,7 @@ pub fn disconnect(cloud: Cloud) {
         old
     });
     if let Some(acc) = old {
-        std::thread::spawn(move || cloud.api().leave(&Client { acc, job: None }));
+        std::thread::spawn(move || acc.api().leave(&Client { acc, job: None }));
     }
 }
 

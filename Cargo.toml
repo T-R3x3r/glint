@@ -1,6 +1,6 @@
 [package]
 name = "glint"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 description = "Fast, native screenshots and screen recording for Windows"
 license = "MIT"
@@ -72,6 +72,7 @@ features = [
   "Win32_System_Console",
   "Win32_System_DataExchange",
   "Win32_System_Diagnostics_Debug",
+  "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
   "Win32_System_Ole",

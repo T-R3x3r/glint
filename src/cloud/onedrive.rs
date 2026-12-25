@@ -11,6 +11,13 @@ const DRIVE: &str = "https://graph.microsoft.com/v1.0/me/drive";
 const PIECE: u64 = 10 << 20;
 const RULE: &str = "@microsoft.graph.conflictBehavior";
 
+/// The address or the name of the owner of the drive.
+pub fn who(c: &Client) -> Res<String> {
+    let v = good(c.call(Request::new("GET", format!("{DRIVE}?$select=owner")))?)?;
+    let user = &v["owner"]["user"];
+    Ok(user["email"].as_str().or(user["displayName"].as_str()).unwrap_or_default().into())
+}
+
 fn try_put(c: &Client, f: &Upload) -> Res<Stored> {
     let at = match &f.old {
         Some(id) => format!("{DRIVE}/items/{}", escape(id)),
