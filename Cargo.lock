@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "glint"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "accesskit",
  "accesskit_windows",

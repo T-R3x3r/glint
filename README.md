@@ -212,6 +212,7 @@ cargo test
 bash tests/ui/smoke.sh      # Git Bash, needs a release build
 bash tests/ui/cloud.sh      # uploads to a server on this computer that imitates the clouds
 bash tests/ui/pictures.sh   # makes the pictures of this page
+python tests/ui/real/real.py  # uses the real mouse, keyboard, clipboard and sound for 5 minutes
 ```
 
 ## License

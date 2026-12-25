@@ -273,7 +273,12 @@ impl Source {
                 }
             }
             if let Some(t) = child(traf, b"tfdt") {
-                tr.dur = if t[8] == 1 { u64_at(t, 12)? } else { u32_at(t, 12)? as u64 };
+                let start = if t[8] == 1 { u64_at(t, 12)? } else { u32_at(t, 12)? as u64 };
+                // A regular file has no start times. The last sample stays until the next fragment.
+                if let Some(s) = tr.chunks.last_mut().and_then(|c| c.samples.last_mut()) {
+                    s.dur = (s.dur as i64 + start as i64 - tr.dur as i64).clamp(0, u32::MAX as i64) as u32;
+                }
+                tr.dur = start;
             }
             let mut next = base;
             for (kind, b) in boxes(&traf[8..]) {
@@ -593,8 +598,9 @@ mod tests {
         assert_eq!((shift(&late, 600.0, true), shift(&late, 600.0, false)), (Some(1.0), Some(0.5)));
     }
 
-    /// A file with one track and two fragments with three samples each.
-    fn sample_file(p: &Path, cut: usize) {
+    /// A file with one track and two fragments with three samples each. `gap` is the time between
+    /// the fragments.
+    fn sample_file(p: &Path, cut: usize, gap: u32) {
         let mvhd = full(b"mvhd", &[0, 0, 0, 600, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
         let tkhd = full(b"tkhd", &[1, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let mdhd = full(b"mdhd", &[0, 0, 0, 1000, 0, 0]);
@@ -608,7 +614,7 @@ mod tests {
             // The first sample of each fragment is complete. The others use the defaults.
             let run = |off: u32| full(b"trun", &[0x5, 3, off, 0]);
             let moof = |off: u32| {
-                let traf = make(b"traf", &[&full(b"tfhd", &[0, 7]), &run(off)]);
+                let traf = make(b"traf", &[&full(b"tfhd", &[0, 7]), &full(b"tfdt", &[0, part as u32 * (120 + gap)]), &run(off)]);
                 make(b"moof", &[&full(b"mfhd", &[0, part as u32 + 1]), &traf])
             };
             let n = moof(0).len() as u32;
@@ -640,10 +646,26 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_between_fragments_stays() {
+        for copy_max in [1000, 0] {
+            let p = std::env::temp_dir().join(format!("glint-test-{}.mp4", crate::util::random()));
+            sample_file(&p, 0, 500);
+            let secs = finish_with(&p, &[], copy_max).unwrap().unwrap();
+            assert!((secs - 0.74).abs() < 1e-6);
+            let d = std::fs::read(&p).unwrap();
+            let at = d.windows(4).rposition(|w| w == b"stts").unwrap();
+            // Two samples with 40, one with 540, and three with 40.
+            let want: Vec<u8> = [3u32, 2, 40, 1, 540, 3, 40].iter().flat_map(|v| v.to_be_bytes()).collect();
+            assert_eq!(d[at + 8..at + 8 + want.len()], want);
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    #[test]
     fn fragments_become_one_index() {
         for (cut, copy_max, samples) in [(0, 1000, 6), (0, 0, 6), (3, 1000, 5), (3, 0, 5)] {
             let p = std::env::temp_dir().join(format!("glint-test-{}.mp4", crate::util::random()));
-            sample_file(&p, cut);
+            sample_file(&p, cut, 0);
             let secs = finish_with(&p, &[], copy_max).unwrap().unwrap();
             assert!((secs - samples as f64 * 0.04).abs() < 1e-6);
             check(&p, samples);

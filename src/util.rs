@@ -172,7 +172,13 @@ pub fn write_file(p: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 pub fn open_path(p: &Path) {
-    shell(&HSTRING::from(p.as_os_str()), None);
+    shell(&native(p), None);
+}
+/// The path with the separators of Windows. The shell refuses all others.
+pub fn native(p: &Path) -> HSTRING {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let u: Vec<u16> = p.as_os_str().encode_wide().map(|c| if c == b'/' as u16 { b'\\' as u16 } else { c }).collect();
+    HSTRING::from(std::ffi::OsString::from_wide(&u))
 }
 pub fn open_url(u: &str) {
     shell(&HSTRING::from(u), None);
@@ -187,10 +193,9 @@ fn shell(what: &HSTRING, args: Option<&HSTRING>) {
     }
 }
 
-/// Opens the folder of the file and selects the file.
 /// Shows the system dialog that lists the apps for a file type.
 pub fn open_with(p: &Path) {
-    let f = HSTRING::from(p.as_os_str());
+    let f = native(p);
     let info = OPENASINFO { pcszFile: PCWSTR(f.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_EXEC | OAIF_HIDE_REGISTRATION };
     unsafe {
         let _ = SHOpenWithDialog(None, &info);
@@ -206,7 +211,7 @@ pub fn alt_down() -> bool {
 /// scrolling capture, can be divided into pages.
 pub fn print(p: &Path) {
     let one = || unsafe {
-        ShellExecuteW(None, w!("print"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL);
+        ShellExecuteW(None, w!("print"), &native(p), None, None, SW_SHOWNORMAL);
     };
     let Ok(img) = crate::files::load(p) else { return one() };
     // The page has the ratio of A4 and an overlap of some lines, so that no text is lost.
@@ -241,7 +246,7 @@ pub fn print(p: &Path) {
 /// Runs a command of the Explorer context menu for a group of files in one folder.
 fn shell_verb(files: &[PathBuf], verb: windows::core::PCSTR) -> windows::core::Result<()> {
     unsafe {
-        let pidls: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f.as_os_str()))).filter(|p| !p.is_null()).collect();
+        let pidls: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&native(f))).filter(|p| !p.is_null()).collect();
         let refs: Vec<*const Common::ITEMIDLIST> = pidls.iter().map(|p| *p as *const _).collect();
         let r = (|| {
             let list = SHCreateShellItemArrayFromIDLists(&refs)?;
@@ -272,7 +277,7 @@ pub fn recycle(p: &Path) {
         let run = || -> windows::core::Result<()> {
             let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
             op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NO_UI)?;
-            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None)?;
+            let item: IShellItem = SHCreateItemFromParsingName(&native(p), None)?;
             op.DeleteItem(&item, None)?;
             op.PerformOperations()
         };
@@ -304,9 +309,10 @@ pub fn plain_error(m: &str) -> String {
     let cut = [" (0x", " (os error"].iter().filter_map(|k| m.rfind(k)).min().unwrap_or(m.len());
     m[..cut].trim().to_string()
 }
+/// Opens the folder of the file and selects the file.
 pub fn reveal(p: &Path) {
     unsafe {
-        let pidl = ILCreateFromPathW(&HSTRING::from(p.as_os_str()));
+        let pidl = ILCreateFromPathW(&native(p));
         if !pidl.is_null() {
             let _ = SHOpenFolderAndSelectItems(pidl, None, 0);
             ILFree(Some(pidl));
@@ -463,7 +469,7 @@ pub fn pick_save(owner: isize, name: &str, dir: Option<&Path>, types: &[(&str, &
         d.SetOptions(o | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM).ok()?;
         if let Some(dir) = dir {
             let _ = std::fs::create_dir_all(dir);
-            if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None) {
+            if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem>(&native(dir), None) {
                 let _ = d.SetFolder(&i);
             }
         }

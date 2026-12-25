@@ -212,6 +212,9 @@ pub struct Mp4 {
     input: Input,
     spec: Spec,
     pictures: u64,
+    /// The newest picture with its time and its shortest duration. It stays here until the next
+    /// one comes, because only then its duration is known. A busy computer can skip pictures.
+    last: Option<(IMFSample, i64, i64)>,
 }
 
 impl Mp4 {
@@ -304,7 +307,7 @@ impl Mp4 {
                 None => Input::Cpu,
             };
             writer.BeginWriting()?;
-            Ok(Mp4 { g: g.clone(), path: path.into(), writer, video, sounds, input, spec, pictures: 0 })
+            Ok(Mp4 { g: g.clone(), path: path.into(), writer, video, sounds, input, spec, pictures: 0, last: None })
         }
     }
 
@@ -349,11 +352,28 @@ impl Mp4 {
                 }
             };
             sample.SetSampleTime(time)?;
-            sample.SetSampleDuration(dur)?;
-            self.writer.WriteSample(self.video, &sample)?;
+            self.write_last(time)?;
+            self.last = Some((sample, time, dur));
             self.pictures += 1;
             Ok(true)
         }
+    }
+    /// Writes the picture that waits. The next one comes at the time `next`.
+    fn write_last(&mut self, next: i64) -> Result<()> {
+        let Some((s, time, _)) = self.last.take() else { return Ok(()) };
+        unsafe {
+            s.SetSampleDuration((next - time).max(1))?;
+            self.writer.WriteSample(self.video, &s)
+        }
+    }
+    /// The last picture stays until this time.
+    pub fn until(&mut self, end: i64) {
+        if let Some((_, time, dur)) = &mut self.last {
+            *dur = (*dur).max(end - *time);
+        }
+    }
+    fn write_end(&mut self) -> Result<()> {
+        self.write_last(self.last.as_ref().map_or(0, |l| l.1 + l.2))
     }
 
     /// Adds interleaved 16-bit samples to an audio track.
@@ -365,9 +385,10 @@ impl Mp4 {
     }
 
     /// Ends a test file without sound and deletes it. Returns the size of each picture.
-    pub fn sizes(self) -> std::result::Result<Vec<u32>, String> {
+    pub fn sizes(mut self) -> std::result::Result<Vec<u32>, String> {
+        let end = self.write_end();
         let Mp4 { path, writer, input, .. } = self;
-        let end = unsafe { writer.Finalize() };
+        let end = end.and(unsafe { writer.Finalize() });
         drop((writer, input));
         let v = crate::mp4::picture_sizes(&path);
         let _ = std::fs::remove_file(&path);
@@ -376,12 +397,13 @@ impl Mp4 {
     }
 
     /// Writes the rest of the data and makes a regular file.
-    pub fn finish(self) -> std::result::Result<(), String> {
-        let Mp4 { path, writer, sounds, input, pictures, .. } = self;
-        if pictures == 0 {
+    pub fn finish(mut self) -> std::result::Result<(), String> {
+        let e = |e: windows::core::Error| e.message().to_string();
+        if self.pictures == 0 {
             return Err(tr("No picture was recorded.").into());
         }
-        let e = |e: windows::core::Error| e.message().to_string();
+        self.write_end().map_err(e)?;
+        let Mp4 { path, writer, sounds, input, .. } = self;
         unsafe {
             for s in sounds.iter().skip(1) {
                 s.writer.Finalize().map_err(e)?;

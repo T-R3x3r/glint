@@ -40,7 +40,7 @@ fn try_share(owner: isize, paths: Vec<PathBuf>) -> Result<()> {
             let r = (|| -> Result<()> {
                 let mut items: Vec<Option<IStorageItem>> = vec![];
                 for p in &paths {
-                    let f = StorageFile::GetFileFromPathAsync(&HSTRING::from(p.as_os_str()))?.join()?;
+                    let f = StorageFile::GetFileFromPathAsync(&crate::util::native(p))?.join()?;
                     items.push(Some(windows::core::Interface::cast(&f)?));
                 }
                 let list = windows_collections::IIterable::<IStorageItem>::from(items);

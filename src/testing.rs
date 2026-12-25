@@ -77,7 +77,7 @@ pub fn fake() -> Option<&'static Fake> {
             .map(|w| {
                 let n = |k: &str| w[k].as_f64().unwrap_or(0.0) as f32;
                 let s = |k: &str| w[k].as_str().unwrap_or("").to_string();
-                WindowInfo { hwnd: 0, rect: rect(n("x"), n("y"), n("w"), n("h")), title: s("title"), app: s("app") }
+                WindowInfo { hwnd: 0, rect: rect(n("x"), n("y"), n("w"), n("h")), title: s("title"), app: s("app"), clear: true }
             })
             .collect();
         Some(Fake { img, scale: j["scale"].as_f64().unwrap_or(1.0) as f32, windows })

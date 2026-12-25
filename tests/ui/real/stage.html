@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Stage</title>
+<style>
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden;background:#dfe7ef;font:20px "Segoe UI",sans-serif;color:#1b2430;user-select:none}
+#pat{position:absolute;left:80px;top:80px;width:800px;height:500px}
+#words{position:absolute;left:80px;top:620px;width:800px;padding:18px 24px;background:#fff;font-size:30px;line-height:1.5}
+#paste{position:absolute;left:960px;top:80px;width:520px;height:240px;background:#fff;border:2px solid #4a86c5;overflow:hidden;user-select:text}
+#text{position:absolute;left:960px;top:340px;width:520px;height:110px;font:24px "Segoe UI";user-select:text}
+#drop{position:absolute;left:960px;top:470px;width:520px;height:150px;background:#cfe8d2;border:3px dashed #3f8f4f;display:grid;place-items:center}
+#flash{position:absolute;left:960px;top:640px;width:520px;height:190px;background:#000}
+#scroll{position:absolute;left:1560px;top:80px;width:800px;height:900px;overflow:auto;background:#fff;scrollbar-width:none}
+#scroll p{margin:0;height:100px;padding:14px 20px 0 120px;border-bottom:1px solid #ccd;position:relative;font-size:22px;line-height:1.35}
+#scroll i{position:absolute;left:0;top:0;width:96px;height:99px;display:grid;grid-template-columns:repeat(8,12px)}
+#state{position:absolute;left:80px;top:26px;font-size:24px;color:#51606f}
+</style>
+<canvas id="pat" width="1200" height="750"></canvas>
+<div id="words">Glint reads this line of text.<br>Order 4821 costs 19.50 in total.</div>
+<div id="paste" contenteditable="true" spellcheck="false"></div>
+<textarea id="text" spellcheck="false"></textarea>
+<div id="drop">Drop zone</div><div id="flash"></div>
+<div id="scroll"></div>
+<div id="state">Automatic test of Glint. Move the mouse to stop it.</div>
+<script>
+const N = new URLSearchParams(location.search).get('n') || '1', $ = i => document.getElementById(i);
+const send = (kind, d = {}) => fetch('/event', {method: 'POST', body: JSON.stringify({n: N, kind, t: performance.timeOrigin + performance.now(), ...d})});
+{ // A picture in which each block has a different color.
+  const c = $('pat').getContext('2d'); let s = 7 + 31 * +N;
+  for (let y = 0; y < 750; y += 50) for (let x = 0; x < 1200; x += 50) { s = (s * 1103515245 + 12345) % 2147483648; c.fillStyle = `rgb(${s >> 8 & 255},${s >> 15 & 255},${s >> 20 & 255})`; c.fillRect(x, y, 50, 50); }
+}
+const topics = 'harbor morning letter garden window coffee record bridge number planet summer basket'.split(' ');
+for (let i = 0; i < 60; i++) {
+  const p = document.createElement('p'), b = document.createElement('i');
+  // Eight squares show the number of the row as bits.
+  for (let k = 0; k < 8; k++) { const q = document.createElement('b'); q.style.background = i >> (7 - k) & 1 ? '#000' : '#e02020'; b.append(q); }
+  p.append(b, `Row ${i + 1}: the ${topics[i % 12]} ${topics[(i * 5 + 3) % 12]} is ready, ${topics[(i * 7 + 1) % 12]} ${1000 + i * 37}`); $('scroll').append(p);
+}
+async function digest(blob) {
+  const b = await createImageBitmap(blob), c = new OffscreenCanvas(b.width, b.height), x = c.getContext('2d'); x.drawImage(b, 0, 0);
+  const d = x.getImageData(0, 0, b.width, b.height).data, at = (u, v) => { const i = ((b.height * v | 0) * b.width + (b.width * u | 0)) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  return {w: b.width, h: b.height, px: [at(.2, .2), at(.5, .5), at(.8, .3), at(.3, .8), at(.9, .9)]};
+}
+async function files(dt) {
+  const out = [], list = [...dt.files]; const types = [...dt.types];
+  const text = dt.getData('text/plain');
+  for (const f of list) { const r = {name: f.name, type: f.type, size: f.size}; if (f.type.startsWith('image/')) try { Object.assign(r, await digest(f)); } catch (e) { r.error = String(e); } out.push(r); }
+  return {types, text, files: out};
+}
+addEventListener('paste', async e => { const d = files(e.clipboardData); if (e.target.id !== 'text') e.preventDefault(); send('paste', {at: e.target.id, ...await d}); });
+for (const k of ['dragenter', 'dragover']) addEventListener(k, e => e.preventDefault());
+addEventListener('drop', async e => { e.preventDefault(); const d = files(e.dataTransfer); send('drop', {at: e.target.id, ...await d}); });
+for (const k of ['pointerdown', 'pointerup']) addEventListener(k, e => send(k, {at: e.target.id, x: e.clientX, y: e.clientY, b: e.button}));
+addEventListener('keydown', e => send('key', {key: e.key, ctrl: e.ctrlKey, shift: e.shiftKey, focus: document.activeElement.id}));
+addEventListener('contextmenu', e => e.preventDefault());
+let ac;
+// Shows a white field and plays a short tone at the same time, `n` times with `gap` seconds between.
+async function beeps(n, gap, vol, hz) {
+  ac ??= new AudioContext({latencyHint: 'interactive'}); send('audio', {state: ac.state}); await ac.resume(); send('audio', {state: ac.state, latency: ac.outputLatency});
+  const t0 = ac.currentTime + .4;
+  for (let i = 0; i < n; i++) {
+    const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = hz; g.gain.value = vol; o.connect(g).connect(ac.destination); o.start(t0 + i * gap); o.stop(t0 + i * gap + .15);
+  }
+  let lat = 0;
+  (function f() { lat = ac.outputLatency || 0; const q = ac.currentTime - lat - t0, i = Math.floor(q / gap); $('flash').style.background = q >= 0 && i < n && q - i * gap < .15 ? '#fff' : '#000'; if (q < n * gap) requestAnimationFrame(f); else send('beeps-end', {latency: lat, state: ac.state}); })();
+}
+const does = {
+  focus: a => $(a.id).focus(), clear: () => { $('paste').textContent = ''; $('text').value = ''; $('scroll').scrollTo(0, 0); },
+  beeps: a => beeps(a.times, a.gap, a.vol, a.hz), value: () => send('value', {text: $('text').value, scroll: $('scroll').scrollTop}),
+  say: a => $('state').textContent = a.text,
+  rects: () => send('rects', {dpr: devicePixelRatio, sx: screenX, sy: screenY, w: innerWidth, h: innerHeight, r: Object.fromEntries(['pat', 'words', 'paste', 'text', 'drop', 'flash', 'scroll', 'state'].map(i => { const r = $(i).getBoundingClientRect(); return [i, [r.x, r.y, r.width, r.height]]; }))}),
+};
+addEventListener('error', e => send('error', {text: e.message})); addEventListener('unhandledrejection', e => send('error', {text: String(e.reason)}));
+if (N !== '9') (async function poll() { for (;;) try { const r = await (await fetch('/next?n=' + N)).json(); for (const c of r) does[c.do](c); } catch { await new Promise(r => setTimeout(r, 300)); } })();
+send('ready');
+</script></html>

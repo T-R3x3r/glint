@@ -11,7 +11,7 @@ use crate::ui::*;
 use crate::{app, countdown, ocr, record, scroll, settings, toast};
 use std::cell::{OnceCell, RefCell};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -125,9 +125,9 @@ struct Select {
     img: Picture,
     /// The complete overlay, starting at 0, 0.
     all: Rect,
-    /// The overlay takes the keyboard when the screen copy is complete. Open menus of other
-    /// apps close at that moment and are still in the picture.
-    focused: bool,
+    /// The time when the overlay took the keyboard. This occurs when the screen copy is
+    /// complete. Open menus of other apps close at that moment and are still in the picture.
+    focused: Option<Instant>,
     org: Pt,
     windows: Vec<WindowInfo>,
     mons: Vec<(Rect, f32)>,
@@ -172,7 +172,7 @@ pub fn open(mode: Mode, req: Request, f: Option<Frozen>) {
         req,
         img: f.img,
         all,
-        focused,
+        focused: None,
         org,
         windows,
         mons,
@@ -320,7 +320,12 @@ impl Select {
         self.done = true;
         ui.close = true;
         let held = Held { plain: ui.i.shift, copy: ui.i.ctrl };
-        ui.defer(move || capture_window(w, scr, fallback, action, held));
+        // The overlay has the keyboard, thus the title bar of the window is not active now.
+        // The copy of the screen shows the window as it was at the moment of the request.
+        let s = settings::get();
+        let copied = s.freeze && !s.shot_cursor && w.clear && w.rect.intersect(&self.all) == w.rect;
+        crate::testing::mark(if copied { "window from the screen copy" } else { "window captured alone" });
+        ui.defer(move || capture_window(w, scr, fallback, copied, action, held));
     }
 
     fn start_recording(&mut self, ui: &mut Ui, kind: record::Kind) {
@@ -638,13 +643,19 @@ impl Select {
         if let Some(img) = self.img.now().filter(|_| !self.live()) {
             c.image_pixels(img, full);
         }
-        if !self.focused && self.img.got.get().is_some() {
-            self.focused = true;
-            ui.defer(|| {
-                if let Some(w) = window::find::<Select>() {
-                    app::force_foreground(w.hwnd);
-                }
-            });
+        if self.img.got.get().is_some() {
+            let first = self.focused.is_none();
+            let t = *self.focused.get_or_insert_with(Instant::now);
+            // Another app can keep the keyboard or take it back. Without the keyboard, Esc
+            // does not close the overlay. Thus the overlay tries again for some time.
+            if t.elapsed().as_secs_f32() < 1.5 && !crate::testing::headless() {
+                ui.wake_in(0.05);
+                ui.defer(move || {
+                    if let Some(w) = window::find::<Select>().filter(|_| first || !app::in_front()) {
+                        app::force_foreground(w.hwnd);
+                    }
+                });
+            }
         }
         let k = self.monitor(ui.i.mouse).1;
         let veil = ui.anim_from(id("veil"), 0.0, if self.adjustable() && !self.pick { 0.5 } else { 0.0 }, 16.0);
@@ -1391,15 +1402,19 @@ impl View for Select {
     }
 }
 
-/// Captures a window. A background from the settings goes behind the window.
-pub fn capture_window(w: WindowInfo, scr: Rect, fallback: Option<Image>, action: Option<String>, held: Held) {
+/// Captures a window. A background from the settings goes behind the window. `copy` is the part
+/// of a screen copy with the window. It comes first with `copied`, and else only after an error.
+fn capture_window(w: WindowInfo, scr: Rect, copy: Option<Image>, copied: bool, action: Option<String>, held: Held) {
     let _keep = app::KeepAlive::new();
     let scale = window::monitor_at(scr.center()).scale;
-    let img = match capture::window(w.hwnd) {
+    let live = if copied && copy.is_some() { Err(windows::core::Error::empty()) } else { capture::window(w.hwnd) };
+    let img = match live {
         Ok(i) => i,
         Err(e) => {
-            crate::log!("window capture: {e}");
-            match fallback.or_else(|| capture::screen(scr, false).ok()) {
+            if !copied {
+                crate::log!("window capture: {e}");
+            }
+            match copy.or_else(|| capture::screen(scr, false).ok()) {
                 Some(i) => i,
                 None => return toast::error(tr("The window could not be captured"), &e.to_string()),
             }

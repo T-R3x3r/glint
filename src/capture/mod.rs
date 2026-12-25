@@ -177,6 +177,8 @@ pub struct WindowInfo {
     pub rect: Rect,
     pub title: String,
     pub app: String,
+    /// No other window covers a part of it. A copy of the screen then has the complete window.
+    pub clear: bool,
 }
 
 /// The visible frame of a window, without the invisible resize borders.
@@ -229,6 +231,7 @@ pub fn windows() -> Vec<WindowInfo> {
         let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
     }
     let own = unsafe { GetCurrentProcessId() };
+    let mut above: Vec<Rect> = vec![];
     v.into_iter()
         .filter_map(|h| unsafe {
             if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
@@ -248,6 +251,12 @@ pub fn windows() -> Vec<WindowInfo> {
                 return None;
             }
             let rect = window_rect(h);
+            // Windows that are side by side can have one common line.
+            let clear = !above.iter().any(|r| r.intersects(&rect.inset(2.0)));
+            // Overlays of games and graphics drivers cover the screen, but they are transparent.
+            if !ex.contains(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) {
+                above.push(rect);
+            }
             if rect.w() < 24.0 || rect.h() < 24.0 {
                 return None;
             }
@@ -264,7 +273,7 @@ pub fn windows() -> Vec<WindowInfo> {
             if title.is_empty() && ex.contains(WS_EX_TOOLWINDOW) && cls != "Shell_TrayWnd" && pid != own {
                 return None;
             }
-            Some(WindowInfo { hwnd: h.0 as isize, rect, title, app: window_app(h) })
+            Some(WindowInfo { hwnd: h.0 as isize, rect, title, app: window_app(h), clear })
         })
         .collect()
 }

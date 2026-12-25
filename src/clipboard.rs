@@ -2,7 +2,7 @@
 
 use crate::gfx::{Color, Image};
 use std::path::{Path, PathBuf};
-use windows::core::{w, Result, HSTRING};
+use windows::core::{w, Result};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
@@ -87,8 +87,7 @@ fn hdrop(files: &[PathBuf]) -> Vec<u8> {
     v[0..4].copy_from_slice(&20u32.to_le_bytes());
     v[16..20].copy_from_slice(&1u32.to_le_bytes());
     for f in files {
-        use std::os::windows::ffi::OsStrExt;
-        for u in f.as_os_str().encode_wide().chain([0]) {
+        for u in crate::util::native(f).iter().copied().chain([0]) {
             v.extend_from_slice(&u.to_le_bytes());
         }
     }
@@ -244,7 +243,7 @@ pub fn read_media() -> Option<Pasted> {
 /// Creates a shell data object for the files. Explorer, browsers and chat apps accept it.
 fn data_object(files: &[PathBuf]) -> Result<IDataObject> {
     unsafe {
-        let pidls: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f.as_os_str()))).filter(|p| !p.is_null()).collect();
+        let pidls: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&crate::util::native(f))).filter(|p| !p.is_null()).collect();
         let refs: Vec<*const Common::ITEMIDLIST> = pidls.iter().map(|p| *p as *const _).collect();
         let r = (|| {
             let arr = SHCreateShellItemArrayFromIDLists(&refs)?;

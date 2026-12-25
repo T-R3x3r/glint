@@ -318,9 +318,11 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
 
     let g = Gfx::new().map_err(e)?;
     let c = Canvas::new(&g).map_err(e)?;
+    crate::testing::mark("recorder: graphics ready");
     // The studio draws the pointer later. Thus its raw picture must not contain one.
     let mut eye = Eye::open(&g, cfg.area, cfg.fps, cfg.cursor && !studio);
     let main = Plate::new(&g, &c, cfg.out.0, cfg.out.1).map_err(e)?;
+    crate::testing::mark("recorder: screen open");
     // The tracks of the video. Each one is a mix of the sources with these numbers.
     let heard: Vec<usize> = (0..names.len()).filter(|i| names[*i] != "computer" || cfg.computer).collect();
     let tracks: Vec<Vec<usize>> = match heard.len() {
@@ -386,6 +388,7 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
         None => Watch::Nothing,
     });
     sh.ready.store(true, Ordering::Release);
+    crate::testing::mark("recorder: file and encoder ready");
     while sh.cmd() == WAIT {
         std::thread::sleep(Duration::from_millis(2));
         if let Some(cam) = &camera {
@@ -655,16 +658,21 @@ pub fn record(cfg: &Config, sh: &Arc<Shared>) -> Result<Option<Done>, String> {
     for w in wavs {
         w.finish().map_err(|e| e.to_string())?;
     }
-    if let Some((m, _)) = raw {
+    if let Some((mut m, _)) = raw {
+        m.until(total);
         m.finish()?;
     }
-    if let Some((m, _, n)) = cam_file {
+    if let Some((mut m, _, n)) = cam_file {
         if n >= 0 {
+            m.until(total);
             m.finish()?;
         }
     }
     match sink {
-        Sink::Video(m) => m.finish()?,
+        Sink::Video(mut m) => {
+            m.until(total);
+            m.finish()?
+        }
         Sink::Gif(tx, j) => {
             if dirty && last >= 0 {
                 let i = read_texture(&g, &main.tex, main.w, main.h).map_err(e)?;

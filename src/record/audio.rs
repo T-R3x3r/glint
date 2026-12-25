@@ -492,6 +492,49 @@ mod tests {
         assert_eq!(out[139], 0.0);
     }
 
+    /// Plays a very quiet tone on the real sound device and finds it in the computer sound.
+    /// Run it with `cargo test --release computer_sound -- --ignored`.
+    #[test]
+    #[ignore = "uses the real sound device"]
+    fn the_computer_sound_has_a_quiet_tone() {
+        crate::util::com_thread();
+        let src = Source::open(Input::Computer);
+        std::thread::sleep(Duration::from_millis(600));
+        let from = frame_at(now());
+        unsafe {
+            let c: IAudioClient = device(&Input::Computer).unwrap().Activate(CLSCTX_ALL, None).unwrap();
+            let f = stereo_float();
+            let flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            c.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 10_000_000, 0, &f as *const _ as _, None).unwrap();
+            let r: IAudioRenderClient = c.GetService().unwrap();
+            let n = c.GetBufferSize().unwrap() as usize;
+            let b = std::slice::from_raw_parts_mut(r.GetBuffer(n as u32).unwrap() as *mut f32, n * 2);
+            for (i, v) in b.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                v.fill((i as f32 / RATE as f32 * 1000.0 * std::f32::consts::TAU).sin() * 0.002);
+            }
+            r.ReleaseBuffer(n as u32, 0).unwrap();
+            c.Start().unwrap();
+            std::thread::sleep(Duration::from_millis(1300));
+            let _ = c.Stop();
+        }
+        let mut all = vec![0.0f32; (frame_at(now()) - from) as usize * 2];
+        src.read(from, &mut all);
+        // The level of the tone in each step of 10 ms.
+        let level = |b: &[f32]| {
+            let (mut re, mut im) = (0.0f32, 0.0f32);
+            for (i, v) in b.as_chunks::<2>().0.iter().enumerate() {
+                let a = i as f32 / RATE as f32 * 1000.0 * std::f32::consts::TAU;
+                re += v[0] * a.cos();
+                im += v[0] * a.sin();
+            }
+            re.hypot(im) * 4.0 / b.len() as f32
+        };
+        let steps: Vec<f32> = all.as_chunks::<960>().0.iter().map(|b| level(b)).collect();
+        let loud = steps.iter().filter(|l| **l > 0.001).count();
+        let peak = all.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        assert!((80..=110).contains(&loud), "the tone is in {loud} of {} steps, highest level {peak}", steps.len());
+    }
+
     #[test]
     fn clip_is_soft() {
         assert_eq!(soft_clip(0.5), 0.5);

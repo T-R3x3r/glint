@@ -289,13 +289,25 @@ pub fn restart_after_device_loss(cmd: &str) -> ! {
     std::process::exit(4);
 }
 
+/// True when a window of this process has the keyboard.
+pub fn in_front() -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    pid == std::process::id()
+}
+
+/// Gives the keyboard to the window. Windows can refuse it.
 pub fn force_foreground(h: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
     unsafe {
+        // Windows permits the change only to the process that got the last input. After a
+        // shortcut, this is the app that saw the release of the keys. An empty event of the
+        // mouse, which moves nothing, makes this process the last one.
+        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
         if SetForegroundWindow(h).as_bool() && GetForegroundWindow() == h {
             return;
         }
-        // Windows refuses the call when another process has the input. Joining its input
-        // queue for a moment removes that limit.
+        // The other way is to join the input queue of the app in front for a moment.
         let fg = GetWindowThreadProcessId(GetForegroundWindow(), None);
         let me = GetCurrentThreadId();
         if fg != 0 && fg != me {
@@ -351,6 +363,10 @@ fn accent() -> Option<theme::Palette> {
 pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("GLINT_DATA_DIR") {
         return PathBuf::from(d);
+    }
+    // The unit tests do not use the data of the user.
+    if cfg!(test) {
+        return std::env::temp_dir().join("GlintUnitTests");
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("Glint")
