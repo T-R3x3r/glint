@@ -9,6 +9,7 @@ check() {
     sleep 0.5
   done
   echo "FAIL  $1"; bad=1
+  echo "      windows: $(wins | grep '"title"' | tr -d '\n' | tr -s ' ')"
 }
 sleep() { command sleep "$(awk "BEGIN { print $1 * ${SLOW:-1} }")"; }
 files() { ls "$GLINT_DATA_DIR"/History/*/*."$1" 2>/dev/null | grep -v thumb; }
@@ -52,7 +53,7 @@ B="Glint Recording"
 g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 2
 click "$B" 141 48; sleep 0.4; click "$B" 141 48; sleep 0.8
 click "$B" 75 48; sleep 2
-check "the Stop button ends the recording" '[ "$(files mp4 | wc -l)" = 1 ]'
+check "the Stop button ends the recording" '[ "$(files mp4 | wc -l)" = 1 ] && wins | grep -q "$C"'
 mouse "$C" double 21 143; sleep 4
 check "a double click on the Edit button opens one video editor" '[ "$(wins | grep -c "Video Editor")" = 1 ]'
 key "Video Editor" Ctrl+W; sleep 0.8
@@ -163,10 +164,37 @@ g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 3
 crash
 g warm; sleep 2.5
 check "an interrupted recording is restored" '[ "$(files mp4 | wc -l)" = 1 ] && wins | grep -q "Glint Quick Access"'
-fresh '{"welcomed":true,"sounds":false,"rec_countdown":true}'
-g warm; sleep 1.5
-g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 1; g record-stop; sleep 1.5
+# On a slow computer, the stop can come after the end of the countdown. The recording is then
+# correct, and the step starts again.
+for _ in 1 2 3 4 5; do
+  fresh '{"welcomed":true,"sounds":false,"rec_countdown":true}'
+  g warm; sleep 1.5
+  g "record?mode=video&x=300&y=200&width=640&height=360"; sleep 0.5; g record-stop; sleep 1.5
+  [ -z "$(files mp4)" ] && break
+done
 check "a stop during the countdown leaves no window" '! wins | grep -q "title"'
+
+# A new program file replaces an older one. The test instance has its own program folder. The copy
+# with the version 1.0.0 is the same program with another version in the file properties.
+fresh
+APP="$GLINT_DATA_DIR/Programs/Glint"; mkdir -p "$APP" "$OUT/new"
+old_copy() { perl -0777 -pe 's/(\xBD\x04\xEF\xFE.{4}).{8}/$1\x00\x00\x01\x00\x00\x00\x00\x00/s' "$G" > "$1"; }
+runs() { powershell.exe -NoProfile -Command "(Get-Process glint -ErrorAction SilentlyContinue).Path" | tr -d '\r' | tr '\\A-Z' '/a-z' | grep -cF "$(cygpath -m "$1" | tr A-Z a-z)"; }
+old_copy "$APP/glint.exe"; cp "$G" "$OUT/new/glint.exe"
+"$APP/glint.exe" & sleep 1.5
+"$OUT/new/glint.exe" & sleep 1.5
+check "a newer file asks before it replaces the installed program" 'grep -q "Update Glint to version .* You have version 1.0.0 now" "$GLINT_DATA_DIR/glint.log"'
+check "without a yes, the old program stays" '! cmp -s "$G" "$APP/glint.exe" && [ "$(runs "$APP/glint.exe")" -gt 0 ]'
+GLINT_ANSWER=yes "$OUT/new/glint.exe" & sleep 2
+check "the update replaces the program and starts it" 'cmp -s "$G" "$APP/glint.exe" && [ "$(runs "$APP/glint.exe")" -gt 0 ] && [ "$(runs "$OUT/new/glint.exe")" = 0 ]'
+N=$(grep -c "Update Glint" "$GLINT_DATA_DIR/glint.log")
+"$OUT/new/glint.exe" & sleep 2
+check "a file with the same version opens the installed program" 'wins | grep -q "Settings" && [ "$(runs "$OUT/new/glint.exe")" = 0 ] && [ "$(grep -c "Update Glint" "$GLINT_DATA_DIR/glint.log")" = "$N" ]'
+quit; rm -rf "${APP:?}"; old_copy "$OUT/new/old.exe"
+"$OUT/new/old.exe" & sleep 1.5
+GLINT_ANSWER=yes "$OUT/new/glint.exe" & sleep 2
+check "the update also replaces a running program that is not installed" '[ "$(runs "$OUT/new/old.exe")" = 0 ] && [ "$(runs "$OUT/new/glint.exe")" -gt 0 ] && [ ! -e "$APP/glint.exe" ]'
+quit; rm -rf "${OUT:?}/new"
 
 check "no error is in the log" '! grep -qiE "panic|failed|error" "$GLINT_DATA_DIR/glint.log"'
 quit

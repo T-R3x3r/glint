@@ -4,7 +4,7 @@ mod hdr;
 pub mod stream;
 
 use crate::gfx::*;
-use windows::core::{Result, BOOL, PWSTR};
+use windows::core::{Result, BOOL};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -201,20 +201,7 @@ pub fn window_title(h: HWND) -> String {
 }
 
 pub fn window_app(h: HWND) -> String {
-    unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
-        let mut b = [0u16; 512];
-        let mut n = b.len() as u32;
-        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
-        let _ = CloseHandle(p);
-        if ok.is_err() {
-            return String::new();
-        }
-        let s = String::from_utf16_lossy(&b[..n as usize]);
-        std::path::Path::new(&s).file_stem().unwrap_or_default().to_string_lossy().to_string()
-    }
+    crate::util::window_file(h).and_then(|f| Some(f.file_stem()?.to_string_lossy().to_string())).unwrap_or_default()
 }
 
 /// All visible application windows from the top to the bottom of the stack.

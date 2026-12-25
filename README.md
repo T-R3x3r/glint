@@ -124,6 +124,9 @@ Download `glint.exe` from the [releases](../../releases) and start it. The welco
 install it for your user account. No administrator rights are necessary. You can remove it in
 the Windows settings, like any other app.
 
+To update, download the new `glint.exe` and start it. Glint asks before it replaces the old
+version. Your settings and your capture history stay.
+
 The file has no signature. At the first start, Windows can show *Windows protected your PC*.
 Select *More info* and then *Run anyway*, or build the program from the source.
 
@@ -186,6 +189,7 @@ The exit code is 0, or 2 for a wrong command, parameter or file.
 
 ```
 cargo build --release
+bash tools/release.sh         # Git Bash, a file for a release without local paths
 ```
 
 You need Rust with the MSVC toolchain and the Windows SDK.

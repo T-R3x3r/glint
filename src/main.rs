@@ -50,7 +50,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = args.first().map(|s| s.as_str()).unwrap_or("");
     match first {
-        "" => agent::main(false),
+        "" => {
+            if !install::use_other_copy() {
+                agent::main(false);
+            }
+        }
         "--agent" => agent::main(true),
         "--worker" => worker::main(args.get(1).map_or("warm", |s| s.as_str())),
         _ if command::Command::parse(first).name == "quit" => {

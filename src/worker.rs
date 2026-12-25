@@ -264,6 +264,10 @@ pub fn run(text: &str) {
         "restore" => quick::restore_last(),
         "settings" => prefs::open(c.get("page").unwrap_or("general")),
         "welcome" => prefs::welcome(),
+        "ready" => {
+            let text = tr("You find it in the notification area of the taskbar.");
+            toast::show_long("check", &trf!("Glint {0} is ready", env!("CARGO_PKG_VERSION")), text);
+        }
         "toggle-icons" => {
             capture::set_desktop_icons(None);
         }

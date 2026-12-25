@@ -522,6 +522,22 @@ pub fn is_video(p: &Path) -> bool {
     matches!(e.as_str(), "mp4" | "mov" | "m4v" | "wmv" | "mkv" | "avi" | "webm")
 }
 
+/// The program file of the process that has the window.
+pub fn window_file(h: HWND) -> Option<PathBuf> {
+    use windows::Win32::System::Threading::*;
+    use windows::core::PWSTR;
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut b = [0u16; 1024];
+        let mut n = b.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(p);
+        ok.ok().map(|_| PathBuf::from(String::from_utf16_lossy(&b[..n as usize])))
+    }
+}
+
 pub fn message(owner: isize, title: &str, text: &str) {
     dialog(owner, title, "", text, &[(IDOK, tr("OK"))]);
 }
@@ -529,6 +545,23 @@ pub fn message(owner: isize, title: &str, text: &str) {
 pub fn confirm(owner: isize, title: &str, text: &str, yes: &str) -> bool {
     let (head, more) = text.split_once("\n\n").unwrap_or((text, ""));
     dialog(owner, title, head, more, &[(IDOK, yes), (IDCANCEL, tr("Cancel"))]) == IDOK.0
+}
+unsafe fn app_icon(size: windows::Win32::UI::Controls::_LI_METRIC) -> windows::core::Result<HICON> {
+    let inst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)?;
+    // The icon has the number 1 in the resources of the program.
+    windows::Win32::UI::Controls::LoadIconMetric(Some(inst.into()), PCWSTR(1 as _), size)
+}
+/// Sets the icons for the title bar and for the taskbar when a dialog opens.
+unsafe extern "system" fn title_icon(h: HWND, msg: windows::Win32::UI::Controls::TASKDIALOG_NOTIFICATIONS, _: WPARAM, _: LPARAM, _: isize) -> windows::core::HRESULT {
+    use windows::Win32::UI::Controls::*;
+    if msg == TDN_CREATED {
+        for (kind, size) in [(ICON_SMALL, LIM_SMALL), (ICON_BIG, LIM_LARGE)] {
+            if let Ok(i) = app_icon(size) {
+                SendMessageW(h, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(i.0 as isize)));
+            }
+        }
+    }
+    S_OK
 }
 /// Shows a dialog of Windows with buttons in the language of the app.
 fn dialog(owner: isize, title: &str, head: &str, text: &str, buttons: &[(MESSAGEBOX_RESULT, &str)]) -> i32 {
@@ -540,16 +573,24 @@ fn dialog(owner: isize, title: &str, head: &str, text: &str, buttons: &[(MESSAGE
     let list: Vec<TASKDIALOG_BUTTON> =
         buttons.iter().zip(&strs).map(|(b, s)| TASKDIALOG_BUTTON { nButtonID: b.0 .0, pszButtonText: PCWSTR(s.as_ptr()) }).collect();
     let (title, head, text) = (HSTRING::from(title), HSTRING::from(head), HSTRING::from(text));
+    let mut flags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT;
+    // A dialog without a window of the app shows the icon of the app.
+    let icon = if owner == 0 { unsafe { app_icon(LIM_LARGE) }.ok() } else { None };
+    if icon.is_some() {
+        flags |= TDF_USE_HICON_MAIN;
+    }
     let c = TASKDIALOGCONFIG {
         cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
         hwndParent: HWND(owner as _),
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT,
+        dwFlags: flags,
         pszWindowTitle: PCWSTR(title.as_ptr()),
         pszMainInstruction: PCWSTR(head.as_ptr()),
         pszContent: PCWSTR(text.as_ptr()),
         cButtons: list.len() as u32,
         pButtons: list.as_ptr(),
         nDefaultButton: buttons[0].0 .0,
+        Anonymous1: TASKDIALOGCONFIG_0 { hMainIcon: icon.unwrap_or_default() },
+        pfCallback: if owner == 0 { Some(title_icon) } else { None },
         ..Default::default()
     };
     let mut pick = 0;

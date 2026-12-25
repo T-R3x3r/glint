@@ -111,7 +111,7 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 /// Commands that only the parts of Glint use.
-const INTERNAL: &[&str] = &["overlays-show", "pins-unlock", "welcome", "toggle-icons", "settings-changed", "warm", "test"];
+const INTERNAL: &[&str] = &["overlays-show", "pins-unlock", "welcome", "ready", "toggle-icons", "settings-changed", "warm", "test"];
 
 pub fn help() -> String {
     let mut s = format!("Glint {}\n\nglint.exe <command>[?name=value&name=value]\n\n", env!("CARGO_PKG_VERSION"));
