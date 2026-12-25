@@ -26,6 +26,6 @@ function ico(src, out, sizes, small = src) {
   });
   fs.writeFileSync(out, Buffer.concat([head, ...pngs]));
 }
-ico("assets/icon/app.svg", "assets/glint.ico", [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 128, 256], "assets/icon/app-small.svg");
-for (const n of ["light", "dark", "rec"]) ico(`assets/icon/tray-${n}.svg`, `assets/tray-${n}.ico`, [16, 20, 24, 28, 32, 40, 48]);
+ico("assets/icon/app.svg", "assets/glint.ico", [16, 20, 24, 28, 30, 32, 36, 40, 48, 60, 64, 128, 256], "assets/icon/app-small.svg");
+ico("assets/icon/tray-rec.svg", "assets/tray-rec.ico", [16, 20, 24, 28, 32, 40, 48]);
 fs.writeFileSync("assets/icon/app.png", render(fs.readFileSync("assets/icon/app.svg", "utf8"), 256));

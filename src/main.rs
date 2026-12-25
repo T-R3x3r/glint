@@ -25,6 +25,7 @@ mod net;
 mod ocr;
 mod pin;
 mod prefs;
+mod printkey;
 mod prompt;
 mod quick;
 mod record;

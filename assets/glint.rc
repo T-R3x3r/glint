@@ -2,9 +2,7 @@
 #define TEXT_OF(x) #x
 #define VERSION_TEXT(a, b, c) TEXT_OF(a) "." TEXT_OF(b) "." TEXT_OF(c)
 1 ICON "glint.ico"
-2 ICON "tray-light.ico"
-3 ICON "tray-dark.ico"
-4 ICON "tray-rec.ico"
+2 ICON "tray-rec.ico"
 1 24 "glint.manifest"
 
 VS_VERSION_INFO VERSIONINFO

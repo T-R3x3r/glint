@@ -156,23 +156,37 @@ fn stop_running() {
     std::thread::sleep(Duration::from_millis(150));
 }
 
+/// Copies the program file. The graphics driver can need many seconds to end the old program, and
+/// Windows does not replace the file of a running program. But the file can get another name.
+fn replace(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst.parent().unwrap())?;
+    let old = old_file(dst);
+    let mut last = Ok(());
+    for _ in 0..20 {
+        last = std::fs::copy(src, dst).map(|_| ());
+        if last.is_ok() {
+            break;
+        }
+        let _ = std::fs::remove_file(&old);
+        if std::fs::rename(dst, &old).is_err() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    if last.is_err() && !dst.exists() {
+        let _ = std::fs::rename(&old, dst);
+    }
+    last
+}
+fn old_file(dst: &Path) -> PathBuf {
+    dst.with_file_name("glint-old.exe")
+}
+
 pub fn install(quiet: bool) {
     let Ok(src) = std::env::current_exe() else { return };
     let dst = target();
     stop_running();
     if src != dst {
-        let r = std::fs::create_dir_all(dst.parent().unwrap()).and_then(|_| {
-            let mut last = Ok(0);
-            for _ in 0..20 {
-                last = std::fs::copy(&src, &dst);
-                if last.is_ok() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            last
-        });
-        if let Err(e) = r {
+        if let Err(e) = replace(&src, &dst) {
             crate::log!("installation: {e}");
             if !quiet {
                 util::message(0, tr("Glint could not be installed"), &e.to_string());
@@ -188,6 +202,13 @@ pub fn install(quiet: bool) {
         set(RUN, "Glint", &format!("\"{}\" --agent", dst.display()));
     }
     let _ = std::process::Command::new(&dst).arg("--agent").spawn();
+    let old = old_file(&dst);
+    for _ in 0..150 {
+        if !old.exists() || std::fs::remove_file(&old).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 pub fn uninstall(quiet: bool) {
@@ -212,12 +233,53 @@ pub fn uninstall(quiet: bool) {
     let _ = std::fs::remove_file(shortcut());
     let _ = std::fs::remove_dir_all(app::data_dir());
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    // A running program cannot delete its own file. The command shell does it afterwards.
-    let dir = target().parent().unwrap().to_path_buf();
+    let _ = remove_later(target().parent().unwrap()).spawn();
+}
+/// A running program cannot delete its own file, and the worker can need some seconds to end. The
+/// command shell deletes the folder as soon as this is possible, and stops after a minute.
+fn remove_later(dir: &Path) -> std::process::Command {
     use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new("cmd")
-        .raw_arg(format!("/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display()))
-        .creation_flags(0x0800_0000)
-        .current_dir(std::env::temp_dir())
-        .spawn();
+    let d = dir.display();
+    let mut c = std::process::Command::new("cmd");
+    c.raw_arg(format!("/d /c for /l %i in (1,1,60) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{d}\" 2>nul & if not exist \"{d}\" exit)"));
+    c.creation_flags(0x0800_0000).current_dir(std::env::temp_dir());
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_file_of_a_running_program_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("glint-install-{}", std::process::id()));
+        let (src, dst) = (dir.join("new.exe"), dir.join("app").join("glint.exe"));
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        std::fs::write(&src, "new").unwrap();
+        // A program of Windows that runs until its input ends.
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        std::fs::copy(windows.join("System32\\sort.exe"), &dst).unwrap();
+        let mut run = std::process::Command::new(&dst).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        assert!(std::fs::copy(&src, &dst).is_err());
+        replace(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"new");
+        assert!(run.try_wait().unwrap().is_none());
+        drop(run.stdin.take());
+        run.wait().unwrap();
+        std::fs::remove_file(old_file(&dst)).unwrap();
+        // The folder goes away after the end of the program.
+        std::fs::copy(windows.join("System32\\sort.exe"), &dst).unwrap();
+        let mut run = std::process::Command::new(&dst).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut shell = remove_later(dst.parent().unwrap()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(dst.exists() && shell.try_wait().unwrap().is_none());
+        drop(run.stdin.take());
+        run.wait().unwrap();
+        shell.wait().unwrap();
+        assert!(!dst.parent().unwrap().exists());
+        // Without a running program, no second file stays.
+        replace(&src, &dst).unwrap();
+        assert!(!old_file(&dst).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

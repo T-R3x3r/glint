@@ -3,7 +3,8 @@
 
 use crate::command::Command;
 use crate::lang::{self, tr};
-use crate::{app, ipc, settings};
+use crate::printkey::PrintKey;
+use crate::{app, install, ipc, settings};
 use std::cell::{Cell, RefCell};
 use windows::core::{s, w, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -27,6 +28,7 @@ thread_local! {
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     /// Commands of the registered shortcuts. The position is the hotkey id.
     static KEYS: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+    static PRINT: RefCell<Option<PrintKey>> = const { RefCell::new(None) };
     static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -146,10 +148,6 @@ fn hook(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             app::trim_memory();
             Some(LRESULT(0))
         }
-        WM_SETTINGCHANGE => {
-            tray(h, NIM_MODIFY);
-            None
-        }
         WM_CLOSE => {
             // Installers and the uninstaller close the app with this message.
             ipc::to_running_worker("quit?ask=0");
@@ -175,19 +173,10 @@ fn reg_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
     }
 }
 
-fn light_taskbar() -> bool {
-    reg_dword(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("SystemUsesLightTheme")) == Some(1)
-}
-
 fn tray(h: HWND, op: NOTIFY_ICON_MESSAGE) {
     unsafe {
-        let res = if RECORDING.get() {
-            4
-        } else if light_taskbar() {
-            3
-        } else {
-            2
-        };
+        // The icon of the app, or the sign of a recording.
+        let res = if RECORDING.get() { 2 } else { 1 };
         let inst = GetModuleHandleW(None).unwrap_or_default();
         let size = GetSystemMetrics(SM_CXSMICON);
         let icon = LoadImageW(Some(inst.into()), PCWSTR(res as _), IMAGE_ICON, size, size, LR_DEFAULTCOLOR);
@@ -239,7 +228,24 @@ pub fn parse_shortcut(s: &str) -> Option<(HOT_KEY_MODIFIERS, u16)> {
     key.map(|k| (m, k))
 }
 
+/// Whether a registered key belongs only to this app. Then a second registration fails because the
+/// key is in use. Some versions of Windows accept the PrintScreen key from several apps and still
+/// keep it. Their answer to a second registration is different.
+fn exclusive(h: HWND, m: HOT_KEY_MODIFIERS, vk: u16) -> bool {
+    const SECOND: i32 = 1000;
+    unsafe {
+        match RegisterHotKey(Some(h), SECOND, m, vk as u32) {
+            Ok(()) => {
+                let _ = UnregisterHotKey(Some(h), SECOND);
+                false
+            }
+            Err(e) => e.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult(),
+        }
+    }
+}
+
 fn unregister_keys(h: HWND) {
+    PRINT.take();
     KEYS.with(|k| {
         for i in 0..k.borrow().len() {
             unsafe {
@@ -262,7 +268,14 @@ fn register_keys(h: HWND) {
         for (cmd, sc) in &s.shortcuts {
             let Some((m, vk)) = parse_shortcut(sc) else { continue };
             let i = keys.len() as i32;
-            if let Err(e) = unsafe { RegisterHotKey(Some(h), i, m | MOD_NOREPEAT, vk as u32) } {
+            let done = unsafe { RegisterHotKey(Some(h), i, m | MOD_NOREPEAT, vk as u32) };
+            let print = vk == VK_SNAPSHOT.0 && m.0 == 0;
+            // The hook takes the key only after the user gave it to this app.
+            if print && s.welcomed && install::print_screen_free() && (done.is_err() || !exclusive(h, m, vk)) {
+                PRINT.replace(PrintKey::take(h, i));
+            }
+            let hook = print && PRINT.with_borrow(|p| p.is_some());
+            if let (Err(e), false) = (done, hook) {
                 crate::log!("shortcut {sc} for {cmd}: {e}");
                 blocked.push(sc.clone());
             }

@@ -1,7 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/glint.rc");
     println!("cargo:rerun-if-changed=assets/glint.manifest");
-    for icon in ["glint", "tray-light", "tray-dark", "tray-rec"] {
+    for icon in ["glint", "tray-rec"] {
         println!("cargo:rerun-if-changed=assets/{icon}.ico");
     }
     // The properties of the file show the version of the package.
