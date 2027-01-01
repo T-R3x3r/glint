@@ -82,7 +82,15 @@ g "ocr?path=$HERE/screen/grid.png"; sleep 2
 check "text recognition reads a table with grid lines and a calendar" 'grep "test clipboard: text" "$GLINT_DATA_DIR/glint.log" | grep -F "Bremen\t7\t1\t4\t0\r\nHamburg\t9\t4\t7\t2\r\nLeipzig\t2\t8\t0\t5\r\nDresden\t6\t3\t1\t9" | grep -qF "Mo\tTu\tWe\tTh\tFr\tSa\tSu\r\n1\t2\r\n3\t4\t5\t6\t7\t8\t9\r\n10"'
 g "pin?path=$(cygpath -w "$HERE/screen/code.png")"; sleep 1.2
 check "a command can have a Windows path" 'wins | grep -q "Glint Pin"'
-key "Glint Pin" Esc
+lock_pin() { move "Glint Pin" 200 130; sleep 0.4; click "Glint Pin" $(at "Glint Pin" "Lock: clicks go to the window below"); sleep 1; }
+lock_pin; click "Glint Unlock" $(at "Glint Unlock" Unlock)
+check "the button on a locked pin unlocks it" '! wins | grep -q "Glint Unlock" && wins | grep -q "Glint Pin"'
+lock_pin; g pins-toggle
+check "a hidden pin has no button" '! wins | grep -q "Glint Unlock"'
+g pins-toggle
+check "the button comes back together with the pin" 'wins | grep -q "Glint Unlock"'
+move "Glint Unlock" $(at "Glint Unlock" Unlock); sleep 0.4; click "Glint Unlock" $(at "Glint Unlock" Close)
+check "the close button on a locked pin closes it" '! wins | grep -q "Glint Unlock" && ! wins | grep -q "Glint Pin"'
 check "a wrong command gives an exit code" '! g capture-everything 2> /dev/null && ! g "open?path=no-such-file.png" 2> /dev/null && g --version > /dev/null'
 sleep 0.5
 g "capture-area?x=99999&y=0&width=20&height=20"; sleep 0.5

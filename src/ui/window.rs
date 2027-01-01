@@ -87,6 +87,8 @@ pub struct Opts {
     pub scale: Option<f32>,
     /// The Tab key goes through all controls of the window.
     pub nav: bool,
+    /// The window stays above this window and closes together with it.
+    pub owner: Option<isize>,
 }
 
 impl Opts {
@@ -107,6 +109,7 @@ impl Opts {
             show: true,
             scale: None,
             nav: true,
+            owner: None,
         }
     }
     pub fn popup(r: Rect) -> Opts {
@@ -126,6 +129,7 @@ impl Opts {
             show: true,
             scale: None,
             nav: false,
+            owner: None,
         }
     }
 }
@@ -275,7 +279,7 @@ pub fn open(mut opts: Opts, view: Box<dyn View>) -> Result<Win> {
             r.t as i32,
             r.w() as i32,
             r.h() as i32,
-            None,
+            opts.owner.map(|h| HWND(h as _)),
             None,
             Some(GetModuleHandleW(None)?.into()),
             None,
@@ -432,7 +436,7 @@ impl WinCore {
     }
     pub fn visible(&self) -> bool {
         if testing::headless() {
-            return true;
+            return !self.hidden.get();
         }
         unsafe { IsWindowVisible(self.hwnd).as_bool() }
     }
@@ -536,8 +540,21 @@ impl WinCore {
             let ex = if on { ex | (WS_EX_TRANSPARENT | WS_EX_LAYERED).0 } else { ex & !WS_EX_TRANSPARENT.0 };
             SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex as isize);
             if on {
-                let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), 255, LWA_ALPHA);
-                self.alpha.set(255);
+                let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), self.alpha.get(), LWA_ALPHA);
+                // The system sends no message when the pointer leaves a window of this type.
+                self.input.borrow_mut().inside = false;
+                self.tracking.set(false);
+            }
+        }
+    }
+    /// Limits the window to an area (drawing units). The mouse goes through all other parts.
+    pub fn set_area(&self, r: Rect) {
+        let r = r.scale(self.scale.get());
+        unsafe {
+            let area = CreateRectRgn(r.l.floor() as i32, r.t.floor() as i32, r.r.ceil() as i32, r.b.ceil() as i32);
+            // The window owns the area if the call is successful.
+            if SetWindowRgn(self.hwnd, Some(area), false) == 0 {
+                let _ = DeleteObject(area.into());
             }
         }
     }

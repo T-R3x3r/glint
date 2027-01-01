@@ -21,6 +21,8 @@ struct Pin {
     label_until: f64,
     label_opacity: bool,
     closing: bool,
+    /// The window with the buttons for a locked pin is open.
+    unlock_shown: bool,
 }
 
 /// Pins an image. `at` is the original position on the screen, if it is known.
@@ -48,6 +50,7 @@ pub fn open(img: Image, path: Option<PathBuf>, at: Option<Rect>) {
         label_until: 0.0,
         label_opacity: false,
         closing: false,
+        unlock_shown: false,
     };
     let s = settings::get();
     let o = Opts { round: s.pin_round, shadow: Some(s.pin_shadow), click_focus: true, title: "Glint Pin".into(), ..Opts::popup(r) };
@@ -88,14 +91,24 @@ pub fn close_all() {
 }
 pub fn toggle_all() {
     let any = window::all().iter().any(|w| w.is::<Pin>() && w.visible());
-    each(|w| if any { w.hide() } else { w.show() });
+    each(|w| {
+        if any {
+            w.hide();
+            place_unlock(w.hwnd.0 as isize, false);
+        } else {
+            w.show();
+            w.invalidate();
+        }
+    });
 }
 /// Removes the click-through state from all pins.
 pub fn unlock_all() {
-    each(|w| {
-        w.set_click_through(false);
-        w.with::<Pin, _>(|p| p.locked = false);
-    });
+    each(unlock);
+}
+fn unlock(w: &Win) {
+    w.set_click_through(false);
+    w.with::<Pin, _>(|p| p.locked = false);
+    place_unlock(w.hwnd.0 as isize, false);
 }
 pub fn count() -> usize {
     window::all().iter().filter(|w| w.is::<Pin>()).count()
@@ -122,7 +135,7 @@ impl Pin {
             if let Some(w) = window::get(win) {
                 w.set_click_through(true);
             }
-            toast::show("lock", tr("Pin locked"), tr("Clicks now go to the window below. Unlock it from the tray menu."));
+            toast::show_long("lock", tr("Pin locked"), tr("Clicks now go to the window below. Select the lock on the pin to unlock it."));
         });
     }
     /// The file of the capture. The user can delete it from the history while the pin is open.
@@ -393,7 +406,118 @@ impl View for Pin {
         if self.closing {
             ui.animating = true;
         }
+        let locked = self.locked && !self.closing;
+        if locked || self.unlock_shown {
+            self.unlock_shown = locked;
+            ui.defer(move || place_unlock(win, locked));
+        }
     }
+}
+
+/// The buttons for a locked pin. A locked pin gets no mouse input, thus they have their own window.
+/// Without the pointer, only the symbol of the lock is visible and the mouse goes through the rest.
+struct Unlock {
+    pin: isize,
+    /// The size of the window in drawing units.
+    size: Pt,
+    open: Option<bool>,
+}
+
+/// The side length of a button and the space between two buttons.
+const BUTTON: f32 = 24.0;
+const GAP: f32 = 4.0;
+
+/// Opens, moves or closes the buttons of a pin. Only a visible and locked pin has them. A click on a
+/// button calls this function directly: the animation of the button would delay the frame of the pin.
+fn place_unlock(pin: isize, locked: bool) {
+    let old = window::all().into_iter().find_map(|w| w.with::<Unlock, _>(|u| (u.pin == pin).then_some(u.size)).flatten().map(|s| (w, s)));
+    let Some(r) = window::get(pin).filter(|p| locked && !p.is_hidden()).map(|p| p.screen_rect()) else {
+        if let Some((w, _)) = old {
+            w.close();
+        }
+        return;
+    };
+    let size = old.as_ref().map_or_else(
+        || {
+            let st = ts(12.0, Color::WHITE).w(600);
+            let text = render_measure(|c| c.measure(tr("Unlock"), &st, 0.0).0.max(c.measure(tr("Close"), &st, 0.0).0));
+            pt(text.ceil() + 12.0 + BUTTON, BUTTON * 2.0 + GAP)
+        },
+        |o| o.1,
+    );
+    let m = window::monitor_at(pt(r.r - 1.0, r.t));
+    let s = m.scale;
+    // The lock has the same position as on a pin that is not locked. It is next to a very small pin.
+    let (right, top) = if r.w().min(r.h()) < 40.0 * s { (r.r + (4.0 + BUTTON) * s, r.t) } else { (r.r - 8.0 * s, r.t + 8.0 * s) };
+    let at = rect(right - size.x * s, top, size.x * s, size.y * s).clamp_into(&m.work).round();
+    match old {
+        Some((w, _)) => w.set_rect(at),
+        None => {
+            let o = Opts { exclude: true, title: "Glint Unlock".into(), owner: Some(pin), ..Opts::popup(at) };
+            if let Err(e) = window::open(o, Box::new(Unlock { pin, size, open: None })) {
+                crate::log!("pin: {e}");
+            }
+        }
+    }
+}
+
+impl View for Unlock {
+    fn dark(&self) -> Option<bool> {
+        Some(true)
+    }
+    fn ui(&mut self, ui: &mut Ui) {
+        let (win, pin, r) = (ui.win, self.pin, ui.size);
+        let lock = rect(r.r - BUTTON, r.t, BUTTON, BUTTON);
+        let area = if self.open == Some(true) { r } else { lock };
+        let near = ui.i.inside && area.contains(ui.i.mouse);
+        let h = ui.anim(id("h"), if near { 1.0 } else { 0.0 }, 18.0);
+        let open = near || h > 0.01;
+        if self.open.replace(open) != Some(open) {
+            ui.defer(move || {
+                if let Some(w) = window::get(win) {
+                    w.set_area(if open { r } else { lock });
+                }
+            });
+        }
+        let unlocks = text_chip(ui, id("unlock"), Rect { l: r.l, ..lock }, "lock", tr("Unlock"), h, 0.8 + 0.2 * h);
+        let closes = text_chip(ui, id("close"), rect(r.l, r.b - BUTTON, r.w(), BUTTON), "x", tr("Close"), h, h);
+        // The second click of a double click on the lock of the pin comes to this window.
+        if unlocks.clicked && ui.now > 0.5 {
+            ui.defer(move || {
+                if let Some(w) = window::get(pin) {
+                    unlock(&w);
+                }
+            });
+        }
+        if closes.clicked {
+            ui.defer(move || {
+                if let Some(w) = window::get(pin) {
+                    w.with::<Pin, _>(|p| p.closing = true);
+                }
+                place_unlock(pin, false);
+            });
+        }
+    }
+}
+
+/// A button with its symbol at the right end of `r`. The text appears with `open` from 0 to 1.
+fn text_chip(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, text: &str, open: f32, a: f32) -> Resp {
+    let b = Rect { l: r.r - BUTTON - (r.w() - BUTTON) * open, ..r };
+    let o = ui.interact(wid, b);
+    ui.node(wid, b, Role::Button, text);
+    if a > 0.01 {
+        ui.c.fill_round(b, RADIUS, rgba(0x202020, 0.8 * a).mix(rgba(0x3a3a3a, 0.95 * a), o.h));
+        ui.c.hairline_round(b, RADIUS, rgba(0xffffff, 0.12 * a));
+        ui.c.icon(icon, Rect { l: r.r - BUTTON, ..r }, 13.0, rgba(0xffffff, 0.95 * a));
+        if open > 0.01 {
+            let t = Rect { l: r.l + 10.0, r: r.r - BUTTON + 2.0, ..r };
+            ui.c.clip(b, || ui.c.text(text, t, &ts(12.0, rgba(0xffffff, 0.95 * a * open)).w(600)));
+        }
+    }
+    if o.hover {
+        ui.cursor = Cursor::Arrow;
+    }
+    o
 }
 
 fn chip(ui: &mut Ui, wid: Id, r: Rect, icon: &'static str, tip: &'static str, a: f32) -> Resp {
